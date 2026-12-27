@@ -1,0 +1,17 @@
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# 작업 이력은 이 저장소에 두지 않는다 (기본 위치는 홈 폴더의 .share-info)
+.share-info/
+*.sqlite
+*.sqlite-*
+*.share.json
+.env
+.claude/
+.mcp.json
+.vscode/
