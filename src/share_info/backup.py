@@ -46,12 +46,13 @@ def save(out: Path) -> str:
 
 
 def _sound(db: Path) -> None:
+    c = sqlite3.connect(db)
     try:
-        c = sqlite3.connect(db)
         ok, v = c.execute("PRAGMA integrity_check").fetchone()[0], c.execute("PRAGMA user_version").fetchone()[0]
-        c.close()
     except sqlite3.DatabaseError as ex:
         raise Refused(f"백업 속 기록이 깨져 있습니다 ({ex}). 아무것도 바꾸지 않았습니다.") from ex
+    finally:
+        c.close()                                            # 윈도우는 열어 둔 파일을 지우지 못한다
     if ok != "ok" or not 1 <= v <= SCHEMA_VERSION:
         raise Refused(f"백업 속 기록을 읽을 수 없습니다 (상태 {ok}, 형식 {v}). 아무것도 바꾸지 않았습니다.")
 
