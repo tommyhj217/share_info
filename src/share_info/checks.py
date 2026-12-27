@@ -25,6 +25,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_\-]{0,30}")
 _JUNK = re.compile(r"(?:^|/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules|\.venv|venv)/")
 _TEST = re.compile(r"(?:^|/)(?:tests?|__tests__|spec)/|(?:^|/)test_[^/]*$|(?:_test|\.test|\.spec|Tests?)\.[a-z]+$")
 _NONE = re.compile(r"no tests ran|collected 0 items|Ran 0 tests|No tests found|no test files|\b0 passing\b|Total tests: 0", re.I)
+_NOCMD = re.compile(r"is not recognized as an internal or external command|내부 또는 외부 명령, 실행할 수 있는 프로그램")   # 윈도우는 종료 코드 1 로만 알린다
 _PASSED = re.compile(r"(\d+) (?:passed|passing)|Ran (\d+) tests?|Tests:\s+(?:.*?)(\d+) passed", re.I)
 
 
@@ -113,7 +114,7 @@ def run(prj: Project, name: str) -> dict[str, Any]:
     passed = n[-1] if n else None
     if code is None:
         result, why = "unknown", f"{c['timeout']}초 안에 끝나지 않음"
-    elif code in (126, 127) or (code == 9009 and os.name == "nt"):
+    elif code in (126, 127) or (os.name == "nt" and code and (code == 9009 or _NOCMD.search(out))):
         result, why = "unknown", "명령을 실행하지 못함 (설치·경로 확인)"
     elif _NONE.search(out) and not passed:
         result, why = "unknown", "시험이 하나도 돌지 않음"

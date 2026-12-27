@@ -287,7 +287,7 @@ def test_person_flow_in_a_terminal(prj, monkeypatch, capsys):
 # ---- 이어서 하기 (가짜 에이전트)
 def agent(tmp_path, monkeypatch, body):
     p = tmp_path / "agent.py"
-    p.write_text(f"#!{sys.executable}\nimport os, sys, subprocess, pathlib\nprompt = sys.argv[2]\n{body}\n", encoding="utf-8")
+    p.write_text(f"#!{sys.executable}\nimport os, sys, subprocess, pathlib\nprompt = sys.argv[2]\nassert chr(10) not in prompt\n{body}\n", encoding="utf-8")
     p.chmod(0o755)
     if os.name == "nt":
         (tmp_path / "agent.cmd").write_text(f'@"{sys.executable}" "%~dp0agent.py" %*\r\n', encoding="utf-8")
@@ -301,7 +301,7 @@ def job(prj):
 
 
 def test_work_repeats_until_verified(prj, tmp_path, monkeypatch):
-    agent(tmp_path, monkeypatch, "p = pathlib.Path('app.py'); p.write_text('x = 9\\n' if '1 failed' in prompt else 'x = 5\\n'); subprocess.run(['git','-c','user.name=t','-c','user.email=t@example.invalid','commit','-qam','w'])")
+    agent(tmp_path, monkeypatch, "p = pathlib.Path('app.py'); p.write_text('x = 9\\n' if '방금 확인이 실패' in prompt else 'x = 5\\n'); subprocess.run(['git','-c','user.name=t','-c','user.email=t@example.invalid','commit','-qam','w'])")
     said = []
     assert runner.run(prj, job(prj), "claude", 3, 1, say=said.append) == "멈췄습니다: 완료."
     assert "기준 실패" in said[1] and Desk(prj).view(1).state == "완료"
