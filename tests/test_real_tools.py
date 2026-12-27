@@ -51,7 +51,7 @@ def env(tmp_path, prj, port):
     (h / ".claude" / "settings.json").write_text(json.dumps({"enabledMcpjsonServers": ["share-info"]}), encoding="utf-8")
     keep = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "SHARE_INFO_HOME", "COMSPEC", "PATHEXT") if k in os.environ}
     return {**keep, "HOME": str(h), "USERPROFILE": str(h), "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}", "ANTHROPIC_API_KEY": "fake", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-            "COPILOT_OFFLINE": "true", "COPILOT_PROVIDER_BASE_URL": f"http://127.0.0.1:{port}/v1", "COPILOT_PROVIDER_TYPE": "openai", "COPILOT_PROVIDER_API_KEY": "fake", "COPILOT_MODEL": "gpt-5"}
+            "COPILOT_OFFLINE": "true", "COPILOT_PROVIDER_BASE_URL": f"http://127.0.0.1:{port}/v1", "COPILOT_PROVIDER_TYPE": "openai", "COPILOT_PROVIDER_API_KEY": "fake", "COPILOT_MODEL": "gpt-6"}
 
 
 def go(args, prj, e):
