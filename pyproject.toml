@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "share-info-local"
+version = "0.1.0"
+description = "Claude Code 와 GitHub Copilot 의 작업 이력을 모아 이어받게 하고, 어디까지 됐는지 근거로 관리하는 MCP 도구 (표준 라이브러리만)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+share-info = "share_info.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
