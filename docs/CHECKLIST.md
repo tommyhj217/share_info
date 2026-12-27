@@ -1,0 +1,17 @@
+# 회사망에서 확인할 것
+
+여기서는 실제 Claude Code·Copilot CLI 를 **가짜 모델**로 돌려 확인했습니다. 아래는 실제 환경에서 봐야 합니다.
+
+| 번호 | 할 일 | 되면 |
+|---|---|---|
+| SI-1 | `share-info init` 뒤 Copilot CLI 를 열고 `/mcp` 로 `share-info` 가 보이는지 | MCP 를 그대로 씀. 안 보이면 SI-2 |
+| SI-2 | 관리자에게 Copilot 의 "MCP servers in Copilot" 정책을 묻기. Business·Enterprise 에서는 기본이 꺼짐이고, 허용 목록만 쓰게 할 수도 있음 | 막혀 있으면 `share-info init --no-mcp` |
+| SI-3 | 훅이 도는지: 세션을 하나 열었다 닫고 `share-info doctor` | '마지막 기록' 에 시각이 나옴 |
+| SI-4 | VS Code Copilot: `share-info init --vscode` 뒤 에이전트 모드에서 도구 목록과 `share-info doctor` | 도구 8개와 '마지막 기록' 이 보임. 훅이 안 돌면 기록은 에이전트가 적은 것만 남음 |
+| SI-5 | 실제 모델이 `work_start`·`work_note` 를 스스로 부르는지 작업 5개로 보기 | 안 부르면 저장소의 `AGENTS.md` 에 "고치기 전에 work_start" 한 줄 더하기 |
+| SI-6 | `share-info work T-n --with copilot` 을 작은 작업으로 | 기준이 통과하면 스스로 멈춤 |
+| SI-7 | `.env.example` 을 `~/.share-info/.env` 로 옮겨 채우고 `share-info digest T-n` | 근거 번호가 붙은 줄이 나옴 |
+| SI-8 | 동료에게 이력을 건네기 전에 보안 담당에게 `export` 파일을 보여 주기 | 허락한 범위에서만 건넴 |
+| SI-9 | `share-info plan "작은 요구" --with copilot` 과 `share-info work --all --with copilot --commit` 을 연습용 저장소에서 | 나눈 일이 `review` 에 나오고, 승인한 것만 차례로 끝나 커밋됨. 제안이 쓸 만한지는 사람이 봄 |
+
+정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)
