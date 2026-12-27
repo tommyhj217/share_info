@@ -57,9 +57,12 @@ def _confirm(prj: Project, db: sqlite3.Connection, kid: int) -> None:
     r = prj.one("SELECT * FROM knowledge WHERE id=?", kid)
     if not r:
         raise Refused(f"K-{kid} 라는 지식이 이 프로젝트에 없습니다.")
-    db.execute("UPDATE knowledge SET state='retired', decided=? WHERE state='confirmed' AND lower(topic)=? AND id<>?", (now(), _norm(r["topic"]), kid))
+    t = now()                                                  # 밀어낸 글과 같은 시각을 적어 두면 되돌릴 때 짝을 안다
+    for old in prj.all("SELECT id FROM knowledge WHERE state='confirmed' AND lower(topic)=? AND id<>?", _norm(r["topic"]), kid):
+        db.execute("UPDATE knowledge SET state='retired', decided=? WHERE id=?", (t, old["id"]))
+        unshare(prj, old["id"])                                # 물러난 글이 다른 프로젝트에 남지 않게
     marks = file_marks(prj, list(json.loads(r["files"])))      # 지금 파일을 보고 맞다고 한 것으로 친다
-    db.execute("UPDATE knowledge SET state='confirmed', decided=?, files=? WHERE id=?", (now(), json.dumps(marks, ensure_ascii=False), kid))
+    db.execute("UPDATE knowledge SET state='confirmed', decided=?, files=? WHERE id=?", (t, json.dumps(marks, ensure_ascii=False), kid))
 
 
 def decide(prj: Project, kid: int, state: str) -> None:
@@ -72,6 +75,29 @@ def decide(prj: Project, kid: int, state: str) -> None:
         prj.log("knowledge", {"id": kid, "state": state, "by": "person"})
     if state != "confirmed":
         unshare(prj, kid)
+
+
+def undo(prj: Project, kid: int) -> str:
+    """바로 앞 판정을 되돌린다. 확정을 되돌리면 그 글이 밀어낸 글이 돌아온다."""
+    with prj.tx() as db:
+        r = prj.one("SELECT * FROM knowledge WHERE id=?", kid)
+        if not r:
+            raise Refused(f"K-{kid} 라는 지식이 이 프로젝트에 없습니다.")
+        now_one = prj.one("SELECT id FROM knowledge WHERE state='confirmed' AND lower(topic)=? AND id<>?", _norm(r["topic"]), kid)
+        if r["state"] == "retired" and now_one:
+            raise Refused(f"그 뒤 K-{now_one['id']} 가 이 주제의 확정된 지식이 됐습니다. 먼저 `share-info undo K-{now_one['id']}` 를 하세요.")
+        was = r["by"] == "person" or any((d := json.loads(e["data"])).get("id") == kid and d.get("state") == "confirmed"
+                                         for e in prj.all("SELECT data FROM events WHERE kind='knowledge'"))      # 확정된 적이 있나. 모르면 제안으로 둔다
+        to = {"confirmed": "proposed", "retired": "confirmed" if was else "proposed", "rejected": "proposed", "proposed": "retired"}[r["state"]]
+        old = prj.one("SELECT id FROM knowledge WHERE state='retired' AND decided=? AND lower(topic)=?", r["decided"], _norm(r["topic"])) if r["state"] == "confirmed" else None
+        db.execute("UPDATE knowledge SET state=?, decided=? WHERE id=?", (to, now(), kid))
+        if old:
+            db.execute("UPDATE knowledge SET state='confirmed' WHERE id=?", (old["id"],))
+        back = f", K-{old['id']} 가 다시 확정됨" if old else ""
+        prj.log("knowledge", {"id": kid, "state": to, "by": "person", "undo": True})
+    if to != "confirmed":
+        unshare(prj, kid)
+    return f"K-{kid} 를 '{STATES[r['state']]}' 에서 '{STATES[to]}' (으)로 되돌렸습니다{back}."
 
 
 # ---- 다른 프로젝트와 나누기 (사람만)
@@ -118,19 +144,29 @@ def line(prj: Project, r: sqlite3.Row, own: bool = True) -> str:
     return f"[{who}] {where}{r['topic']}: {r['text']}".replace("\n", "\n  ") + ("" if own else f" (다른 프로젝트 {Path(r['origin'].split('#')[0]).name} 에서 나눠 받음)") + (f" ⚠ {warn}. 쓰기 전에 다시 확인" if warn else "")
 
 
-def tokens(text: str) -> set[str]:
-    """낱말과 한글 두 글자 조각 (형태소 분석기 없이 조사가 붙어도 찾게)."""
-    out: set[str] = set()
-    for w in re.findall(r"[0-9a-z_]+|[가-힣]+", text.lower()):
-        out.add(w)
-        if "가" <= w[0] <= "힣":
-            out |= {w[i:i + 2] for i in range(len(w) - 1)}
-    return out
+_WORD = re.compile(r"[0-9a-z_]+|[가-힣]+")
+
+
+def match(words: list[str], body: str) -> float:
+    """찾는 낱말이 얼마나 들어 있나 (0~1). 형태소 분석기 없이, 한글은 조사가 달라도 찾는다."""
+    body = body.lower()
+    have = set(_WORD.findall(body))
+
+    def one(w: str) -> float:
+        if w in have or (len(w) > 2 or w[0] >= "가") and w in body:
+            return 1.0
+        if w[0] < "가" or len(w) < 3:
+            return 0.0
+        if w[:-1] in body or len(w) > 3 and w[:-2] in body:      # '지름을' 로 '지름은' 을, '저장에서' 로 '저장' 을
+            return 0.9
+        two = [w[i:i + 2] for i in range(len(w) - 1)]
+        return sum(x in body for x in two) / len(two) * 0.8
+    return sum(map(one, words)) / len(words)
 
 
 def find(prj: Project, words: str, n: int = 8) -> list[str]:
     """이 프로젝트의 지식·작업 글과 나눠 받은 지식에서 찾는다. 틀림·물러남은 내지 않는다."""
-    q = tokens(words)
+    q = list(dict.fromkeys(_WORD.findall(words.lower())))
     if not q:
         return []
     pool: list[tuple[str, str, str]] = []
@@ -138,9 +174,9 @@ def find(prj: Project, words: str, n: int = 8) -> list[str]:
         pool.append((r["t"], f"{r['topic']} {r['text']}", line(prj, r)))
     for r in received(prj):
         pool.append((r["t"], f"{r['topic']} {r['text']}", line(prj, r, own=False)))
-    for r in prj.all("SELECT n.*, k.title FROM notes n JOIN tasks k ON k.id=n.task ORDER BY n.id DESC LIMIT 2000"):
+    for r in prj.all("SELECT n.*, k.title FROM live_notes n JOIN tasks k ON k.id=n.task ORDER BY n.id DESC LIMIT 2000"):
         pool.append((r["t"], f"{r['title']} {r['text']}", note_line(prj, r, title=r["title"])))
-    hits = [(len(q & tokens(body)) / len(q), t, out) for t, body, out in pool]
+    hits = [(match(q, body), t, out) for t, body, out in pool]
     return [out for score, _, out in sorted(hits, key=lambda h: h[:2], reverse=True) if score >= 0.5][:n]
 
 

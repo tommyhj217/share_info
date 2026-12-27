@@ -38,7 +38,7 @@ def run(payload: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
         prj.db.execute("UPDATE sessions SET private=1, last=? WHERE id=?", (t, sid))
         return {}
     task = s["task"] if s else None
-    worker = env.get("SHARE_INFO_TASK", "")              # share-info work 가 띄운 세션
+    worker, wish = env.get("SHARE_INFO_TASK", ""), env.get("SHARE_INFO_PLAN", "")      # share-info work · plan 이 띄운 세션
     if kind == "start" and worker and not task:
         task = task_id(worker)
         Desk(prj).link(sid, task)
@@ -58,8 +58,9 @@ def run(payload: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
         prj.log(row.pop("e"), {k: v for k, v in row.items() if k != "t" and v is not None}, session=sid, task=task, t=t)
     if kind == "start":
         prj.purge()
-        return _context(brief.session(prj, sid, task), "SessionStart", e["tool"])
-    if tag and not worker:                               # 프로그램이 넣은 글은 사람의 말로 치지 않는다
+        more = f"\n## 나눌 요구 [사람]\n{clip(wish, 6000)}\n" if wish else ""
+        return _context(brief.session(prj, sid, task) + more, "SessionStart", e["tool"])
+    if tag and not (worker or wish):                               # 프로그램이 넣은 글은 사람의 말로 치지 않는다
         said = remember(prj, tag.group(2), tag.group(3).strip(), e["tool"])
         return {**_context(said, "UserPromptSubmit", e["tool"]), "systemMessage": said}
     if kind == "tool" and e.get("files"):

@@ -88,7 +88,7 @@ def test_claude_then_copilot_until_verified(prj, tmp_path, llm):
     claude(tmp_path, prj, port, "FAKE 변환 함수를 만들어줘 " + call("mcp__share-info__work_start", title="단위 변환", goal="FAKE 목표", done_when=[{"check": "tests"}])
            + call("Write", file_path=str(prj.root / "convert.py"), content="x = 1\n")
            + call("mcp__share-info__work_note", task="T-1", kind="failed", text="FAKE 반올림은 안 됨", files=["convert.py"])
-           + call("mcp__share-info__work_verify", task="T-1")
+           + call("mcp__share-info__work_verify", task="T-1", summary="FAKE 바꾼 것")
            + call("mcp__share-info__work_note", task="T-1", kind="next", text="more.py 만들기"))
     v = Desk(prj).view(1)
     assert v.title == "단위 변환" and v.next == "more.py 만들기" and prj.one("SELECT result FROM runs")[0] == "fail"
@@ -98,7 +98,7 @@ def test_claude_then_copilot_until_verified(prj, tmp_path, llm):
 
     copilot(tmp_path, prj, port, "이어서 해줘 " + call("share-info-work_start", task="T-1")
             + call("apply_patch", input=f"*** Begin Patch\n*** Add File: {prj.root}/more.py\n+y = 2\n*** Update File: {prj.root}/convert.py\n@@\n-x = 1\n+x = 2\n*** End Patch")
-            + call("share-info-work_verify", task="T-1"))
+            + call("share-info-work_verify", task="T-1", summary="FAKE 바꾼 것"))
     got = requests(log)[n:]
     for want in ("작업 이력", "T-1 단위 변환", "docs/rule.md", "more.py 만들기"):
         assert want in text(got[0]), want                  # 묻지 않아도 처음부터 받는다
@@ -139,3 +139,24 @@ def test_both_are_asked_to_leave_notes(prj, tmp_path, llm):
     patch = "*** Begin Patch\n" + "".join(f"*** Add File: {prj.root}/p{i}.py\n+x = {i}\n" for i in range(3)) + "*** End Patch"
     copilot(tmp_path, prj, port, "FAKE " + call("apply_patch", input=patch))
     assert "어느 작업인지 정하지 않았습니다" in text(requests(log)[-1])
+
+
+@pytest.mark.parametrize("which", ["claude", "copilot"])
+def test_plan_command_with_real_cli(prj, tmp_path, llm, monkeypatch, which):
+    """share-info plan 의 기본 옵션으로: 요구를 처음부터 받고, 제안은 되고, 파일 고치기는 막힌다."""
+    port, log = llm
+    install.init(prj)
+    checks.propose(prj, "tests", OK, "person")
+    for k in [k for k in os.environ if k.startswith(("CLAUDE", "ANTHROPIC", "COPILOT"))]:
+        monkeypatch.delenv(k)
+    for k, v in env(tmp_path, prj, port).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv(f"SHARE_INFO_{which.upper()}", {"claude": CLAUDE, "copilot": COPILOT}[which])
+    bad = prj.root / "bad.py"
+    write = call("Write", file_path=str(bad), content="x") if which == "claude" else call("apply_patch", input=f"*** Begin Patch\n*** Add File: {bad}\n+x\n*** End Patch")
+    name = {"claude": "mcp__share-info__work_plan", "copilot": "share-info-work_plan"}[which]
+    out = runner.plan(prj, "FAKE 큰 요구 " + write + call(name, tasks=[{"title": "나눈 일", "goal": "FAKE", "done_when": [{"check": "tests"}]}]), which, 2)
+    assert "FAKE 큰 요구" in text(requests(log)[0]) and "나눌 요구 [사람]" in text(requests(log)[0])
+    assert len(requests(log)) >= 3                          # 고치기를 해 봤고, 막힌 뒤 제안했다
+    assert "제안한 일 1개" in out and "주의" not in out and not bad.exists()
+    assert Desk(prj).view(1).state == "승인 전"

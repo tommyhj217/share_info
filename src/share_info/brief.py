@@ -10,7 +10,7 @@ from . import knowledge
 from .events import last_answer
 from .redact import clip
 from .store import Project, cli_name, short_time
-from .work import Desk, View, tool_ko
+from .work import Desk, View, files_of, tool_ko
 
 LIMIT = 9000
 LEGEND = ("[사람]=사람이 정함, [에이전트]=앞 에이전트가 적음(틀릴 수 있음), [코드]=프로그램이 기록·확인함.\n"
@@ -40,7 +40,8 @@ def how() -> list[str]:
     c = cli_name()
     return ["- 파일을 고치기 전에 `work_start` 로 작업을 잡으세요. 있는 작업이면 번호(T-n)를, 없으면 제목과 완료 기준을 적습니다.",
             "- 해 봤지만 안 된 것, 정한 것, 남은 일은 `work_note` 로 적으세요. 확인하지 못한 것은 확인하지 못했다고 적으세요.",
-            "- 끝났다고 생각하면 `work_verify` 를 부르세요. 완료는 확인 명령의 결과나 사람이 정합니다.",
+            "- 끝났다고 생각하면, 이번 변경으로 틀려지는 문서를 고친 뒤 `work_verify` 에 바꾼 것을 적어 부르세요. 완료는 확인 명령의 결과나 사람이 정합니다.",
+            "- 사용자가 큰 일을 나눠 달라고 하면 `work_plan` 으로 제안하세요. 사용자가 승인해야 시작할 수 있습니다.",
             f"- 이 도구들이 목록에 없으면 셸에서 같은 일을 할 수 있습니다: `{c} status` (또는 `start`, `note`, `verify`, `find`)"]
 
 
@@ -77,23 +78,14 @@ def loose_sessions(prj: Project, skip: str = "") -> list[str]:
     return out[:3]
 
 
-def files_of(prj: Project, where: str, arg: object) -> list[str]:
-    """새로 고친 것부터."""
-    out: dict[str, None] = {}
-    for e in prj.all(f"SELECT data FROM events WHERE {where} AND kind='edit' ORDER BY n DESC", arg):
-        d = json.loads(e["data"])
-        if d.get("ok") is not False:
-            out.update(dict.fromkeys(d.get("files") or []))
-    return list(out)
-
-
 def full(desk: Desk, tid: int) -> str:
     """작업 하나를 이어받을 때."""
     prj, v = desk.prj, desk.view(tid)
-    notes = prj.all("SELECT * FROM notes WHERE task=? ORDER BY id DESC", tid)
+    notes = prj.all("SELECT * FROM live_notes WHERE task=? ORDER BY id DESC", tid)
     pick = lambda kind, n: [r for r in notes if r["kind"] == kind][:n][::-1]  # noqa: E731
     parts: list[tuple[str, list[str]]] = [
-        ("작업", [f"- 상태: {v.state}"] + [f"- {w}" for w in v.why] + ([f"- 목표: {v.goal}"] if v.goal else [])),
+        ("작업", [f"- 상태: {v.state}"] + [f"- {w}" for w in v.why] + ([f"- 목표: {v.goal}"] if v.goal else [])
+                 + ([f"- 나온 곳: {v.origin}"] if v.origin else []) + ([f"- 고칠 범위: {', '.join(v.area)} (벗어나면 사람이 확인함)"] if v.area else [])),
         ("완료 기준 [코드가 확인한 지금 상태]", [f"- {t}: {w}" for t, w in v.criteria] or ["- 없음. 사용자에게 무엇이 되면 끝인지 묻고 work_start 의 done_when 으로 더하세요."]),
         ("주의", [f"- {c}" for c in v.cautions]),
         ("지정한 지식", know(prj)),
@@ -153,7 +145,7 @@ def _repo(desk: Desk, tid: int) -> list[str]:
 def lessons(prj: Project, files: list[str]) -> list[str]:
     """이 파일을 두고 전에 안 된 시도나 정해진 지식. 고친 그 순간에 알려 주는 데 쓴다."""
     out, want = [], set(files)
-    for r in prj.all("SELECT * FROM notes WHERE kind='failed' AND files<>'{}' ORDER BY id DESC LIMIT 500"):
+    for r in prj.all("SELECT * FROM live_notes WHERE kind='failed' AND files<>'{}' ORDER BY id DESC LIMIT 500"):
         if want & set(json.loads(r["files"])):
             out.append("- " + knowledge.note_line(prj, r))
     for r in knowledge.confirmed(prj):
@@ -190,11 +182,13 @@ def history(prj: Project, task: int | None = None, n: int = 40) -> str:
         text = {"prompt": lambda: f"요청: {' '.join(clip(d.get('text', ''), 200).split())}", "edit": lambda: f"고침{'(실패)' if d.get('ok') is False else ''}: {', '.join(d.get('files') or [])}",
                 "cmd": lambda: f"명령 `{clip(d.get('cmd', ''), 120)}` → " + {True: "성공", False: "실패"}.get(d.get("ok"), "결과 모름"), "stop": lambda: f"답: {' '.join(clip(d.get('text', ''), 200).split()) or '(기록 없음)'}",
                 "start": lambda: "세션 시작", "end": lambda: "세션 끝", "claim": lambda: f"작업을 잡음 ({tool_ko(d.get('tool'))})", "close": lambda: f"작업을 끝냄: {d.get('note') or d.get('by')}",
-                "task": lambda: f"작업을 만듦: {d.get('title')}"}.get(k)
+                "task": lambda: f"작업을 만듦: {d.get('title')}", "plan": lambda: f"일을 나눠 제안함: {d.get('title')}", "accept": lambda: "사람이 승인함", "reopen": lambda: "사람이 다시 엶",
+                "drop": lambda: "사람이 그만둠", "commit": lambda: f"확인을 통과해 커밋함: {d.get('commit')}"}.get(k)
         if text:
             rows.append((e["t"], f"{short_time(e['t'])} [코드] {'T-%d ' % e['task'] if e['task'] else ''}{who + ' ' if who else ''}{text()}"))
+    gone = {r["note"] for r in prj.all("SELECT note FROM undone")}
     for r in prj.all(f"SELECT * FROM notes {where} ORDER BY id DESC LIMIT {n}", *arg):
-        rows.append((r["t"], knowledge.note_line(prj, r)))
+        rows.append((r["t"], knowledge.note_line(prj, r) + (" (사람이 거둠)" if r["id"] in gone else "")))
     if task:
         for r in prj.all(f"SELECT * FROM runs WHERE chk IN (SELECT chk FROM criteria WHERE task=?) ORDER BY id DESC LIMIT {n}", task):
             rows.append((r["t"], f"{short_time(r['t'])} [코드] 확인 '{r['chk']}' → " + {"pass": "통과", "fail": "실패", "unknown": "모름"}[r["result"]] + (f" ({r['why']})" if r["why"] else "")))

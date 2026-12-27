@@ -3,37 +3,30 @@ from __future__ import annotations
 
 import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
-from .store import Project, registry, short_time
+from .today import MINE, sheet
+from .store import projects, short_time
 from .work import ORDER, Desk, View
-
-YOURS = ("기준 실패", "막힘", "사람 확인 필요", "허락 필요", "확인 필요", "커밋 전", "멈춤")
-
-
-def projects() -> list[Project]:
-    return [Project(d, i, Path(i["root"])) for d, i in registry() if i.get("root")]
 
 
 def page(refresh: int = 0) -> str:
     esc = lambda s: html.escape(" ".join(str(s).split()))  # noqa: E731
-    body, total = [], dict.fromkeys(ORDER, 0)
-    for prj in projects():
-        if not prj.root.is_dir():
-            body.append(f"<h2>{esc(prj.name)}</h2><p class='sum'>저장소 폴더를 찾을 수 없음</p>")
-            continue
-        vs = Desk(prj).views()
-        prop = prj.one("SELECT count(*) FROM knowledge WHERE state='proposed'")[0]       # type: ignore[index]
-        wait = prj.all("SELECT name, command FROM checks WHERE state='proposed'")
+    body, total, mine = [], dict.fromkeys(ORDER, 0), 0
+    got, gone = projects()
+    for prj in got:
+        vs, s = Desk(prj).views(), sheet(prj)
+        mine += s.count
         body.append(f"<h2>{esc(prj.name)}</h2>")
-        if prop or wait:
-            body.append("<p class='sum'>" + esc(" · ".join(filter(None, [f"확인할 지식 제안 {prop}개 (share-info knowledge)" if prop else "",
-                        *(f"허락할 확인 {w['name']}: {w['command']}" for w in wait)]))) + "</p>")
+        note = [f"내가 정할 것 {s.count}개 (share-info review)" if s.count else "", f"맡길 수 있는 것 {len(s.ready)}개" if s.ready else "",
+                f"지식 제안 {s.facts}개" if s.facts else "", *(f"허락할 확인 {n}: {c}" for n, c in s.commands)]
+        if any(note):
+            body.append("<p class='sum'>" + esc(" · ".join(filter(None, note))) + "</p>")
         for v in vs:
             total[v.state] += 1
             body.append(_card(v, esc))
         if not vs:
             body.append("<p class='sum'>아직 적힌 작업이 없음</p>")
+    body += [f"<h2>{esc(n)}</h2><p class='sum'>저장소 폴더를 찾을 수 없음</p>" for n in gone]
     meta = f"<meta http-equiv='refresh' content='{refresh}'>" if refresh else ""
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{meta}
 <title>작업판</title><style>
@@ -44,11 +37,11 @@ article{{background:var(--card);border:1px solid var(--line);border-radius:10px;
 header{{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}}header b{{border-radius:6px;padding:1px 8px;background:light-dark(#e8eaee,#2d333b)}}
 .you header b{{background:#a94700;color:#fff}}.ok header b{{background:#1b6e3c;color:#fff}}small{{color:var(--sub);font-size:14px}}
 ul{{margin:6px 0 0;padding-left:20px}}li.warn{{color:light-dark(#a02020,#ff9a8f)}}
-</style><h1>작업판</h1><p class="sum">{' · '.join(f'{k} {n}' for k, n in total.items() if n) or '적힌 작업이 없습니다.'}</p>{''.join(body)}</html>"""
+</style><h1>{f'내가 정할 것 {mine}개' if mine else '지금 내가 정할 것은 없습니다'}</h1><p class="sum">{' · '.join(f'{k} {n}' for k, n in total.items() if n) or '적힌 작업이 없습니다.'}</p>{''.join(body)}</html>"""
 
 
 def _card(v: View, esc) -> str:
-    cls = "you" if v.state in YOURS else "ok" if v.state == "완료" else ""
+    cls = "you" if v.state in MINE else "ok" if v.state == "완료" else ""
     items = [f"<li>{esc(w)}</li>" for w in v.why] + [f"<li class='warn'>{esc(c)}</li>" for c in v.cautions]
     if v.state != "완료":
         items += [f"<li>기준 {esc(t)}: {esc(w)}</li>" for t, w in v.criteria] + ([f"<li>남은 일 [에이전트]: {esc(v.next[:300])}</li>"] if v.next else [])

@@ -171,3 +171,9 @@ def test_brief_fits(two):
         Desk(a).note(tid, "progress", f"{i} " + "다" * 900)
     assert len(brief.full(Desk(a), tid)) < 10000 and len(brief.session(a)) < 10000
     assert "길어서 못 넣은 지식" in brief.session(a)
+
+
+@pytest.mark.parametrize("words,found", [("DB", True), ("축", True), ("지름을", True), ("저장에서", True), ("축 지름", True), ("sqlite", True), ("D", False), ("반지름", False), ("배포 주소", False)])
+def test_find_short_and_korean_words(prj, words, found):
+    knowledge.add(prj, "DB 는 SQLite 를 쓴다. 축 지름은 mm", by="person", topic="저장")
+    assert bool(knowledge.find(prj, words)) is found

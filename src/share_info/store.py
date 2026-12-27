@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEFAULTS = {"nudge": True, "nudge_edits": 3, "retention_days": 90}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, tool TEXT, branch TEXT, started TEXT, last TEXT, last_kind TEXT,
@@ -34,7 +34,8 @@ CREATE INDEX IF NOT EXISTS ev_session ON events(session, n);
 CREATE INDEX IF NOT EXISTS ev_task ON events(task, n);
 CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL, goal TEXT, by TEXT, created TEXT, after TEXT DEFAULT '',
   holder TEXT, session TEXT, tool TEXT, active TEXT, base_commit TEXT, base_tests TEXT,
-  claimed_done TEXT, blocked TEXT, closed TEXT, closed_by TEXT, closed_note TEXT, dropped INTEGER DEFAULT 0, origin TEXT);
+  claimed_done TEXT, blocked TEXT, closed TEXT, closed_by TEXT, closed_note TEXT, dropped INTEGER DEFAULT 0, origin TEXT,
+  draft INTEGER DEFAULT 0, priority INTEGER DEFAULT 2, area TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS criteria(id INTEGER PRIMARY KEY, task INTEGER NOT NULL, text TEXT NOT NULL, chk TEXT, by TEXT, person_ok TEXT);
 CREATE TABLE IF NOT EXISTS checks(name TEXT PRIMARY KEY, command TEXT NOT NULL, state TEXT NOT NULL, by TEXT, t TEXT, timeout INTEGER DEFAULT 900);
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, t TEXT, chk TEXT, command TEXT, result TEXT, why TEXT, exit INTEGER, secs REAL,
@@ -42,6 +43,8 @@ CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, t TEXT, chk TEXT, comman
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, t TEXT, task INTEGER, session TEXT, tool TEXT, by TEXT, kind TEXT, text TEXT, files TEXT DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, t TEXT, topic TEXT, text TEXT, kind TEXT, source TEXT, files TEXT DEFAULT '{}',
   by TEXT, tool TEXT, state TEXT, replaces INTEGER, targets TEXT DEFAULT '', origin TEXT DEFAULT '', decided TEXT);
+CREATE TABLE IF NOT EXISTS undone(note INTEGER PRIMARY KEY, t TEXT NOT NULL);
+CREATE VIEW IF NOT EXISTS live_notes AS SELECT * FROM notes WHERE id NOT IN (SELECT note FROM undone);
 CREATE TRIGGER IF NOT EXISTS runs_keep BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, '확인 기록은 고칠 수 없습니다'); END;
 CREATE TRIGGER IF NOT EXISTS runs_keep2 BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT, '확인 기록은 지울 수 없습니다'); END;
 CREATE TRIGGER IF NOT EXISTS notes_keep BEFORE UPDATE ON notes BEGIN SELECT RAISE(ABORT, '작업 기록은 고칠 수 없습니다'); END;
@@ -49,6 +52,7 @@ CREATE TRIGGER IF NOT EXISTS notes_keep2 BEFORE DELETE ON notes BEGIN SELECT RAI
 CREATE TRIGGER IF NOT EXISTS events_keep BEFORE UPDATE ON events WHEN OLD.task IS NOT NULL OR NEW.data<>OLD.data OR NEW.t<>OLD.t OR NEW.kind<>OLD.kind OR NEW.session IS NOT OLD.session
   BEGIN SELECT RAISE(ABORT, '이력은 고칠 수 없습니다'); END;
 """
+ADDED = {"draft": "INTEGER DEFAULT 0", "priority": "INTEGER DEFAULT 2", "area": "TEXT DEFAULT ''"}      # 형식 1 의 tasks 에 없던 칸
 
 
 class Refused(Exception):
@@ -138,7 +142,14 @@ class Space:
                 db.close()
                 raise Refused(f"이 기록은 더 새로운 share-info 가 만든 것입니다 (형식 {v}). 도구를 새 판으로 올려 주세요.")
             if v < SCHEMA_VERSION:
-                db.executescript(SCHEMA + f"PRAGMA user_version={SCHEMA_VERSION};")
+                db.executescript(SCHEMA)
+                db.execute("BEGIN IMMEDIATE")                        # 두 도구가 함께 올려도 한 번만
+                have = {r["name"] for r in db.execute("PRAGMA table_info(tasks)")}
+                for name, kind in ADDED.items():
+                    if name not in have:
+                        db.execute(f"ALTER TABLE tasks ADD COLUMN {name} {kind}")
+                db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                db.execute("COMMIT")
             if os.name != "nt":
                 os.chmod(p, 0o600)
             self._db = db
@@ -211,6 +222,9 @@ class Project(Space):
             raise Refused("깃 저장소 안에서 실행해 주세요. 어느 프로젝트인지 저장소로 가립니다.")
         got = cls.open(root)
         if got and (not separate or got.info.get("separate")):
+            if not Path(str(got.info.get("root"))).is_dir():             # 다른 컴퓨터에서 옮겨 온 기록
+                got.info = {**got.info, "root": str(root), "base": str(common_dir(root))}
+                write_atomic(got.folder / "project.json", json.dumps(got.info, ensure_ascii=False))
             return got
         common, remote = common_dir(root), remote_of(root)
         name = common.parent.name if common.name == ".git" else common.name
@@ -259,6 +273,12 @@ def registry() -> list[tuple[Path, dict[str, Any]]]:
         if isinstance(i, dict):
             out.append((p.parent, i))
     return out
+
+
+def projects() -> tuple[list[Project], list[str]]:
+    """(등록한 프로젝트, 저장소 폴더를 찾을 수 없는 것의 이름)."""
+    known = [(d, i) for d, i in registry() if i.get("root")]
+    return [Project(d, i, Path(i["root"])) for d, i in known if Path(i["root"]).is_dir()], [str(i.get("name")) for _, i in known if not Path(i["root"]).is_dir()]
 
 
 def git(cwd: Path, *args: str, timeout: float = 8, env: dict[str, str] | None = None) -> str | None:

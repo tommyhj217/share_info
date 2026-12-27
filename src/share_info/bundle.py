@@ -20,7 +20,7 @@ def compose(prj: Project, tids: list[int]) -> dict[str, Any]:
     desk, tasks = Desk(prj), []
     for t in tids:
         v, r = desk.view(t), desk.row(t)
-        notes = prj.all("SELECT kind, text, by, t FROM notes WHERE task=? AND text<>'' ORDER BY id", t)
+        notes = prj.all("SELECT kind, text, by, t FROM live_notes WHERE task=? AND text<>'' ORDER BY id", t)
         tasks.append({"title": v.title, "goal": v.goal, "state": v.state, "evidence": v.why, "cautions": v.cautions,
                       "criteria": [{"text": a, "result": b} for a, b in v.criteria], "commit": r["base_commit"] or "",
                       "files": brief.files_of(prj, "task=?", t)[:50], "notes": [dict(n) for n in notes[-40:]]})

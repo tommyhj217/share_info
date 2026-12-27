@@ -41,6 +41,38 @@
 
 여러 사람이 서버 하나로 이력을 함께 쓰는 것이 먼저라면 ai-memory 가 이미 그 일을 합니다. 이 도구가 다른 점은 완료를 근거로 판정하는 슈퍼바이저와 사람만 확정하는 지식입니다.
 
+## 두 글의 개념과 이 도구 (2026-12-27 에 글을 읽고 이 도구를 실제로 돌려 봄)
+
+[요즘IT 4043](https://yozm.wishket.com/magazine/detail/4043/) (AI 코딩 세션 여러 개를 관리하는 방법)과 [AtriMem](https://atrimem.com/) 사이트의 개념입니다.
+
+| 개념 | 나온 곳 | 여기서 | 확인한 시험 |
+|---|---|---|---|
+| 요구를 바로 시키지 않고 이슈로 나눈 뒤 승인 | 4043 | 됨: `plan`·`work_plan` → `review` | `test_agent_plans_and_a_person_approves` |
+| 관제 세션과 개발 세션 나누기 | 4043 | 됨: 나누는 세션은 코드를 못 고치고, 상태는 AI 가 아니라 코드가 계산 | `test_plan_command_with_real_cli` |
+| 한 세션에 한 이슈, 범위를 벗어나지 않기 | 4043 | 됨: 한 작업은 한 세션만, `area` 밖을 고치면 사람에게 | `test_only_one_live_session_holds_a_task`, `test_editing_outside_the_agreed_area_needs_a_person` |
+| 시작과 끝을 같은 모양으로 | 4043 | 됨: 시작에 이력·지식, 끝에 바꾼 것을 적어야 확인 | `test_verify_asks_what_changed` |
+| 두 도구가 같은 규칙으로 서로 이어받기 | 4043, AtriMem | 됨 | `test_claude_then_copilot_until_verified` |
+| 지금 어디까지 왔고 내가 할 일은 무엇인가 | 4043 | 됨: `today`, `board` | `test_today_gathers_only_what_i_must_decide` |
+| 조건을 통과한 PR 만 저절로 합치기 | 4043 | 일부: 통과한 것만 커밋까지. 합치기는 사람 | `test_queue_does_every_approved_job_in_order` |
+| 세션 여러 개를 동시에 | 4043 | 일부: 사람이 워크트리마다 세션을 열면 됨. `work --all` 은 하나씩. 확인은 그 워크트리에서 돌려야 함 | 손으로 돌려 봄 |
+| 여러 기기를 한곳에서 보기 | 4043 | 없음: 한 컴퓨터만. 옮기는 것은 `backup`·`export` | `test_backup_and_restore_on_another_computer` |
+| 한 저장소를 모든 AI 가 MCP 로, 붙을 때 규칙 전하기 | AtriMem | 됨: Claude Code 와 Copilot | `test_claude_then_copilot_until_verified` |
+| 누가 바꿨는지 남기고 되돌리기 | AtriMem | 됨: `changes`·`undo`. 글과 판정만이고, 코드는 깃으로 되돌림 | `test_undo_a_note_keeps_history_but_not_the_handover` |
+| 지우는 것은 사람만 | AtriMem | 됨: 에이전트용 도구에 없음 | `test_agent_shell_cannot_do_a_persons_job` |
+| 짧은 말과 한국어 찾기 | AtriMem | 됨 | `test_find_short_and_korean_words` |
+| 한 줄 요약 목록, 필요한 것만 읽기 | AtriMem | 됨: 목록은 한 줄씩, 자세한 것은 작업 번호로 | 손으로 돌려 봄 |
+| 폴더 하나, 백업과 되살리기 | AtriMem | 됨. 암호화와 매일 저절로 하기는 없음 | `test_backup_and_restore_on_another_computer` |
+| 연결마다 읽기·쓰기 권한, 민감한 것 숨기기 | AtriMem | 없음: 아래 이유 | |
+| 페이지 나무와 서로 잇기, 메모 가져오기 | AtriMem | 일부: 문서를 가리키는 지식만 | `test_a_path_points_to_the_document` |
+
+연결마다 권한을 두지 않은 이유: 두 에이전트가 같은 컴퓨터에서 셸을 쓰므로, 도구 목록에서만 숨기면 막은 것처럼 보일 뿐입니다. 대신 비밀값은 적을 때 가리고, `기록 중지` 로 세션을 남기지 않을 수 있습니다.
+
+### 일부러 하지 않은 것 (사람이 정할 일)
+
+- **저절로 합치기.** 확인을 통과한 것만으로 합치면, 기준이 허술할 때 사람이 볼 마지막 자리가 없어집니다. 필요하면 CI 에서 `share-info verify` 의 종료 코드를 조건으로 쓰는 것부터가 안전합니다.
+- **동시에 여러 개 맡기기.** 앞 글에서도 세션이 여덟 개를 넘자 사람의 결정이 밀렸습니다. 하나씩 맡겨 보고 기다림이 문제일 때 더하는 것이 낫습니다.
+- **사람 없이 정해진 때에 시작하기.** 쓰는 비용과 고치는 코드가 보는 사람 없이 늘어납니다.
+
 ## 완료 판정
 
 1. 작업마다 완료 기준이 있고, 기준에는 확인 명령을 붙일 수 있습니다. 명령은 사람이 허락한 글자 그대로만 돕니다. 에이전트가 MCP 로 명령을 바로 돌리게 하면 도구의 명령 허락 단계를 돌아가는 길이 됩니다.
@@ -57,8 +89,8 @@
 |---|---|
 | 기록, 상태 판정, 이어받을 작업 고르기, 지식 찾기, 화면 | 쓰지 않음 |
 | `digest`: 긴 이력 요약 | Azure OpenAI 배포 하나 (`.env.example`). 줄마다 근거 번호를 요구하고, 없는 번호나 근거에 없는 숫자가 든 줄은 버림 |
-| `work`: 이어서 하기 | Claude Code 나 Copilot 이 쓰는 모델. 이 도구가 모델을 정하지 않음 |
+| `plan`·`work`: 나누기와 이어서 하기 | Claude Code 나 Copilot 이 쓰는 모델. 이 도구가 모델을 정하지 않음 |
 
 ## 코드 지도
 
-`store.py` 저장과 프로젝트 구분 · `work.py` 작업과 상태 판정 · `checks.py` 확인 명령과 코드 지문 · `knowledge.py` 지식 · `brief.py` 이어받는 글 · `events.py`·`hook.py` 훅 · `mcp.py` MCP 서버 · `runner.py` 이어서 하기 · `bundle.py` 동료에게 건네기 · `digest.py` 요약 · `board.py` 화면 · `install.py` 켜고 끄기 · `redact.py` 가리기
+`store.py` 저장과 프로젝트 구분 · `work.py` 작업과 상태 판정 · `checks.py` 확인 명령과 코드 지문 · `knowledge.py` 지식 · `brief.py` 이어받는 글 · `events.py`·`hook.py` 훅 · `mcp.py` MCP 서버 · `runner.py` 나누기·이어서 하기 · `today.py` 내가 정할 것·되돌리기 · `backup.py` 백업 · `bundle.py` 동료에게 건네기 · `digest.py` 요약 · `board.py` 화면 · `install.py` 켜고 끄기 · `redact.py` 가리기

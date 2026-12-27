@@ -5,6 +5,13 @@ LOG=sys.argv[2]; os.makedirs(LOG,exist_ok=True); n=itertools.count(1)
 def plan(text):
     """마지막 사용자 글의 [[tool:이름 json]] 을 순서대로 부르고 끝나면 글로 답한다."""
     return re.findall(r"\[\[tool:([\w\-]+) (\{.*?\})\]\]", text)
+def wish(d):
+    """요청에 도구 부르기가 없으면 훅이 넣은 '나눌 요구' 에서 찾는다."""
+    def walk(x):
+        if isinstance(x,str): yield x
+        elif isinstance(x,(list,dict)):
+            for y in (x if isinstance(x,list) else x.values()): yield from walk(y)
+    return next((s.split("## 나눌 요구",1)[1] for s in walk([d.get("system"),d["messages"]]) if "## 나눌 요구" in s),"")
 class H(BaseHTTPRequestHandler):
     protocol_version="HTTP/1.1"
     def log_message(self,*a): pass
@@ -29,7 +36,7 @@ class H(BaseHTTPRequestHandler):
             t=" ".join(x.get("text","") for x in c if x["type"]=="text")
             if "[[" in t or not any(x["type"]=="tool_result" for x in c): last,txt=k,t
         done=sum(1 for m in msgs[last+1:] if m["role"]=="assistant" and not isinstance(m["content"],str) for x in m["content"] if x["type"]=="tool_use")
-        calls=plan(txt); ev=lambda t,x: f"event: {t}\ndata: {json.dumps({'type':t,**x},ensure_ascii=False)}\n\n"
+        calls=plan(txt) or plan(wish(d)); ev=lambda t,x: f"event: {t}\ndata: {json.dumps({'type':t,**x},ensure_ascii=False)}\n\n"
         o=[ev("message_start",{"message":{"id":f"msg_{i}","type":"message","role":"assistant","model":d.get("model"),"content":[],"stop_reason":None,"stop_sequence":None,"usage":{"input_tokens":10,"output_tokens":1}}})]
         if done<len(calls) and d.get("tools"):
             name,arg=calls[done]
@@ -43,7 +50,7 @@ class H(BaseHTTPRequestHandler):
         for k,m in enumerate(msgs):
             if m["role"]=="user":
                 c=m["content"]; t=c if isinstance(c,str) else " ".join(x.get("text","") for x in c); last,txt=k,t
-        done=sum(len(m.get("tool_calls") or []) for m in msgs[last+1:] if m["role"]=="assistant"); calls=plan(txt)
+        done=sum(len(m.get("tool_calls") or []) for m in msgs[last+1:] if m["role"]=="assistant"); calls=plan(txt) or plan(wish(d))
         ch=lambda delta,fin=None: "data: "+json.dumps({"id":f"c{i}","object":"chat.completion.chunk","created":1,"model":"fake","choices":[{"index":0,"delta":delta,"finish_reason":fin}]},ensure_ascii=False)+"\n\n"
         if done<len(calls) and d.get("tools"):
             name,arg=calls[done]

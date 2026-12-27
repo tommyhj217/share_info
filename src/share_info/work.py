@@ -10,6 +10,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from functools import cached_property
 from typing import Any
 
@@ -21,7 +22,7 @@ TOOL_KO = {"claude-code": "Claude Code", "copilot-cli": "Copilot CLI", "copilot-
 ACTIVE_MIN = 30
 KINDS = {"progress": "한 일", "next": "남은 일", "failed": "해 봤지만 안 된 것", "decision": "정한 것", "blocked": "막힌 것", "done": "마쳤다고 적음"}
 # 사람이 볼 차례. 앞에 있을수록 먼저
-ORDER = ["기준 실패", "막힘", "사람 확인 필요", "허락 필요", "확인 필요", "커밋 전", "멈춤", "진행 중", "할 일", "완료", "그만둠"]
+ORDER = ["기준 실패", "막힘", "사람 확인 필요", "허락 필요", "승인 전", "확인 필요", "커밋 전", "멈춤", "진행 중", "할 일", "완료", "그만둠"]
 OPEN = set(ORDER) - {"완료", "그만둠"}
 
 
@@ -50,6 +51,9 @@ class View:
     who: str = ""
     active: str = ""
     waits: list[int] = field(default_factory=list)
+    priority: int = 2
+    origin: str = ""
+    area: list[str] = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -75,21 +79,60 @@ class Desk:
         return checks.digest(checks.head_tree(self.prj))
 
     # ---- 쓰기
-    def create(self, title: str, goal: str = "", criteria: list[dict[str, str]] | None = None, by: str = "agent", after: list[int] | None = None, origin: str = "") -> int:
+    def create(self, title: str, goal: str = "", criteria: list[dict[str, str]] | None = None, by: str = "agent", after: list[int] | None = None, origin: str = "",
+               priority: int = 2, area: list[str] | None = None) -> int:
+        with self.prj.tx():
+            return self._create(title, goal, criteria, by, after, origin, priority, area)
+
+    def _create(self, title: str, goal: str, criteria: list[dict[str, str]] | None, by: str, after: list[int] | None, origin: str,
+                priority: int, area: list[str] | None, draft: bool = False, tool: str = "") -> int:
         title = clip(" ".join(title.split()), 120)
         if not title:
             raise Refused("작업 제목이 비어 있습니다.")
-        with self.prj.tx():
-            same = self.prj.one("SELECT id FROM tasks WHERE title=? AND closed IS NULL AND dropped=0", title)
-            if same:
-                raise Refused(f"같은 제목의 작업이 이미 있습니다: T-{same['id']}. 이어서 하려면 그 번호로 시작하세요.")
-            for a in after or []:
-                self.row(a)
-            tid = self.prj.add("tasks", title=title, goal=clip(goal, 1500), by=by, created=now(), after=",".join(map(str, after or [])), origin=clip(origin, 120))
-            for c in criteria or []:
-                self._criterion(tid, c, by)
-            self.prj.log("task", {"title": title, "by": by}, task=tid)
+        if priority not in (1, 2, 3):
+            raise Refused("priority 는 1(먼저), 2(보통), 3(나중) 중 하나입니다.")
+        same = self.prj.one("SELECT id FROM tasks WHERE title=? AND closed IS NULL AND dropped=0", title)
+        if same:
+            raise Refused(f"같은 제목의 작업이 이미 있습니다: T-{same['id']}. 이어서 하려면 그 번호로 시작하세요.")
+        for a in after or []:
+            self.row(a)
+        where = [clip(x.strip().replace("\\", "/").removeprefix("./"), 200) for x in area or [] if x.strip()]
+        if any(x.startswith(("/", "..")) or "\n" in x for x in where):
+            raise Refused("area 는 저장소 안의 폴더나 파일입니다. 예: src/convert, tests/*.py")
+        tid = self.prj.add("tasks", title=title, goal=clip(goal, 1500), by=by, created=now(), after=",".join(map(str, after or [])), origin=clip(origin, 120),
+                           priority=priority, area="\n".join(where), draft=int(draft), tool=tool or None)
+        for c in criteria or []:
+            self._criterion(tid, c, by)
+        self.prj.log("plan" if draft else "task", {"title": title, "by": by}, task=tid)
         return tid
+
+    def plan(self, items: list[dict[str, Any]], tool: str = "") -> list[int]:
+        """요구를 나눈 것. 사람이 승인하기 전에는 아무도 시작하지 못한다. 하나라도 잘못되면 아무것도 만들지 않는다."""
+        if not 1 <= len(items) <= 20:
+            raise Refused("한 번에 1개에서 20개까지 제안할 수 있습니다.")
+        made: list[int] = []
+        with self.prj.tx():
+            for n, i in enumerate(items, 1):
+                if not i.get("done_when"):
+                    raise Refused(f"{n}번째 일 '{clip(i.get('title', ''), 40)}' 에 완료 기준(done_when)이 없습니다. 무엇이 되면 끝인지 적으세요.")
+                after = []
+                for a in i.get("after") or []:
+                    m = re.fullmatch(r"\s*#(\d+)\s*", a)
+                    if m and not 1 <= int(m.group(1)) < n:
+                        raise Refused(f"{n}번째 일의 after '{a}' 는 이 목록에서 앞에 적은 일이어야 합니다.")
+                    after.append(made[int(m.group(1)) - 1] if m else task_id(a))
+                made.append(self._create(i.get("title") or "", i.get("goal") or "", i["done_when"], "agent", after, i.get("source") or "",
+                                         i.get("priority", 2), i.get("area"), draft=True, tool=tool))
+        return made
+
+    def accept(self, tid: int) -> None:
+        """사람이 나눈 일을 승인했다. 완료 기준도 함께 본 것으로 친다. 확인 명령의 허락은 따로다."""
+        with self.prj.tx() as db:
+            if not self.row(tid)["draft"]:
+                raise Refused(f"T-{tid} 는 승인을 기다리는 일이 아닙니다.")
+            db.execute("UPDATE tasks SET draft=0 WHERE id=?", (tid,))
+            db.execute("UPDATE criteria SET person_ok=? WHERE task=?", (now(), tid))
+            self.prj.log("accept", {"by": "person"}, task=tid)
 
     def _criterion(self, tid: int, c: dict[str, str], by: str) -> None:
         text, name, command = clip(c.get("text") or "", 300), (c.get("check") or "").strip().lower(), c.get("command") or ""
@@ -124,6 +167,8 @@ class Desk:
             r = self.row(tid)
             if r["dropped"] or r["closed"]:
                 raise Refused(f"T-{tid} 는 이미 {'그만둔' if r['dropped'] else '끝난'} 작업입니다. 더 할 일이 있으면 새 작업을 만드세요.")
+            if r["draft"]:
+                raise Refused(f"T-{tid} 는 사람이 아직 승인하지 않은 일입니다. 사용자가 터미널에서 `share-info review` 로 승인해야 시작할 수 있습니다.")
             mine = holder in (r["holder"], r["session"])
             if not mine and self._live(r) and not take_over:
                 raise Refused(f"T-{tid} 는 {tool_ko(r['tool'])} 가 {short_time(self._active(r))} 까지 하고 있었습니다. 같은 파일을 함께 고치지 않게 다른 작업을 고르거나, "
@@ -152,10 +197,28 @@ class Desk:
             r = self.row(tid)
             if r["closed"] or r["dropped"]:
                 raise Refused(f"T-{tid} 는 끝난 작업이라 더 적지 않습니다.")
+            if r["draft"]:
+                raise Refused(f"T-{tid} 는 사람이 아직 승인하지 않은 일이라 적을 수 없습니다.")
             self.prj.add("notes", t=now(), task=tid, session=r["session"], tool=tool, by=by, kind=kind, text=text, files=json.dumps(file_marks(self.prj, files or []), ensure_ascii=False))
             # 남은 일이 있거나 막혔다고 적으면 '마쳤다' 는 거둔 것이다
             claimed = now() if kind == "done" else None if kind in ("next", "blocked") else r["claimed_done"]
             db.execute("UPDATE tasks SET active=?, blocked=?, claimed_done=? WHERE id=?", (now(), text if kind == "blocked" else None, claimed, tid))
+
+    def undo_note(self, nid: int) -> int:
+        """적은 글을 거둔다. 글은 이력에 남고, 다음 에이전트에게 주지 않는다."""
+        with self.prj.tx() as db:
+            n = self.prj.one("SELECT * FROM live_notes WHERE id=?", nid)
+            if not n:
+                raise Refused(f"N-{nid} 라는 글이 없거나 이미 거뒀습니다.")
+            r = self.row(n["task"])
+            if n["kind"] == "done" and r["closed"]:
+                raise Refused(f"T-{r['id']} 는 이미 완료입니다. 다시 열려면 `share-info undo T-{r['id']}` 를 쓰세요.")
+            last = self.prj.one("SELECT id FROM live_notes WHERE task=? AND kind IN ('done','next','blocked') ORDER BY id DESC", r["id"])
+            db.execute("INSERT INTO undone(note, t) VALUES(?,?)", (nid, now()))
+            if last and last["id"] == nid and n["kind"] != "next":       # 이 글이 지금 상태를 정했다
+                db.execute("UPDATE tasks SET blocked=NULL, claimed_done=NULL WHERE id=?", (r["id"],))
+            self.prj.log("undo", {"note": nid, "by": "person"}, task=r["id"])
+        return int(n["task"])
 
     def person_done(self, tid: int, note: str = "") -> None:
         """사람이 확인했다. 이때만 기준이 없어도 끝난다."""
@@ -218,7 +281,8 @@ class Desk:
     def view(self, tid: int) -> View:
         r = self.row(tid)
         v = View(r["id"], r["title"], r["goal"] or "", "", who=tool_ko(r["tool"]) if r["holder"] else "", active=self._active(r))
-        nx = self.prj.one("SELECT text FROM notes WHERE task=? AND kind='next' ORDER BY id DESC", tid)
+        v.priority, v.origin, v.area = r["priority"], r["origin"] or "", list(filter(None, (r["area"] or "").split("\n")))
+        nx = self.prj.one("SELECT text FROM live_notes WHERE task=? AND kind='next' ORDER BY id DESC", tid)
         v.next = nx["text"] if nx else ""
         crit = self.prj.all("SELECT * FROM criteria WHERE task=? ORDER BY id", tid)
         if r["dropped"]:
@@ -238,7 +302,11 @@ class Desk:
         v.criteria = [(c["text"], why) for c, _, why in got]
         st = [s for _, s, _ in got]
         v.passed = st.count("pass")
-        v.waits = [a for a in map(int, filter(None, (r["after"] or "").split(","))) if not self.row(a)["closed"]]
+        before = [self.row(int(a)) for a in filter(None, (r["after"] or "").split(","))]
+        v.waits = [a["id"] for a in before if not a["closed"] and not a["dropped"]]
+        if r["draft"]:
+            v.state, v.why = "승인 전", ["에이전트가 나눈 일. 사람이 승인해야 시작할 수 있음"]
+            return v
         v.cautions = self._cautions(r, crit)
         claimed = r["claimed_done"]
         machine = [s for s in st if s != "person"]
@@ -250,6 +318,7 @@ class Desk:
             if not r["holder"]:
                 v.state = "할 일"
                 v.why = ["먼저 끝나야 할 작업: " + ", ".join(f"T-{a}" for a in v.waits)] if v.waits else []
+                v.why += [f"기다리던 T-{a['id']} 를 그만둬서 더 기다리지 않음" for a in before if a["dropped"]]
             elif self._live(r):
                 v.state, v.why = "진행 중", [f"[코드] {v.who}, 마지막 움직임 {short_time(v.active)}"] + [f"[코드] {c['text']}: {w}" for c, s, w in got if s == "fail"]
             else:
@@ -265,7 +334,7 @@ class Desk:
         elif "person" in st:
             v.state, v.why = "사람 확인 필요", [f"사람이 봐야 하는 기준: {c['text']}" for c, s, _ in got if s == "person"]
         else:
-            who = "" if any(c["by"] == "person" for c in crit) else " (기준은 에이전트가 정함)"
+            who = "" if any(c["by"] == "person" or c["person_ok"] for c in crit) else " (기준은 에이전트가 정함)"
             note = f"[코드] 기준 {len(crit)}개가 커밋 {self.prj.head()} 에서 모두 통과{who}"
             if v.cautions:                                   # 시험을 건드렸으면 저절로 끝내지 않는다
                 v.state, v.why = "사람 확인 필요", [note, "다만 아래 주의를 사람이 봐야 함"]
@@ -276,8 +345,13 @@ class Desk:
         return v
 
     def _cautions(self, r: sqlite3.Row, crit: list[sqlite3.Row]) -> list[str]:
-        """통과해도 믿기 전에 볼 것: 기존 시험을 고치거나 지움, 도는 시험 수가 줄어듦."""
+        """통과해도 믿기 전에 볼 것: 정한 범위를 벗어남, 기존 시험을 고치거나 지움, 도는 시험 수가 줄어듦."""
         out = []
+        area = list(filter(None, (r["area"] or "").split("\n")))
+        if area:
+            stray = [f for f in files_of(self.prj, "task=?", r["id"]) if not any(f == a or f.startswith(a.rstrip("/") + "/") or fnmatch(f, a) for a in area)]
+            if stray:
+                out.append(f"[코드] 정한 범위({', '.join(area[:3])}) 밖의 파일 {len(stray)}개를 고침: {', '.join(stray[:3])}")
         base = json.loads(r["base_tests"] or "{}")
         if base and self.files is not None:
             gone = [p for p in base if p not in self.files]
@@ -297,15 +371,31 @@ class Desk:
         live = [self.view(r["id"]) for r in self.prj.all("SELECT id FROM tasks WHERE closed IS NULL AND dropped=0 ORDER BY id")]
         done = [self.view(r["id"]) for r in self.prj.all("SELECT id FROM tasks WHERE closed IS NOT NULL ORDER BY closed DESC LIMIT ?", closed)]
         seen = {v.id: v for v in live + done}
-        return sorted(seen.values(), key=lambda v: (ORDER.index(v.state), v.id if v.state in ("할 일", "멈춤") else -v.id))
+        return sorted(seen.values(), key=lambda v: (ORDER.index(v.state), v.id if v.state in ("할 일", "멈춤", "승인 전") else -v.id))
 
     def suggest(self, vs: list[View]) -> View | None:
         """다음에 이어서 할 것: 실패한 것 → 근거가 모자란 것 → 멈춘 것 → 시작 안 한 것. 사람을 기다리는 것은 뺀다."""
-        for s in ("기준 실패", "확인 필요", "커밋 전", "멈춤", "할 일"):
-            for v in vs:
-                if v.state == s and not v.waits and not self._live(self.row(v.id)):
-                    return v
-        return None
+        return next((v for s in ("기준 실패", "확인 필요", "커밋 전", "멈춤", "할 일") for v in sorted(vs, key=lambda x: x.priority)
+                     if v.state == s and not v.waits and not self._live(self.row(v.id))), None)
+
+    def ready(self, vs: list[View]) -> list[View]:
+        """지금 에이전트에게 맡길 수 있는 것: 사람 차례가 아니고, 언제 끝인지 허락된 명령으로 알 수 있는 것."""
+        ok = {r["task"] for r in self.prj.all("SELECT c.task, min(COALESCE(k.state,'')='approved') a FROM criteria c JOIN checks k ON k.name=c.chk GROUP BY c.task") if r["a"]}
+        left, out = [v for v in vs if v.id in ok and v.state != "커밋 전"], []
+        while v := self.suggest(left):
+            out.append(v)
+            left.remove(v)
+        return out
+
+
+def files_of(prj: Project, where: str, arg: object) -> list[str]:
+    """훅이 본 고친 파일. 새로 고친 것부터."""
+    out: dict[str, None] = {}
+    for e in prj.all(f"SELECT data FROM events WHERE {where} AND kind='edit' ORDER BY n DESC", arg):
+        d = json.loads(e["data"])
+        if d.get("ok") is not False:
+            out.update(dict.fromkeys(d.get("files") or []))
+    return list(out)
 
 
 def file_marks(prj: Project, files: list[str]) -> dict[str, str]:

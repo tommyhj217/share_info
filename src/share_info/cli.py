@@ -6,11 +6,11 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, board, brief, bundle, checks, digest, hook, install, knowledge, mcp, runner
+from . import __version__, backup, board, brief, bundle, checks, digest, hook, install, knowledge, mcp, runner, today as my
 from .store import Project, Refused, registry
 from .work import KINDS, Desk, task_id
 
-AGENT_ENV = ("CLAUDECODE", "COPILOT_CLI", "SHARE_INFO_TASK")
+AGENT_ENV = ("CLAUDECODE", "COPILOT_CLI", "SHARE_INFO_TASK", "SHARE_INFO_PLAN")
 
 
 def person(what: str) -> None:
@@ -38,6 +38,20 @@ def parser() -> argparse.ArgumentParser:
     add("remove", "이 저장소에서 끄기 (기록은 남김)")
     add("doctor", "설정이 제대로 됐는지 보기")
     add("projects", "이 컴퓨터에 등록한 프로젝트")
+    add("today", "모든 프로젝트에서 내가 정할 것, 맡길 수 있는 것, 끝난 것")
+    add("review", "[사람] 기다리는 것을 하나씩 보고 정하기 (나눈 일, 확인 명령, 지식 제안, 완료)")
+    a = add("plan", "[사람] 큰 요구를 에이전트에게 작은 일로 나누게 하기. 승인은 review 에서")
+    a.add_argument("what", help="요구. 글이 길면 @파일")
+    a.add_argument("--with", dest="agent", choices=list(runner.AGENTS), required=True)
+    a.add_argument("--minutes", type=int, default=30)
+    a = add("changes", "누가 무엇을 바꿨는지")
+    a.add_argument("-n", type=int, default=20)
+    a = add("undo", "[사람] 바꾼 것 되돌리기. changes 의 맨 앞 번호를 적음")
+    a.add_argument("key")
+    a = add("backup", "[사람] 모든 기록을 파일 하나로")
+    a.add_argument("-o", "--out", required=True)
+    a = add("restore", "[사람] 백업에서 되살리기. 이미 있는 프로젝트는 그대로 둠")
+    a.add_argument("file")
     a = add("status", "어디까지 됐는지")
     a.add_argument("task", nargs="?")
     a = add("start", "작업을 잡고 이어받기. T-n 이면 있는 작업, 글이면 새 작업")
@@ -46,6 +60,8 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--done", action="append", default=[], metavar="기준", help="완료 기준 글 (여러 번)")
     a.add_argument("--check", action="append", default=[], metavar="이름=명령", help="확인 명령. 이미 있으면 이름만 (여러 번)")
     a.add_argument("--after", action="append", default=[], metavar="T-n")
+    a.add_argument("--priority", type=int, choices=(1, 2, 3), default=2, help="1 먼저, 2 보통, 3 나중")
+    a.add_argument("--area", action="append", default=[], metavar="폴더", help="고칠 범위. 벗어나면 사람이 확인 (여러 번)")
     a.add_argument("--take-over", action="store_true")
     a = add("criterion", "완료 기준 더하기")
     a.add_argument("task")
@@ -59,6 +75,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--file", action="append", default=[], help="관련 파일")
     a = add("verify", "허락된 확인을 돌려 완료인지 정하기")
     a.add_argument("task")
+    a.add_argument("-m", "--summary", default="", help="바꾼 것과 확인하지 못한 것")
     a.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     a = add("history", "시간순 이력")
     a.add_argument("task", nargs="?")
@@ -70,7 +87,10 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("text")
     a.add_argument("--file", action="append", default=[])
     a = add("work", "[사람] 작업을 에이전트에게 맡기고 끝날 때까지 확인하며 이어서 하기")
-    a.add_argument("task")
+    a.add_argument("task", nargs="?")
+    a.add_argument("--all", action="store_true", help="승인된 일을 차례로. 앞 일의 변경이 커밋되지 않으면 멈춤")
+    a.add_argument("--commit", action="store_true", help="확인을 통과하면 이 브랜치에 커밋 (올리거나 합치지는 않음)")
+    a.add_argument("--limit", type=int, default=10, help="--all 에서 맡길 일의 수")
     a.add_argument("--with", dest="agent", choices=list(runner.AGENTS), required=True)
     a.add_argument("--rounds", type=int, default=3)
     a.add_argument("--minutes", type=int, default=30, help="한 번에 기다릴 시간")
@@ -125,7 +145,7 @@ def criteria(done: list[str], chk: list[str]) -> list[dict[str, str]]:
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     extra: list[str] = []
-    if argv[:1] == ["work"] and "--" in argv:
+    if argv[:1] in (["work"], ["plan"]) and "--" in argv:
         i = argv.index("--")
         argv, extra = argv[:i], argv[i + 1:]
     a = parser().parse_args(argv)
@@ -155,6 +175,13 @@ def run(a: argparse.Namespace) -> int:
         print(f"http://127.0.0.1:{a.port} 를 여세요. 멈추려면 Ctrl+C")
         board.serve(a.port)
         return 0
+    if a.cmd == "today":
+        print(my.today())
+        return 0
+    if a.cmd in ("backup", "restore"):
+        person(f"`share-info {a.cmd}`")
+        print(backup.save(Path(a.out)) if a.cmd == "backup" else backup.load(Path(a.file)))
+        return 0
     if a.cmd == "init":
         prj = Project.register(separate=a.separate)
         print(f"프로젝트 {prj.name} (ID {prj.id})")
@@ -178,7 +205,7 @@ def run(a: argparse.Namespace) -> int:
         is_id = a.what.strip().upper().startswith("T-") and a.what.strip()[2:].isdigit()
         human = sys.stdin.isatty() and not any(os.environ.get(k) for k in AGENT_ENV)
         if human and not is_id:                          # 사람이 만들면 할 일로만 두고, 사람이 적은 확인은 바로 허락된 것
-            tid = desk.create(a.what, a.goal, criteria(a.done, a.check), by="person", after=[task_id(x) for x in a.after])
+            tid = desk.create(a.what, a.goal, criteria(a.done, a.check), by="person", after=[task_id(x) for x in a.after], priority=a.priority, area=a.area)
             print(f"작업 번호: T-{tid}\n{brief.line(Desk(prj).view(tid))}")
         else:
             holder = f"shell:{os.environ.get('CLAUDE_CODE_SESSION_ID') or os.getppid()}"
@@ -198,6 +225,8 @@ def run(a: argparse.Namespace) -> int:
         print(brief.line(Desk(prj).view(task_id(a.task)))[2:])
     elif c == "verify":
         tid = task_id(a.task)
+        if a.summary and not desk.row(tid)["closed"]:
+            desk.note(tid, "progress", a.summary, tool="claude-code" if os.environ.get("CLAUDECODE") else "copilot-cli" if os.environ.get("COPILOT_CLI") else "")
         if not a.quiet:
             desk.note(tid, "done", "") if not desk.row(tid)["closed"] else None
         desk.verify(tid)
@@ -206,6 +235,8 @@ def run(a: argparse.Namespace) -> int:
             return 0 if Desk(prj).view(tid).state == "완료" else 1
     elif c == "history":
         print(brief.history(prj, task_id(a.task) if a.task else None, a.n))
+    elif c == "changes":
+        print(my.changes(prj, max(1, min(a.n, 200))))
     elif c == "find":
         print("\n".join(f"- {x}" for x in knowledge.find(prj, " ".join(a.words))) or "찾지 못했습니다.")
     elif c == "propose":
@@ -274,5 +305,15 @@ def _person(prj: Project, desk: Desk, a: argparse.Namespace) -> None:
             print(f"{a.out} 을 만들었습니다. 보내는 것은 직접 하세요.")
     elif c == "import":
         print(bundle.take(prj, Path(a.file), a.who))
+    elif c == "review":
+        print(my.review(prj, input))
+    elif c == "undo":
+        print(my.undo(prj, a.key))
+    elif c == "plan":
+        text = Path(a.what[1:]).read_text(encoding="utf-8") if a.what.startswith("@") and Path(a.what[1:]).is_file() else a.what
+        print(runner.plan(prj, text, a.agent, a.minutes, a.extra))
     elif c == "work":
-        print(runner.run(prj, task_id(a.task), a.agent, a.rounds, a.minutes, a.extra))
+        if bool(a.task) == a.all:
+            raise Refused("작업 번호 하나를 적거나 --all 을 적어 주세요.")
+        print(runner.queue(prj, a.agent, a.rounds, a.minutes, a.extra, a.commit, a.limit) if a.all
+              else runner.run(prj, task_id(a.task), a.agent, a.rounds, a.minutes, a.extra, a.commit))

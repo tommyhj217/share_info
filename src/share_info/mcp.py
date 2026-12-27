@@ -13,12 +13,12 @@ from typing import Any, Callable
 
 from . import __version__, brief, knowledge
 from .store import Project, Refused, cli_name, repo_root
-from .work import KINDS, Desk, task_id
+from .work import KINDS, Desk, files_of, task_id
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 WAIT = 45                                                # 도구마다 기다리는 시간이 달라 오래 붙잡지 않는다
 INSTRUCTIONS = ("이 저장소의 작업 이력과 지정한 지식. 파일을 고치기 전에 work_start 로 작업을 잡고, 시도한 것·정한 것·남은 일은 work_note 로 적고, "
-                "끝났다고 생각하면 work_verify 를 부른다. 완료 여부는 에이전트의 말이 아니라 확인 결과나 사람이 정한다.")
+                "끝났다고 생각하면 work_verify 를 부른다. 큰 일은 work_plan 으로 나눠 제안하고 사람의 승인을 기다린다. 완료 여부는 에이전트의 말이 아니라 확인 결과나 사람이 정한다.")
 _S = {"type": "string"}
 _DONE = {"type": "array", "description": "완료 기준. 무엇이 되면 끝인지 한 줄씩", "items": {"type": "object", "additionalProperties": False, "properties": {
     "text": {**_S, "description": "기준을 적은 글"},
@@ -40,7 +40,15 @@ TOOLS = [
     _tool("work_note", "작업에 적는다. kind: " + ", ".join(f"{k}={v}" for k, v in KINDS.items()) + ".", {
         "task": _S, "kind": {"type": "string", "enum": list(KINDS)}, "text": _S,
         "files": {"type": "array", "items": _S, "description": "관련 파일 (failed 는 꼭. 다음에 그 파일을 고칠 때 알려 준다)"}}, ("task", "kind", "text")),
-    _tool("work_verify", "마쳤다고 적고, 허락된 확인 명령을 직접 돌려 완료인지 정한다. 오래 걸리면 다시 부른다.", {"task": _S}, ("task",)),
+    _tool("work_verify", "마쳤다고 적고, 허락된 확인 명령을 직접 돌려 완료인지 정한다. 이번 변경으로 틀려지는 문서를 고친 뒤에 부른다. 오래 걸리면 다시 부른다.", {
+        "task": _S, "summary": {**_S, "description": "무엇을 바꿨고 무엇을 확인하지 못했는지. 다음 사람이 이것만 보고 이어받는다"}}, ("task", "summary")),
+    _tool("work_plan", "큰 요구를 작은 일로 나눠 제안한다. 코드는 고치지 않는다. 사용자가 터미널에서 승인해야 시작할 수 있다.", {"tasks": {
+        "type": "array", "description": "할 순서대로. 한 일은 한 세션이 끝낼 만한 크기", "items": {"type": "object", "additionalProperties": False, "required": ["title", "goal", "done_when"], "properties": {
+            "title": _S, "goal": {**_S, "description": "왜, 무엇을. 모르는 것은 '확인 필요' 로 적는다"}, "done_when": _DONE,
+            "source": {**_S, "description": "어디서 나온 요구인지, 예: 사용자 요청, 회의에서 정함, 에이전트 제안"},
+            "priority": {"type": "integer", "minimum": 1, "maximum": 3, "description": "1 먼저, 2 보통, 3 나중"},
+            "area": {"type": "array", "items": _S, "description": "고칠 폴더나 파일. 시험과 문서도 넣는다. 벗어나면 사람이 확인한다"},
+            "after": {"type": "array", "items": _S, "description": "먼저 끝나야 할 일. 이 목록의 첫째는 #1, 있는 작업은 T-3"}}}}}, ("tasks",)),
     _tool("knowledge_find", "이 프로젝트의 지식·정한 것·실패한 시도를 찾는다.", {"query": _S}, ("query",), read=True),
     _tool("knowledge_propose", "다음 작업에도 쓸 사실을 제안한다. 사람이 확정하기 전에는 사실로 쓰이지 않는다.", {
         "topic": {**_S, "description": "주제 (한 주제에 글 하나)"}, "text": _S, "files": {"type": "array", "items": _S, "description": "근거가 되는 파일"}}, ("topic", "text")),
@@ -80,10 +88,19 @@ class Server:
         v = Desk(prj).view(tid)
         return f"적었습니다. {brief.line(v)[2:]}"
 
-    def work_verify(self, task: str) -> str:
+    def work_plan(self, tasks: list[dict[str, Any]]) -> str:
+        prj = self.project()
+        made = Desk(prj).plan(tasks, self.tool)
+        return "\n".join(["제안했습니다. 사용자가 터미널에서 `share-info review` 로 승인하기 전에는 시작하지 마세요."] + [brief.line(Desk(prj).view(t)) for t in made])
+
+    def work_verify(self, task: str, summary: str) -> str:
         prj, tid = self.project(), task_id(task)
         job = self.jobs.get(tid)
         if job is None:
+            if len(summary.strip()) < 5:
+                raise Refused("summary 에 무엇을 바꿨고 무엇을 확인하지 못했는지 적으세요.")
+            if not Desk(prj).row(tid)["closed"]:
+                Desk(prj).note(tid, "progress", summary, holder=self.holder, tool=self.tool)
             Desk(prj).note(tid, "done", "", holder=self.holder, tool=self.tool)
             job = subprocess.Popen([sys.executable, "-m", "share_info", "verify", f"T-{tid}", "--quiet"], cwd=prj.root,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -149,7 +166,7 @@ def _validate(v: Any, s: dict[str, Any], at: str) -> None:
     if "enum" in s and v not in s["enum"]:
         raise Refused(f"{where} 는 {', '.join(s['enum'])} 중 하나입니다.")
     if s["type"] == "array":
-        for i, x in enumerate(v[:50]):
+        for i, x in enumerate(v):
             _validate(x, s["items"], f"{where}[{i}]")
     if s["type"] == "object":
         extra, miss = set(v) - set(s["properties"]), [k for k in s.get("required", []) if k not in v]
@@ -178,6 +195,10 @@ def start(prj: Project, holder: str, tool: str, task: str, title: str, goal: str
 def verdict(prj: Project, tid: int) -> str:
     v = Desk(prj).view(tid)
     out = [f"{v.key} {v.title}: {v.state}"] + [f"- {x}" for x in v.why + v.cautions] + [f"- 기준 '{t}': {w}" for t, w in v.criteria]
+    files = files_of(prj, "task=?", tid)
+    docs = [f for f in files if f.lower().endswith((".md", ".rst")) or f.startswith("docs/")]
+    if v.state != "완료" and files and not docs and (prj.git("ls-files", "*.md", "*.rst") or ""):
+        out.append(f"- 참고 [코드]: 파일 {len(files)}개를 고쳤고 문서는 고치지 않음. 틀려지는 문서가 있으면 고치세요")
     for r in prj.all("SELECT * FROM runs WHERE result<>'pass' AND chk IN (SELECT chk FROM criteria WHERE task=?) AND id IN (SELECT max(id) FROM runs GROUP BY chk)", tid):
         out.append(f"'{r['chk']}' 출력 끝부분:\n{r['tail']}")
     ask = {"커밋 전": "커밋하면 완료로 바뀝니다.", "확인 필요": "모자란 확인을 채워야 완료가 됩니다.", "사람 확인 필요": f"사용자가 보고 터미널에서 `share-info done T-{tid}` 를 실행하면 완료됩니다.",

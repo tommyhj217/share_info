@@ -78,7 +78,7 @@ def test_claude_works_then_copilot_takes_over(prj):
     assert "반올림으로 풀려다" in out["additionalContext"]    # 전에 실패한 파일을 고치면 그때 알린다
     assert copilot(prj, "PostToolUse", tool_name="Write", tool_input={"path": str(prj.root / "app.py")}, tool_result={"result_type": "success"}) == {}
     assert brief.files_of(prj, "task=?", 1) == ["app.py", "convert.py"]
-    assert "완료" in b.call("work_verify", task="T-1") and Desk(prj).view(1).state == "완료"
+    assert "완료" in b.call("work_verify", task="T-1", summary="FAKE 바꾼 것") and Desk(prj).view(1).state == "완료"
 
 
 def test_cli_start_links_the_session(prj):
@@ -211,7 +211,7 @@ def test_protocol(prj):
     c = Client(prj)
     assert c.rpc("ping")["result"] == {}
     names = [t["name"] for t in c.rpc("tools/list")["result"]["tools"]]
-    assert len(names) == 7 and not {"approve", "confirm", "done", "share"} & set(" ".join(names).replace("_", " ").split())
+    assert len(names) == 8 and not {"approve", "confirm", "done", "share"} & set(" ".join(names).replace("_", " ").split())
     assert c.s.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert c.rpc("nope")["error"]["code"] == -32601
     assert mcp.Server(None).handle([])["error"]["code"] == -32600
@@ -246,9 +246,9 @@ def test_long_check_comes_back_later(prj, monkeypatch):
     c = Client(prj)
     c.call("work_start", title="느린 일", done_when=[{"check": "slow"}])
     monkeypatch.setattr(mcp, "WAIT", 0.2)
-    assert "아직 돌고 있습니다" in c.call("work_verify", task="1")
+    assert "아직 돌고 있습니다" in c.call("work_verify", task="1", summary="FAKE 바꾼 것")
     monkeypatch.setattr(mcp, "WAIT", 20)
-    assert "완료" in c.call("work_verify", task="1")
+    assert "완료" in c.call("work_verify", task="1", summary="FAKE 바꾼 것")
     assert prj.one("SELECT count(*) FROM runs")[0] == 1
 
 
