@@ -1,0 +1,4 @@
+{% macro who(people, on, empty='담당자 없음') %}<select name="owner" aria-label="담당자"><option value="">{{ empty }}</option>{% for p in people %}<option value="{{ p.id }}"{{ ' selected' if p.id == on }}>{{ p.name }}</option>{% endfor %}</select>{% endmacro %}
+{% macro names(projects) %}<datalist id="projects">{% for p in projects %}<option value="{{ p }}">{% endfor %}</datalist>{% endmacro %}
+{% macro order(n) %}<select name="priority" aria-label="순서">{% for k, v in PRIORITY.items() %}<option value="{{ k }}"{{ ' selected' if k == n }}>{{ v }}</option>{% endfor %}</select>{% endmacro %}
+{% macro views(now) %}<p><a class="pick{{ ' is' if now == 'list' }}" href="/w">목록</a> <a class="pick{{ ' is' if now == 'month' }}" href="/w/month">달력</a></p>{% endmacro %}

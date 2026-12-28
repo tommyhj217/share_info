@@ -14,7 +14,7 @@ import sqlite3
 from typing import Any
 
 from .mask import tidy
-from .store import Actor, Refused, Store, move, name_key, stamp, state_of, text_field
+from .store import TABLES, Actor, Refused, Store, move, name_key, stamp, state_of, text_field
 
 KINDS = {"common": "공통", "field": "분야", "project": "프로젝트"}
 TOPIC, SUMMARY, BODY = 80, 160, 40_000
@@ -296,11 +296,11 @@ def _waiting_one(db: sqlite3.Connection, who: Actor, entry: int, revision: int) 
 
 
 def hide(store: Store, who: Actor, kind: str, target: int, on: bool) -> int:
-    """글이나 인계를 에이전트에게 숨기거나 다시 보인다."""
+    """글이나 인계, 할 일을 에이전트에게 숨기거나 다시 보인다."""
     if not who.person:
         raise Refused("민감 표시는 사람이 웹 화면에서만 바꿀 수 있습니다.")
     with store.write() as db:
-        if not db.execute(f"SELECT 1 FROM {'entries' if kind == 'entry' else 'handovers'} WHERE id=?", (target,)).fetchone():
+        if not db.execute(f"SELECT 1 FROM {TABLES[kind]} WHERE id=?", (target,)).fetchone():
             raise Refused("그런 글이 없습니다.")
         old = state_of(db, kind, target, ("sensitive",))
         if old["sensitive"] == int(on):

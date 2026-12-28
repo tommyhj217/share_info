@@ -1,0 +1,113 @@
+BEGIN TRANSACTION;
+CREATE TABLE changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, member INTEGER REFERENCES members, via TEXT NOT NULL CHECK(via IN ('mcp','web','server')),
+  client TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL, target INTEGER NOT NULL, before TEXT, after TEXT, note TEXT NOT NULL, undo_of INTEGER REFERENCES changes);
+INSERT INTO "changes" VALUES(1,'2026-12-28T01:47:13+00:00',NULL,'server','','member_add','member',1,NULL,NULL,'FAKE-가',NULL);
+INSERT INTO "changes" VALUES(2,'2026-12-28T01:47:13+00:00',NULL,'server','','member_invite','member',1,NULL,NULL,'FAKE-가',NULL);
+INSERT INTO "changes" VALUES(3,'2026-12-28T01:47:13+00:00',1,'web','','password_set','member',1,NULL,NULL,'',NULL);
+INSERT INTO "changes" VALUES(4,'2026-12-28T01:47:13+00:00',NULL,'server','','member_add','member',2,NULL,NULL,'FAKE-나',NULL);
+INSERT INTO "changes" VALUES(5,'2026-12-28T01:47:13+00:00',NULL,'server','','member_invite','member',2,NULL,NULL,'FAKE-나',NULL);
+INSERT INTO "changes" VALUES(6,'2026-12-28T01:47:13+00:00',2,'web','','password_set','member',2,NULL,NULL,'',NULL);
+INSERT INTO "changes" VALUES(7,'2026-12-28T01:47:13+00:00',1,'web','','token_issue','token',1,NULL,NULL,'fake-cli',NULL);
+INSERT INTO "changes" VALUES(8,'2026-12-28T01:47:13+00:00',2,'web','','token_issue','token',2,NULL,NULL,'fake-cli',NULL);
+INSERT INTO "changes" VALUES(9,'2026-12-28T01:47:13+00:00',1,'mcp','fake-cli','propose','entry',1,'{"confirmed": null, "proposed": null}','{"confirmed": null, "proposed": 1}','1판',NULL);
+INSERT INTO "changes" VALUES(10,'2026-12-28T01:47:13+00:00',1,'web','','approve','entry',1,'{"confirmed": null, "proposed": 1}','{"confirmed": 1, "proposed": null}','1판',NULL);
+INSERT INTO "changes" VALUES(11,'2026-12-28T01:47:13+00:00',2,'mcp','fake-cli','propose','entry',1,'{"confirmed": 1, "proposed": null}','{"confirmed": 1, "proposed": 2}','2판',NULL);
+INSERT INTO "changes" VALUES(12,'2026-12-28T01:47:13+00:00',2,'mcp','fake-cli','propose','entry',2,'{"confirmed": null, "proposed": null}','{"confirmed": null, "proposed": 1}','1판',NULL);
+INSERT INTO "changes" VALUES(13,'2026-12-28T01:47:13+00:00',1,'web','','approve','entry',2,'{"confirmed": null, "proposed": 1}','{"confirmed": 1, "proposed": null}','1판',NULL);
+INSERT INTO "changes" VALUES(14,'2026-12-28T01:47:13+00:00',1,'web','','undo','entry',2,'{"confirmed": 1, "proposed": null}','{"confirmed": null, "proposed": 1}','',13);
+INSERT INTO "changes" VALUES(15,'2026-12-28T01:47:13+00:00',2,'mcp','fake-cli','propose','entry',3,'{"confirmed": null, "proposed": null}','{"confirmed": null, "proposed": 1}','1판',NULL);
+INSERT INTO "changes" VALUES(16,'2026-12-28T01:47:13+00:00',1,'web','','reject','entry',3,'{"confirmed": null, "proposed": 1}','{"confirmed": null, "proposed": null}','FAKE 이유',NULL);
+INSERT INTO "changes" VALUES(17,'2026-12-28T01:47:13+00:00',1,'mcp','fake-cli','post','handover',1,'{"claimed_at": null, "claimed_by": null, "claimed_client": null, "status": "withdrawn"}','{"claimed_at": null, "claimed_by": null, "claimed_client": null, "status": "open"}','',NULL);
+INSERT INTO "changes" VALUES(18,'2026-12-28T01:47:13+00:00',1,'mcp','fake-cli','post','handover',2,'{"claimed_at": null, "claimed_by": null, "claimed_client": null, "status": "withdrawn"}','{"claimed_at": null, "claimed_by": null, "claimed_client": null, "status": "open"}','',NULL);
+INSERT INTO "changes" VALUES(19,'2026-12-28T01:47:13+00:00',2,'mcp','fake-cli','claim','handover',1,'{"claimed_at": null, "claimed_by": null, "claimed_client": null, "status": "open"}','{"claimed_at": "2026-12-28T01:47:13+00:00", "claimed_by": 2, "claimed_client": "fake-cli", "status": "claimed"}','',NULL);
+INSERT INTO "changes" VALUES(20,'2026-12-28T05:01:37+00:00',1,'mcp','fake-cli','propose','entry',4,'{"confirmed": null, "proposed": null}','{"confirmed": null, "proposed": 1}','1판',NULL);
+INSERT INTO "changes" VALUES(21,'2026-12-28T05:01:37+00:00',1,'web','','approve','entry',4,'{"confirmed": null, "proposed": 1}','{"confirmed": 1, "proposed": null}','1판',NULL);
+INSERT INTO "changes" VALUES(22,'2026-12-28T05:01:37+00:00',1,'web','','hide','entry',4,'{"sensitive": 0}','{"sensitive": 1}','',NULL);
+INSERT INTO "changes" VALUES(23,'2026-12-28T05:38:25+00:00',2,'mcp','fake-cli','propose','entry',5,'{"confirmed": null, "proposed": null}','{"confirmed": null, "proposed": 1}','1판',NULL);
+INSERT INTO "changes" VALUES(24,'2026-12-28T05:38:25+00:00',1,'mcp','fake-cli','repo_add','server',0,NULL,NULL,'FAKE 과제',NULL);
+INSERT INTO "changes" VALUES(25,'2026-12-28T05:38:25+00:00',1,'mcp','fake-cli','collect','record',1,NULL,NULL,'',NULL);
+INSERT INTO "changes" VALUES(26,'2026-12-28T05:38:25+00:00',1,'mcp','fake-cli','collect','decision',1,NULL,NULL,'',NULL);
+INSERT INTO "changes" VALUES(27,'2026-12-28T05:38:25+00:00',1,'mcp','fake-cli','collect','decision',2,NULL,NULL,'',NULL);
+INSERT INTO "changes" VALUES(28,'2026-12-28T05:38:25+00:00',2,'mcp','fake-cli','collect','record',2,NULL,NULL,'',NULL);
+INSERT INTO "changes" VALUES(29,'2026-12-28T05:38:25+00:00',2,'mcp','fake-cli','collect','decision',3,NULL,NULL,'',NULL);
+INSERT INTO "changes" VALUES(30,'2026-12-28T05:38:25+00:00',2,'mcp','fake-cli','collect','decision',4,NULL,NULL,'',NULL);
+INSERT INTO "changes" VALUES(31,'2026-12-28T05:38:25+00:00',1,'web','','share','decision',1,'{"shared": 0}','{"shared": 1}','',NULL);
+INSERT INTO "changes" VALUES(32,'2026-12-28T05:38:25+00:00',1,'web','','share','decision',2,'{"shared": 0}','{"shared": 1}','',NULL);
+INSERT INTO "changes" VALUES(33,'2026-12-28T05:38:25+00:00',2,'web','','share','decision',3,'{"shared": 0}','{"shared": 1}','',NULL);
+INSERT INTO "changes" VALUES(34,'2026-12-28T05:38:25+00:00',1,'web','','confirm','decision',1,'{"state": "open"}','{"state": "confirmed"}','',NULL);
+INSERT INTO "changes" VALUES(35,'2026-12-28T05:38:25+00:00',1,'web','','replace','decision',1,'{"replaced_by": null}','{"replaced_by": 3}','D-3 로 바뀜',NULL);
+INSERT INTO "changes" VALUES(36,'2026-12-28T05:38:25+00:00',1,'web','','why','decision',2,'{"reason": 2}','{"reason": 5}','',NULL);
+CREATE TABLE decisions(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, record INTEGER NOT NULL REFERENCES records, member INTEGER NOT NULL REFERENCES members, topic TEXT NOT NULL,
+  what TEXT NOT NULL, what_by TEXT NOT NULL CHECK(what_by IN ('said','agreed','inferred')), reason INTEGER NOT NULL REFERENCES reasons, alternatives TEXT NOT NULL, files TEXT NOT NULL, k INTEGER NOT NULL,
+  decided TEXT NOT NULL, created TEXT NOT NULL, shared INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','confirmed','rejected')),
+  replaced_by INTEGER REFERENCES decisions, gone INTEGER NOT NULL DEFAULT 0);
+INSERT INTO "decisions" VALUES(1,1,1,1,'저장','FAKE SQLite','said',1,'[{"what": "FAKE 다른 것", "why": "", "why_by": "none"}]','["src/fake.py"]',1,'2026-12-28T05:01:00+00:00','2026-12-28T05:38:25+00:00',1,'confirmed',3,0);
+INSERT INTO "decisions" VALUES(2,1,1,1,'화면','FAKE HTML','said',5,'[{"what": "FAKE 다른 것", "why": "", "why_by": "none"}]','["src/fake.py"]',1,'2026-12-28T05:01:00+00:00','2026-12-28T05:38:25+00:00',1,'open',NULL,0);
+INSERT INTO "decisions" VALUES(3,1,2,2,'저장','FAKE 파일','said',3,'[{"what": "FAKE 다른 것", "why": "", "why_by": "none"}]','["src/fake.py"]',1,'2026-12-28T05:01:00+00:00','2026-12-28T05:38:25+00:00',1,'open',NULL,0);
+INSERT INTO "decisions" VALUES(4,1,2,2,'비밀 결정','FAKE 나만','said',4,'[{"what": "FAKE 다른 것", "why": "", "why_by": "none"}]','["src/fake.py"]',1,'2026-12-28T05:01:00+00:00','2026-12-28T05:38:25+00:00',0,'open',NULL,0);
+CREATE TABLE entries(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, topic TEXT NOT NULL, topic_key TEXT NOT NULL,
+  confirmed INTEGER, proposed INTEGER, sensitive INTEGER NOT NULL DEFAULT 0, behind INTEGER REFERENCES entries, UNIQUE(space, topic_key));
+INSERT INTO "entries" VALUES(1,1,'배포 순서','배포순서',1,2,0,NULL);
+INSERT INTO "entries" VALUES(2,2,'회의 규칙','회의규칙',NULL,1,0,NULL);
+INSERT INTO "entries" VALUES(3,2,'거절된 글','거절된글',NULL,NULL,0,NULL);
+INSERT INTO "entries" VALUES(4,1,'FAKE 숨긴 주제','fake숨긴주제',1,NULL,1,NULL);
+INSERT INTO "entries" VALUES(5,2,'세 번째 판의 글','세번째판의글',NULL,1,0,NULL);
+CREATE TABLE handovers(id INTEGER PRIMARY KEY, project TEXT NOT NULL, summary TEXT NOT NULL, goal TEXT NOT NULL, done TEXT NOT NULL, failed TEXT NOT NULL,
+  decided TEXT NOT NULL, remaining TEXT NOT NULL, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL, created TEXT NOT NULL, masked INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('open','claimed','withdrawn')), claimed_by INTEGER REFERENCES members, claimed_client TEXT, claimed_at TEXT, sensitive INTEGER NOT NULL DEFAULT 0,
+  CHECK((status='claimed') = (claimed_by IS NOT NULL)));
+INSERT INTO "handovers" VALUES(1,'FAKE 과제','FAKE 인계 1','FAKE 목표','FAKE 한 일','FAKE 실패','FAKE 정한 것','FAKE 남은 일',1,'fake-cli','2026-12-28T01:47:13+00:00',0,'claimed',2,'fake-cli','2026-12-28T01:47:13+00:00',0);
+INSERT INTO "handovers" VALUES(2,'FAKE 과제','FAKE 인계 2','FAKE 목표','FAKE 한 일','FAKE 실패','FAKE 정한 것','FAKE 남은 일',1,'fake-cli','2026-12-28T01:47:13+00:00',0,'open',NULL,NULL,NULL,0);
+CREATE TABLE imports(id INTEGER PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL, place TEXT NOT NULL);
+CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
+CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
+INSERT INTO "members" VALUES(1,'FAKE-가','fake-가','64b6f7df17de348395d7e162f0fcd256$6eb618e64f1b2e807bd932ae045abda05db5754c36baaf87f1076d325d55d1e5dd4a19064171f387841f4b4d402de7722367d67d0ad55de5b76d73b0eff4068b',1,'2026-12-28T01:47:13+00:00');
+INSERT INTO "members" VALUES(2,'FAKE-나','fake-나','7c9ca4325c9fcee7e0f89848c4540bb2$591e724331ed1b936fd9fab03c098709ee1743719daa3281e01a33d1533265c2d6075dcb2d363420be8f323a0e838b100a7fb3aa7117b6a0a2657e0cb67d9873',1,'2026-12-28T01:47:13+00:00');
+CREATE TABLE pairs(a INTEGER NOT NULL REFERENCES decisions, b INTEGER NOT NULL REFERENCES decisions, verdict TEXT NOT NULL CHECK(verdict IN ('same','different')),
+  member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL, PRIMARY KEY(a, b), CHECK(a < b));
+CREATE TABLE reasons(id INTEGER PRIMARY KEY, decision INTEGER REFERENCES decisions, why TEXT NOT NULL, why_by TEXT NOT NULL CHECK(why_by IN ('said','inferred','none')),
+  member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL);
+INSERT INTO "reasons" VALUES(1,1,'FAKE 이유','said',1,'2026-12-28T05:38:25+00:00');
+INSERT INTO "reasons" VALUES(2,2,'','none',1,'2026-12-28T05:38:25+00:00');
+INSERT INTO "reasons" VALUES(3,3,'FAKE 다른 이유','said',2,'2026-12-28T05:38:25+00:00');
+INSERT INTO "reasons" VALUES(4,4,'FAKE','said',2,'2026-12-28T05:38:25+00:00');
+INSERT INTO "reasons" VALUES(5,2,'FAKE 나중에 적은 이유','said',1,'2026-12-28T05:38:25+00:00');
+CREATE TABLE records(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL, session TEXT NOT NULL, after INTEGER NOT NULL,
+  upto INTEGER NOT NULL, tool TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, cut INTEGER NOT NULL, partial INTEGER NOT NULL, goal TEXT NOT NULL, done TEXT NOT NULL, failed TEXT NOT NULL,
+  remaining TEXT NOT NULL, dropped INTEGER NOT NULL, created TEXT NOT NULL, shared INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0, UNIQUE(member, session, after));
+INSERT INTO "records" VALUES(1,1,1,'fake-cli','fake-1',0,4,'claude-code','2026-12-28T05:00:00+00:00','2026-12-28T05:10:00+00:00',0,0,'FAKE 목표','["FAKE 한 일"]','[]','[]',0,'2026-12-28T05:38:25+00:00',0,0);
+INSERT INTO "records" VALUES(2,1,2,'fake-cli','fake-2',0,4,'claude-code','2026-12-28T05:00:00+00:00','2026-12-28T05:10:00+00:00',0,0,'FAKE 목표','["FAKE 한 일"]','[]','[]',0,'2026-12-28T05:38:25+00:00',0,0);
+CREATE TABLE repos(key TEXT PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL);
+INSERT INTO "repos" VALUES('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,1,'2026-12-28T05:38:25+00:00');
+CREATE TABLE revisions(entry INTEGER NOT NULL REFERENCES entries, n INTEGER NOT NULL, base INTEGER, summary TEXT NOT NULL, body TEXT NOT NULL, tags TEXT NOT NULL,
+  source TEXT NOT NULL, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL, created TEXT NOT NULL, masked INTEGER NOT NULL, search TEXT NOT NULL, import INTEGER REFERENCES imports,
+  PRIMARY KEY(entry, n));
+INSERT INTO "revisions" VALUES(1,1,NULL,'FAKE 요약','FAKE 첫 본문
+
+둘째 줄','배포','FAKE 문서',1,'fake-cli','2026-12-28T01:47:13+00:00',0,'배포순서배포fake요약fake첫본문둘째줄',NULL);
+INSERT INTO "revisions" VALUES(1,2,1,'FAKE 요약','FAKE 고친 본문','','',2,'fake-cli','2026-12-28T01:47:13+00:00',0,'배포순서fake요약fake고친본문',NULL);
+INSERT INTO "revisions" VALUES(2,1,NULL,'FAKE 요약','FAKE 회의 본문','','',2,'fake-cli','2026-12-28T01:47:13+00:00',0,'회의규칙fake요약fake회의본문',NULL);
+INSERT INTO "revisions" VALUES(3,1,NULL,'FAKE 요약','FAKE 거절','','',2,'fake-cli','2026-12-28T01:47:13+00:00',0,'거절된글fake요약fake거절',NULL);
+INSERT INTO "revisions" VALUES(4,1,NULL,'FAKE 요약','FAKE 숨긴 본문','','',1,'fake-cli','2026-12-28T05:01:37+00:00',0,'fake숨긴주제fake요약fake숨긴본문',NULL);
+INSERT INTO "revisions" VALUES(5,1,NULL,'FAKE 요약','FAKE 본문','','',2,'fake-cli','2026-12-28T05:38:25+00:00',0,'세번째판의글fake요약fake본문',NULL);
+CREATE TABLE sessions(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, csrf TEXT NOT NULL, expires TEXT NOT NULL);
+CREATE TABLE sharing(member INTEGER NOT NULL REFERENCES members, space INTEGER NOT NULL REFERENCES spaces, decisions INTEGER NOT NULL DEFAULT 0, records INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(member, space));
+CREATE TABLE spaces(id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('common','field','project')), name TEXT NOT NULL, name_key TEXT NOT NULL, field INTEGER REFERENCES spaces, UNIQUE(kind, name_key));
+INSERT INTO "spaces" VALUES(1,'project','FAKE 과제','fake과제',NULL);
+INSERT INTO "spaces" VALUES(2,'common','공통','공통',NULL);
+CREATE TABLE tokens(id INTEGER PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, label TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
+  created TEXT NOT NULL, expires TEXT NOT NULL, last_used TEXT, revoked TEXT, scope TEXT NOT NULL DEFAULT 'write' CHECK(scope IN ('read','write')));
+INSERT INTO "tokens" VALUES(1,1,'fake-cli','e16395da693f6a8889d573ae5855b7beb8f798788f2626a405e3a2fbe0c0c215','2026-12-28T01:47:13+00:00','2099-01-01T00:00:00+00:00',NULL,NULL,'write');
+INSERT INTO "tokens" VALUES(2,2,'fake-cli','615361ed8902200b8571a5410976c44600687aa260c02341798f712c948bee9b','2026-12-28T01:47:13+00:00','2099-01-01T00:00:00+00:00',NULL,NULL,'write');
+CREATE INDEX changes_target ON changes(kind, target);
+CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER revisions_stay BEFORE DELETE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER changes_keep BEFORE UPDATE ON changes BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER changes_stay BEFORE DELETE ON changes BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER handovers_text BEFORE UPDATE OF project, summary, goal, done, failed, decided, remaining, member, created ON handovers BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER handovers_stay BEFORE DELETE ON handovers BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE INDEX decisions_space ON decisions(space, shared, member);
+DELETE FROM "sqlite_sequence";
+INSERT INTO "sqlite_sequence" VALUES('changes',36);
+COMMIT;
+PRAGMA user_version=3;

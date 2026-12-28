@@ -1,9 +1,11 @@
-{% extends "base.html" %}{% block main %}<h1>확인을 기다리는 지식 {{ items|length }}건</h1>
+{% extends "base.html" %}{% from "task_row.html" import row %}{% block title %}확인할 것{% endblock %}{% block main %}<h1>확인할 것</h1>
+<h2>할 일 제안 {{ tasks.proposed|length }}건</h2><ul class="rows">{% for t in tasks.proposed %}<li>{{ row(t) }}</li>{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>
+<h2>에이전트가 다 했거나 막혔다고 한 내 일 {{ tasks.claims|length }}건</h2><ul class="rows">{% for t in tasks.claims %}<li>{{ row(t) }}<div>{{ t.claim_text }}</div></li>{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>
+<h2>지식 제안 {{ items|length }}건</h2>
 <ul class="rows">{% for i in items %}<li><a href="/k/{{ i.eid }}">{{ i.topic }}</a> <span class="tag">{{ i.where }}</span> <span class="tag">{{ '고침' if i.edit else '새 글' }}</span>{% if i.sensitive %} <span class="tag hid">민감</span>{% endif %}{% if i.behind %} <span class="tag hid">같은 주제의 민감한 글 있음</span>{% endif %}
 <div>{{ i.summary }}</div><div class="dim">{{ i.by }}{{ '의 문서 가져오기' if i.import else '의 에이전트 (' ~ i.client ~ ')' }} · {{ i.updated }}{% if not i.source %} · 근거 없음{% endif %}{% if i.masked %} · 가린 곳 {{ i.masked }}{% endif %}</div></li>
 {% else %}<li class="dim">지금 확인할 것이 없습니다.</li>{% endfor %}</ul>
-{% if problem %}<div class="warn">{{ problem }}</div>{% endif %}
 <h2>자동으로 모은 결정</h2><p>팀에 보이는 것 가운데 확인 전 <a href="/d">{{ count.open }}건</a> · 나만 보는 결정 <a href="/r">{{ count.mine }}건</a>, 세션 요약 {{ count.records }}건 · <a href="/pairs">비슷하거나 다를 수 있는 결정 견주기</a></p>
 <h2>가져갈 수 있는 인계 {{ handovers|length }}건</h2>
 <ul class="rows">{% for h in handovers %}<li><a href="/h/{{ h.id[2:] }}">{{ h.summary }}</a> {% if h.project %}<span class="tag">{{ h.project }}</span>{% endif %}{% if h.get('sensitive') %} <span class="tag hid">민감</span>{% endif %}<div class="dim">{{ h.by }} · {{ h.posted }}{% if alerts.get(h.id[2:]|int) %} · <span class="err">민감한 글의 이름이 들어 있음</span>{% endif %}</div></li>{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>
-<p class="dim">마지막 자동 백업 {{ backup.last|when or '없음' }} · {{ backup.count }}개 보관</p>{% endblock %}
+{% endblock %}

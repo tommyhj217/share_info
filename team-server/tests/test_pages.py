@@ -5,31 +5,23 @@ import os
 import re
 import shutil
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from test_decisions import Pc
+from test_tasks import TODAY, do, ids, new
 
 CHROME = shutil.which("google-chrome") or shutil.which("chromium")
 LONG = "FAKE아주긴이름" * 12
 
 
-@pytest.mark.skipif(not CHROME, reason="크롬이 필요")
-def test_new_pages_fit(team, tmp_path):
-    _, a, b = team
-    pa, pb = Pc(a), Pc(b)
-    pa.send(("U", "저장은 SQLite 로 하자. 이유는 설치할 것이 없어서"), ("E", f"고침: src/{LONG}.py"), files=[f"src/{LONG}.py"])
-    pa.send(("A", "화면은 HTML 로 할까요? 이유는 틀이 필요 없어서"), ("U", "응"), cut=True)
-    pb.send(("U", "저장은 파일로 하자"))
-    pb.send(("U", "저장은 SQLite 로 하자"))
-    a.post("/r/do", do="share", pick=["d1", "d2"])
-    b.post("/r/do", do="share", pick=["d3", "d4"])
-    a.post("/d/1/do", do="confirmed")
+def fit(a, tmp_path, *pages):
     out = Path(os.environ.get("TK_SHOTS") or tmp_path)
     out.mkdir(parents=True, exist_ok=True)
-    for name, path in (("home", "/"), ("decisions", "/d"), ("decision", "/d/1"), ("pairs", "/pairs"), ("records", "/r")):
+    for name, path, word in pages:
         page = a.web.get(path)
-        assert page.status_code == 200 and (name == "home" or "SQLite" in page.text), path
+        assert page.status_code == 200 and word in page.text, path
         for wide in (390, 1100):
             f = tmp_path / f"{name}-{wide}.html"
             f.write_text(f'<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="border:0;width:{wide}px;height:1400px" srcdoc="{html.escape(page.text)}"></iframe><pre></pre>'
@@ -40,3 +32,45 @@ def test_new_pages_fit(team, tmp_path):
             assert got[0] <= got[1] == wide, (name, got)
             if os.environ.get("TK_SHOTS"):
                 subprocess.run([*chrome, f"--screenshot={out / f'{name}-{wide}.png'}", f.as_uri()], capture_output=True, timeout=60)
+
+
+@pytest.mark.skipif(not CHROME, reason="크롬이 필요")
+def test_decision_pages_fit(team, tmp_path):
+    _, a, b = team
+    pa, pb = Pc(a), Pc(b)
+    pa.send(("U", "저장은 SQLite 로 하자. 이유는 설치할 것이 없어서"), ("E", f"고침: src/{LONG}.py"), files=[f"src/{LONG}.py"])
+    pa.send(("A", "화면은 HTML 로 할까요? 이유는 틀이 필요 없어서"), ("U", "응"), cut=True)
+    pb.send(("U", "저장은 파일로 하자"))
+    pb.send(("U", "저장은 SQLite 로 하자"))
+    a.post("/r/do", do="share", pick=["d1", "d2"])
+    b.post("/r/do", do="share", pick=["d3", "d4"])
+    a.post("/d/1/do", do="confirmed")
+    fit(a, tmp_path, ("decisions", "/d", "SQLite"), ("decision", "/d/1", "SQLite"), ("pairs", "/pairs", "SQLite"), ("records", "/r", "SQLite"))
+
+
+def fill(a, b):
+    """오늘과 할 일 화면을 채울 FAKE 자료."""
+    me, you = ids(a)[a.name], ids(a)[b.name]
+    at = lambda n: (TODAY + timedelta(days=n)).isoformat()  # noqa: E731
+    new(a, "FAKE 가져오기 오류 고치기", body="FAKE 표가 둘인 파일에서도 줄 수가 맞으면 끝", project="FAKE 도구", priority=1, due=at(-2))
+    new(a, f"FAKE 안내 글 다듬기 {LONG}"[:120], body=LONG, project=LONG[:40], due=at(0))
+    new(a, "FAKE 시험 자료 만들기", owner=you, due=at(3))
+    new(b, "FAKE 화면 글자 크기 맞추기", owner=me, due=at(5))
+    new(a, "FAKE 백업 확인하기", due=at(0))
+    new(a, "FAKE 누가 할지 정하기", owner="")
+    do(a, 1, "doing")
+    a.call("task_report", id="W-1", kind="progress", text="FAKE 원인은 빈 줄이었음")
+    a.call("task_report", id="W-1", kind="done", text="FAKE 고치고 시험 12개를 돌려 모두 통과")
+    a.call("task_report", id="W-5", kind="blocked", text="FAKE 권한이 없어 멈춤")
+    b.call("task_propose", title="FAKE 느린 시험 나누기", body="FAKE 1분이 넘는 시험이 셋 있음", source=f"src/{LONG}.py", due=at(9))
+    b.hand("FAKE 문서 정리 이어서 하기", project="FAKE 도구")
+    a.hand("FAKE 가져오기 고치던 것", task="W-1")
+    a.post("/memo", text=f"FAKE 다음 모임에서 물어볼 것\n{LONG}")
+    a.know("FAKE 새 항목")
+    return ("today", "/", "FAKE"), ("review", "/review", "FAKE"), ("tasks", "/w", "FAKE"), ("task", "/w/1", "FAKE"), ("proposal", "/w/7", "FAKE"), ("month", "/w/month", "FAKE")
+
+
+@pytest.mark.skipif(not CHROME, reason="크롬이 필요")
+@pytest.mark.parametrize("part", [0, 1, 2])
+def test_task_pages_fit(two, tmp_path, part):
+    fit(two[0], tmp_path, *fill(*two)[part * 2:part * 2 + 2])

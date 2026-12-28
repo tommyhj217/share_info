@@ -57,7 +57,7 @@ def test_proposing_to_a_hidden_topic_looks_like_a_new_topic(two):
     assert "고칠 글이 없습니다" in b.refused("knowledge_propose", scope="project", name="fake큰과제", topic=f"{SECRET}X", summary="s", body="b", base_revision=1)
     assert "K-4 (최신 1판" in a.refused("knowledge_propose", scope="project", name="fake큰과제", topic=SECRET, summary="s", body="b")
     # 한 주제에 글 하나는 사람 쪽에서 지킨다: 따로 승인할 수 없고, 옮기거나 거절한다
-    assert "같은 주제의 민감한 글 있음" in a.web.get("/").text and "옮기기" in a.web.get("/k/4").text
+    assert "같은 주제의 민감한 글 있음" in a.web.get("/review").text and "옮기기" in a.web.get("/k/4").text
     assert a.decide("K-4", 1).status_code == 409 and mark(a, "/k/4/decide") == 409 and mark(a, "/k/2/decide", "unhide") == 409
     assert a.decide("K-4", 1, "merge").status_code == 303
     page = a.web.get("/k/2").text
@@ -91,7 +91,7 @@ def test_hidden_handover_and_warning_when_text_names_a_hidden_entry(two):
     h = a.hand("FAKE 다른 인계", decided=f"{SECRET}에 적힌 대로")["id"]
     a.know("평범한 글", body="FAKE K-1 을 보라")
     assert "masked" in a.call("handover_read", id=h) and "민감" not in ask(a, "handover_list") + ask(a, "handover_read", id=h)    # 알림은 사람에게만
-    assert "민감한 글의 이름이 들어 있음" in b.web.get("/").text and SECRET in b.web.get("/h/2").text and "민감한 글의 이름" not in b.web.get("/h/1").text
+    assert "민감한 글의 이름이 들어 있음" in b.web.get("/review").text and SECRET in b.web.get("/h/2").text and "민감한 글의 이름" not in b.web.get("/h/1").text
     assert "민감한 글의 이름이 들어 있습니다" in b.web.get("/k/2").text
     assert mark(b, "/h/2/mark") == 303
     for p in (a, b):
@@ -118,7 +118,7 @@ def test_read_only_token(two):
     a.know("FAKE 글", ok=True)
     a.hand()
     a.token = re.search(r"tkmcp_[\w\-]+", a.post("/me", label="fake-읽기", days=90, scope="read").text)[0]
-    assert [t["name"] for t in a.rpc("tools/list").json()["result"]["tools"]] == ["knowledge_search", "knowledge_read", "decision_search", "decision_read", "handover_list", "handover_read"]
+    assert [t["name"] for t in a.rpc("tools/list").json()["result"]["tools"]] == ["knowledge_search", "knowledge_read", "decision_search", "decision_read", "task_list", "task_read", "handover_list", "handover_read"]
     assert a.call("knowledge_read", id="K-1") and a.call("knowledge_search", query="글")["total"] == 1 and a.call("handover_read", id="H-1") and a.call("handover_list")["total"] == 1
     for tool, args in (("knowledge_propose", {"scope": "common", "topic": "t", "summary": "s", "body": "b"}), ("knowledge_replace", {"id": "K-1", "base_revision": 1, "old_text": "FAKE", "new_text": "x"}),
                        ("knowledge_append", {"id": "K-1", "base_revision": 1, "text": "x"}), ("handover_claim", {"id": "H-1"}), ("handover_post", {})):

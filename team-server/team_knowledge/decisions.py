@@ -405,6 +405,8 @@ def may_undo(db: sqlite3.Connection, who: Actor, c: sqlite3.Row) -> bool:
 
 def visible(db: sqlite3.Connection, who: int | None, kind: str, target: int) -> bool:
     """변경 기록 한 줄을 이 사람에게 보여도 되나."""
+    if kind == "memo":
+        return False                                                # 메모는 되돌릴 것이 없다
     table = {"decision": "decisions", "record": "records"}.get(kind)
     return not table or bool(db.execute(f"SELECT 1 FROM {table} WHERE id=? AND (member=? OR shared=1 AND gone=0)", (target, who)).fetchone())
 
