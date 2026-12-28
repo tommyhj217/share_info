@@ -6,9 +6,8 @@
 - **작업 인계**는 목표 · 한 일 · 실패한 것 · 정한 것 · 남은 일로 적고, 한 사람만 가져갑니다.
 - 목록과 검색은 한 줄 요약만 주고, 본문은 읽을 때만 줍니다.
 - **민감한 글**은 사람이 웹에서 표시하면 어떤 에이전트에게도 없는 글처럼 보입니다. 로그인한 사람만 봅니다.
-- 서버는 AI 를 부르지 않고 밖으로 나가는 연결도 없습니다. 나중에 AI 기능을 붙인다면 Azure OpenAI 만 씁니다.
-
-옆의 [share-info](../README.md) 는 **내 컴퓨터에서 혼자** 작업 이력을 이어받는 도구이고, 이것은 **팀이 함께** 쓰는 서버입니다. 둘은 따로 돌고 자료를 주고받지 않습니다.
+- **결정 이력**: 팀원의 PC 에 깐 [share-info](../README.md) 가 끝난 세션을 가려서 보내면, 서버가 Azure OpenAI 로 정리해 무엇을 왜 정했는지 모읍니다. **대화는 저장하지 않습니다.** 모인 것은 처음에 본인만 봅니다.
+- 서버가 밖으로 붙는 곳은 적어 준 Azure OpenAI 하나뿐이고, 비워 두면 아무 데도 붙지 않습니다.
 
 ## 1. 설치와 실행 (서버 한 대, 관리자 한 명)
 
@@ -21,6 +20,8 @@ docker compose up -d --build
 docker compose exec team-knowledge python -m team_knowledge add 이름     # 초대 링크가 나옴. 그 사람에게만 전달
 ```
 
+세션 요약까지 쓰려면 `.env.example` 을 보고 `.env` 에 Azure 의 주소 · 키 · 배포 이름 세 줄을 더하고 다시 켭니다. 키는 이 파일에만 두고(`chmod 600 .env`), 팀원에게 나눠 주지 않습니다.
+
 도커 없이는 파이썬 3.13 으로 합니다.
 
 ```bash
@@ -30,6 +31,24 @@ export TK_BASE_URL=http://서버주소:8080 TK_HOST=0.0.0.0 TK_DATA=./data
 ```
 
 서버가 PyPI 에 못 나가면, 나갈 수 있는 같은 종류(OS·CPU·파이썬 3.13)의 컴퓨터에서 `pip download --require-hashes -r requirements.txt -d wheels` 로 받아 옮기고 `pip install --no-index --find-links wheels --require-hashes -r requirements.txt` 로 설치합니다.
+
+### 팀이 쓰기 전에 HTTPS 로
+
+HTTP 는 **혼자 시험할 때만** 쓰세요. 켜진 사람이 둘 이상인데 `TK_BASE_URL` 이 `http://` 면 서버가 세션을 받지 않습니다. PC 가 두었다가 HTTPS 로 바뀌면 다시 보냅니다. 그래서 **두 번째 사람을 넣기 전에** 바꿉니다.
+
+1. 회사에서 서버 이름으로 된 인증서(중간 인증서까지 든 `server.pem`)와 키(`server.key`)를 받아 `team-server/certs/` 에 둡니다.
+2. 컨테이너만 읽게 합니다: `sudo chown 10001 certs/server.* && sudo chmod 400 certs/server.*`
+3. `.env` 에 적습니다.
+
+   ```
+   TK_BASE_URL=https://서버이름:8080
+   TK_TLS_CERT=/certs/server.pem
+   TK_TLS_KEY=/certs/server.key
+   ```
+4. `docker compose up -d` 로 다시 켜고, 각자 PC 에서 `share-info connect https://서버이름:8080` 과 프로젝트마다 `share-info team on` 을 한 번 더 합니다. 2번의 MCP 주소도 `https://` 로 바꿉니다.
+5. HTTP 로 쓰던 비밀번호와 토큰은 지나가며 보였을 수 있으니 새로 만들고, 옛 토큰은 '내 연결' 에서 끊습니다.
+
+앞에 이미 HTTPS 를 풀어 주는 프록시가 있으면 `TK_BASE_URL` 만 `https://…` 로 바꿉니다. 회사가 만든 인증서면 Claude Code 와 Copilot 에는 `NODE_EXTRA_CA_CERTS=회사인증서.pem` 이 필요할 수 있습니다.
 
 ## 2. 팀원 연결 (각자 3분)
 
@@ -53,6 +72,7 @@ VS Code 의 Copilot 은 명령 팔레트의 `MCP: Open User Configuration` 에 �
 ```
 
 - Copilot Business·Enterprise 는 조직의 "MCP servers in Copilot" 정책이 **기본으로 꺼져 있습니다**. 도구가 안 보이면 관리자에게 켜 달라고 하세요 ([GitHub 문서](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/extend-copilot-chat-with-mcp)).
+- 결정 이력을 모으려면 PC 에 [share-info](../README.md#팀과-결정-이력-나누기) 를 깔고 `connect` 와 `team on` 을 합니다.
 - 컴퓨터에 프록시가 걸려 있으면 `NO_PROXY` 에 서버 주소를 더합니다.
 
 ## 3. 쓰기
@@ -61,11 +81,16 @@ VS Code 의 Copilot 은 명령 팔레트의 `MCP: Open User Configuration` 에 �
 
 | 하는 일 | 어디서 |
 |---|---|
-| 찾기 · 읽기 · 제안 올리기 · 한 대목만 바꾸기 · 덧붙이기 · 인계 올리기 · 목록 · 읽기 · 가져가기 | 에이전트 (MCP 도구 9개, 읽기만 토큰은 4개) |
+| 찾기 · 읽기 · 제안 올리기 · 한 대목만 바꾸기 · 덧붙이기 · 인계 올리기 · 목록 · 읽기 · 가져가기 · 결정 찾기 · 결정 읽기 | 에이전트 (MCP 도구 11개, 읽기만 토큰은 6개) |
 | **승인 · 거절 · 되돌리기** · 민감한 글 숨기기 · 문서 가져오기 · 토큰 만들기와 끊기 | 사람 (웹 화면에만 있음) |
+| 결정 **공유 · 확인 · 틀림 · 이유 고치기 · 바뀐 결정 잇기** · 프로젝트의 자동 공유와 분야 | 사람 (웹 화면에만 있음) |
 | 사람 넣기 `add` · 비밀번호 다시 정하기 `invite` · 바로 막기 `disable` · 다시 켜기 `enable` · 목록 `people` | 관리자 (서버 명령) |
 
 승인 화면은 고친 줄, 가린 곳의 수, 이름이 비슷한 주제를 함께 보여 줍니다. 사람 이름과 회사 기밀은 자동으로 못 가리니 승인할 때 봐 주세요.
+
+**결정 이력**: 웹의 '결정' 에서 프로젝트 · 분야 · 파일 · 낱말로 찾습니다. 에이전트에게는 "왜 이렇게 구현했는지 팀 결정에서 찾아줘" 라고 합니다.
+똑같은 결정만 저절로 한 줄로 묶고, 비슷하거나 서로 다른 것은 후보로 나란히 보여 주어 사람이 같다 · 다르다 · 이것으로 바뀌었다를 고릅니다. 바뀐 결정은 지우지 않고 새것과 이어 둡니다.
+'내 기록' 에서 공유하지 않은 것은 목록, 찾기, 건수, 변경 기록 어디에서도 남에게 보이지 않습니다. 다만 서버의 파일을 열 수 있는 관리자는 볼 수 있습니다.
 
 **있던 문서 가져오기**: 웹의 '문서 가져오기' 에서 폴더째 고르면(한 번에 500개, 20MB) 새 글 · 고침 · 올리지 않을 것과 이유를 먼저 보여 주고, 고른 것만 제안으로 올립니다. 승인은 하나씩 합니다. 같은 폴더를 다시 골라도 겹치지 않고, 아직 확인 안 한 것은 한 번에 되돌릴 수 있습니다. 그림과 첨부는 가져오지 않고, 4만 자가 넘는 글과 제목이 같은 글은 이유를 알리고 뺍니다.
 
@@ -88,7 +113,8 @@ docker compose stop && docker compose run --rm -T --entrypoint sh team-knowledge
 
 ## 5. 알아 둘 것
 
-- 지금은 HTTP 라 사내망에서 오가는 비밀번호와 토큰이 암호화되지 않습니다. HTTPS 를 붙이면 `TK_BASE_URL` 을 `https://…` 로 바꿉니다.
+- HTTP 로 켜면 오가는 비밀번호, 토큰, 가린 대화가 암호화되지 않습니다. 팀이 쓰기 전에 1번의 HTTPS 로 바꾸세요.
+- 세션의 대화는 Azure OpenAI 까지 갑니다. Azure 가 악용 감시용으로 잠시 보관하는지는 구독 설정에 달렸으니 [UNCONFIRMED](docs/UNCONFIRMED.md) 13번을 먼저 확인하세요.
 - 로그인한 사람은 누구나 모든 글을 보고 승인할 수 있습니다. 자기 에이전트가 올린 것도 승인할 수 있습니다.
 - 숨긴 글을 이미 읽어 간 에이전트의 기억까지 지울 수는 없습니다.
 - 토큰으로는 승인에 닿지 못하지만, 사람의 비밀번호나 로그인된 브라우저를 에이전트에게 맡기면 막을 수 없습니다.

@@ -10,8 +10,12 @@
 | SI-4 | VS Code Copilot: `share-info init --vscode` 뒤 에이전트 모드에서 도구 목록과 `share-info doctor` | 도구 8개와 '마지막 기록' 이 보임. 훅이 안 돌면 기록은 에이전트가 적은 것만 남음 |
 | SI-5 | 실제 모델이 `work_start`·`work_note` 를 스스로 부르는지 작업 5개로 보기 | 안 부르면 저장소의 `AGENTS.md` 에 "고치기 전에 work_start" 한 줄 더하기 |
 | SI-6 | `share-info work T-n --with copilot` 을 작은 작업으로 | 기준이 통과하면 스스로 멈춤 |
-| SI-7 | `.env.example` 을 `~/.share-info/.env` 로 옮겨 채우고 `share-info digest T-n` | 근거 번호가 붙은 줄이 나옴 |
+| SI-7 | 팀 서버에 연결한 뒤 `share-info digest T-n` | 근거 번호가 붙은 줄이 나옴 |
 | SI-8 | 동료에게 이력을 건네기 전에 보안 담당에게 `export` 파일을 보여 주기 | 허락한 범위에서만 건넴 |
 | SI-9 | `share-info plan "작은 요구" --with copilot` 과 `share-info work --all --with copilot --commit` 을 연습용 저장소에서 | 나눈 일이 `review` 에 나오고, 승인한 것만 차례로 끝나 커밋됨. 제안이 쓸 만한지는 사람이 봄 |
+| SI-10 | `share-info connect` 와 `team on` 뒤, 결정이 있는 짧은 대화를 하나 하고 창을 닫기 | 1~2분 안에 웹의 '내 기록' 에 나옴. 안 나오면 `share-info team status` |
+| SI-11 | `share-info team preview` 를 진짜 대화로 보기 | 이름, 키, 회사 기밀이 가려져 있음. 덜 가려진 낱말은 `~/.share-info/mask.txt` 에 |
+| SI-12 | 회사 인증서를 쓰는 HTTPS 서버에 붙이기 | `connect` 가 됨. 윈도우 인증서 저장소를 그대로 씀. 안 되면 `SSL_CERT_FILE` 에 회사 인증서 파일 |
+| SI-13 | 파이썬 폴더 이름에 띄어쓰기가 있는 PC 에서 `share-info init` | 짧은 이름으로 들어가거나, 안 된다고 알려 줌 |
 
 정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)
