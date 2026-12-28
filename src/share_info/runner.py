@@ -135,5 +135,5 @@ def run(prj: Project, tid: int, agent: str, rounds: int = 3, minutes: int = 30, 
             return "멈췄습니다: 고쳤지만 똑같은 실패가 되풀이됩니다. 사람이 봐 주세요."
         last_fail = fail
         # 한 줄로만 쓴다. 윈도우의 .cmd 는 줄이 바뀌면 뒤를 버린다. 실패한 출력은 이력과 함께 들어간다
-        prompt = f"share-info 의 작업 T-{tid} 를 이어서 하세요. 방금 확인이 실패했습니다. 대화에 받은 작업 이력의 마지막 출력을 보고, 시험을 고치거나 지우지 말고 코드를 고치세요."
+        prompt = f"share-info 의 작업 T-{tid} 를 이어서 하세요. 방금 확인이 실패했습니다. 대화에 받은 작업 이력의 마지막 출력을 보고, 시험이나 시험 설정을 고치거나 지우지 말고 코드를 고치세요."
     return f"멈췄습니다: 정한 {rounds}번을 다 했습니다."

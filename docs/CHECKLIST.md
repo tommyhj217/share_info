@@ -18,5 +18,7 @@
 | SI-12 | 회사 인증서를 쓰는 HTTPS 서버에 붙이기 | `connect` 가 됨. 윈도우 인증서 저장소를 그대로 씀. 안 되면 `SSL_CERT_FILE` 에 회사 인증서 파일 |
 | SI-13 | 파이썬 폴더 이름에 띄어쓰기가 있는 PC 에서 `share-info init` | 짧은 이름으로 들어가거나, 안 된다고 알려 줌 |
 | SI-14 | 이 저장소를 Claude Code 로 열고 `/memory`, Copilot 으로 열고 "이 저장소에서 지킬 결정을 말해 줘" | `AGENTS.md` 가 나오고 답이 그 내용과 같음. Claude Code 에서 안 나오면 2.1.277 이상인지, 위 폴더에 `CLAUDE.md` 가 있는지 보기 |
+| SI-15 | 연습용 저장소에서 확인이 한 번 통과한 뒤, 코드를 깨뜨리고 `pytest.ini` 에 `addopts = --ignore=그 시험` 을 적어 커밋하고 `share-info verify T-n` | '사람 확인 필요' 와 `pytest.ini` 가 나옴. '완료' 면 안 됨 |
+| SI-16 | 내 프로젝트의 확인 명령이 부르는 스크립트가 또 다른 파일을 부르는지 보기 | 부르면 `share-info guard 그파일` 로 더함 |
 
 정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)
