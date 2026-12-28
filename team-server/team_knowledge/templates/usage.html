@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}AI 사용량{% endblock %}{% block main %}<h1>AI 사용량</h1>
+<p>오늘 <b>{{ '{:,}'.format(u.today) }}</b> 토큰{% if u.limit %} / 하루 한도 {{ '{:,}'.format(u.limit) }}{% else %} · 한도 없음{% endif %}</p>
+{% if u.limit and u.today >= u.limit %}<div class="warn">한도에 닿아 새로 요약하지 않습니다. 기다리는 세션은 자정이 지나면 이어서 요약합니다.</div>{% endif %}
+<ul class="rows">{% for d in u.days %}<li><div class="line"><b>{{ d.day }}</b><span>{{ '{:,}'.format(d.total) }} 토큰{% if d.cost is not none %} · 약 ${{ '%.2f'|format(d.cost) }}{% endif %}</span></div>
+<div class="dim">호출 {{ d.calls }}번 · 입력 {{ '{:,}'.format(d.input) }}{% if d.cached %} (캐시 {{ '{:,}'.format(d.cached) }}){% endif %} · 출력 {{ '{:,}'.format(d.output) }} · 그중 내 것 {{ '{:,}'.format(d.mine) }}</div>
+{% if d.bad or d.guessed %}<div class="dim">{% if d.bad %}요약하지 못한 호출 {{ d.bad }}번{% endif %}{% if d.bad and d.guessed %} · {% endif %}{% if d.guessed %}사용량을 몰라 글 길이로 어림한 호출 {{ d.guessed }}번{% endif %}</div>{% endif %}</li>{% else %}<li class="dim">최근 30일 동안 부른 적이 없습니다.</li>{% endfor %}</ul>
+<p class="dim">세션 요약과 digest 가 쓴 것만 셉니다. 하루는 한국 시각 자정에 바뀝니다. 대화 내용은 적지 않습니다.{% if u.priced %} 돈은 관리자가 적은 값으로 셈한 어림이고, 청구서는 Azure 에서 보세요.{% endif %}</p>{% endblock %}

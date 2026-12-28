@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import api, azure, decisions, handover, importer, knowledge, members, store as st, tasks
+from . import api, azure, decisions, handover, importer, knowledge, members, store as st, tasks, usage
 from .backup import KST, Daily
 from .store import Actor, Refused, Store
 
@@ -144,7 +144,10 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     # ---- 오늘과 확인할 것
     def home(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         return show("today.html", me, t=tasks.home(store, web(me)), hands=handover.listing(store, web(me)), memos=tasks.memos(store, web(me)), count=decisions.waiting(store, web(me)),
-                    problem=azure.problem() or api.alone_only(store, base_url))
+                    problem=azure.problem() or api.alone_only(store, base_url) or usage.reached(store), used=usage.today(store), most=usage.limit())
+
+    def ai(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        return show("usage.html", me, u=usage.page(store, web(me)))
 
     def review(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         return show("review.html", me, items=knowledge.waiting(store), tasks=tasks.waiting(store, web(me)), handovers=handover.listing(store, web(me))["items"], alerts=handover.alerts(store), count=decisions.waiting(store, web(me)))
@@ -348,5 +351,5 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
         Route("/import", person(bring), methods=["GET", "POST"]), Route("/import/go", person(bring_go), methods=["POST"]), Route("/import/{id:int}", person(bring_one), methods=["GET", "POST"]),
         Route("/d", person(d_list)), Route("/d/{id:int}", person(d_page)), Route("/d/{id:int}/do", person(d_do), methods=["POST"]), Route("/pairs", person(pairs), methods=["GET", "POST"]),
         Route("/r", person(r_list)), Route("/r/do", person(r_do), methods=["POST"]),
-        Route("/changes", person(changes)), Route("/changes/{seq:int}/undo", person(undo), methods=["POST"]), Route("/me", person(mine), methods=["GET", "POST"]),
+        Route("/usage", person(ai)), Route("/changes", person(changes)), Route("/changes/{seq:int}/undo", person(undo), methods=["POST"]), Route("/me", person(mine), methods=["GET", "POST"]),
     ]

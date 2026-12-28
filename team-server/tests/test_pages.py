@@ -67,10 +67,10 @@ def fill(a, b):
     a.hand("FAKE 가져오기 고치던 것", task="W-1")
     a.post("/memo", text=f"FAKE 다음 모임에서 물어볼 것\n{LONG}")
     a.know("FAKE 새 항목")
-    return ("today", "/", "FAKE"), ("review", "/review", "FAKE"), ("tasks", "/w", "FAKE"), ("task", "/w/1", "FAKE"), ("proposal", "/w/7", "FAKE"), ("month", "/w/month", "FAKE")
+    return ("today", "/", "FAKE"), ("review", "/review", "FAKE"), ("usage", "/usage", "AI 사용량"), ("tasks", "/w", "FAKE"), ("task", "/w/1", "FAKE"), ("proposal", "/w/7", "FAKE"), ("month", "/w/month", "FAKE")
 
 
 @pytest.mark.skipif(not CHROME, reason="크롬이 필요")
-@pytest.mark.parametrize("part", [0, 1, 2])
+@pytest.mark.parametrize("part", [0, 1, 2, 3])
 def test_task_pages_fit(two, tmp_path, part):
     fit(two[0], tmp_path, *fill(*two)[part * 2:part * 2 + 2])

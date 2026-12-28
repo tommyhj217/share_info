@@ -63,4 +63,4 @@ jobs:
           (cd ../old/team-server && docker compose up -d --build --wait && $T add FAKE-OLD | grep -q /join/)
           docker compose up -d --build --wait
           $T people | grep FAKE-OLD
-          $T backups | grep before-v6
+          $T backups | grep before-v7

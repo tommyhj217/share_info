@@ -12,6 +12,11 @@ services:
       AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
       AZURE_OPENAI_DEPLOYMENT_SUMMARY: ${AZURE_OPENAI_DEPLOYMENT_SUMMARY:-}
       AZURE_OPENAI_HOST: ${AZURE_OPENAI_HOST:-}
+      # AI 하루 한도(토큰). 비우면 3,000,000, 0 이면 한도 없음. 값을 적으면 화면에 돈으로도 보여 준다 (토큰 백만 개의 달러)
+      TK_AI_DAILY_TOKENS: ${TK_AI_DAILY_TOKENS:-}
+      TK_AI_PRICE_IN: ${TK_AI_PRICE_IN:-}
+      TK_AI_PRICE_CACHED: ${TK_AI_PRICE_CACHED:-}
+      TK_AI_PRICE_OUT: ${TK_AI_PRICE_OUT:-}
       # HTTPS. 인증서와 키를 certs 폴더에 두고 .env 에 두 줄을 적는다
       TK_TLS_CERT: ${TK_TLS_CERT:-}
       TK_TLS_KEY: ${TK_TLS_KEY:-}

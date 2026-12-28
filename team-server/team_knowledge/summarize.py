@@ -439,9 +439,9 @@ def _text(lines: list[Line], files: list[str], known: list[Known] | None = None,
     return have + "\n".join(f"[{i}] {MARKS[x.who]}: {x.text}" for i, x in enumerate(lines, 1)) + ("\n\n고친 파일: " + ", ".join(files) if files else "")
 
 
-def session(lines: list[Line], files: list[str], known: list[Known] | None = None, facts: list[Known] | None = None) -> dict[str, Any]:
+def session(meter: azure.Meter, lines: list[Line], files: list[str], known: list[Known] | None = None, facts: list[Known] | None = None) -> dict[str, Any]:
     c = Check(lines, files)
-    got = azure.ask(PROMPT, _text(lines, files, known, facts), SCHEMA, "session")
+    got = azure.ask(PROMPT, _text(lines, files, known, facts), SCHEMA, "session", meter)
     try:
         found = (got.get("decisions") or [])[:30]
         new, changes, unplaced = c.decisions(found, known)
@@ -450,16 +450,16 @@ def session(lines: list[Line], files: list[str], known: list[Known] | None = Non
         out = {"goal": c.item(got.get("goal") or {}), "done": c.items(got.get("done")), "failed": c.items(got.get("failed")), "remaining": c.items(got.get("remaining")),
                "decisions": new, "changes": changes, "unplaced": unplaced, "facts": learned, "fact_changes": fixed}
     except (AttributeError, TypeError):
-        raise azure.NotNow("Azure 의 답이 정한 모양이 아닙니다.") from None
+        raise azure.NotNow("Azure 의 답이 정한 모양이 아닙니다.", stuck=True) from None
     return {**out, "dropped": c.dropped}
 
 
-def digest(lines: list[Line]) -> dict[str, Any]:
+def digest(meter: azure.Meter, lines: list[Line]) -> dict[str, Any]:
     """PC 의 `share-info digest`. 아무것도 저장하지 않는다."""
     c = Check(lines, [])
-    got = azure.ask(DIGEST_PROMPT, _text(lines, []), DIGEST, "digest")
+    got = azure.ask(DIGEST_PROMPT, _text(lines, []), DIGEST, "digest", meter)
     try:
         rows = [{"text": t, "lines": c.cited(d["lines"])} for d in (got.get("lines") or [])[:10] if (t := c.item(d))]
     except (AttributeError, TypeError, KeyError):
-        raise azure.NotNow("Azure 의 답이 정한 모양이 아닙니다.") from None
+        raise azure.NotNow("Azure 의 답이 정한 모양이 아닙니다.", stuck=True) from None
     return {"lines": rows, "dropped": c.dropped}

@@ -18,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from . import azure, decisions, members, summarize
+from . import azure, decisions, members, summarize, usage
 from .mask import clean
 from .store import Actor, Refused, Store, name_key, stamp, text_field
 
@@ -106,7 +106,7 @@ def take(store: Store, who: Actor, p: SessionIn) -> dict[str, Any]:
     have = decisions.own(store, who, p.project, p.session)
     if any(x.who in "UPA" for x in lines):
         said = " ".join(x.text for x in lines if x.who in "UPA")
-        got = summarize.session(lines, files, decisions.nearest(have, said), decisions.nearest(decisions.own(store, who, p.project, p.session, "fact"), said))
+        got = summarize.session(usage.Meter(store, who, "session"), lines, files, decisions.nearest(have, said), decisions.nearest(decisions.own(store, who, p.project, p.session, "fact"), said))
     direct = []
     for x in p.said:
         topic, what = text_field("주제", x.topic, 80, one_line=True)[0], " ".join(clean(x.what)[0].split())[:300]
@@ -141,7 +141,7 @@ def routes(store: Store, base_url: str) -> list[Route]:
                 got = await run(req, who, model.model_validate_json(await req.body()) if model else None)
                 return JSONResponse(got, headers={"Cache-Control": "no-store"})
             except azure.NotNow as e:
-                return JSONResponse({"error": str(e), "later": True}, 503)
+                return JSONResponse({"error": str(e), "later": True, **({"until": e.until} if e.until else {}), **({"stuck": True} if e.stuck else {})}, 503)
             except Refused as e:
                 return JSONResponse({"error": str(e)}, 409)
             except ValidationError as e:                           # 넣은 값은 되풀이하지 않는다
@@ -157,7 +157,7 @@ def routes(store: Store, base_url: str) -> list[Route]:
     async def hello(req: Request, who: Actor, _: None) -> Any:
         def get() -> dict[str, Any]:
             with store.read() as db:
-                return {"name": db.execute("SELECT name FROM members WHERE id=?", (who.member,)).fetchone()[0], "read_only": who.read_only, "problem": azure.problem() or alone_only(store, base_url)}
+                return {"name": db.execute("SELECT name FROM members WHERE id=?", (who.member,)).fetchone()[0], "read_only": who.read_only, "problem": azure.problem() or alone_only(store, base_url) or usage.reached(store)}
         return await anyio.to_thread.run_sync(get)
 
     async def project(req: Request, who: Actor, p: ProjectIn) -> Any:
@@ -175,7 +175,7 @@ def routes(store: Store, base_url: str) -> list[Route]:
         if sum(len(x.text) for x in p.lines) > MOST_CHARS:
             raise Refused("보낸 글이 너무 깁니다.")
         async with gate:
-            return await anyio.to_thread.run_sync(summarize.digest, [summarize.Line(x.who, clean(x.text)[0]) for x in p.lines])
+            return await anyio.to_thread.run_sync(summarize.digest, usage.Meter(store, who, "digest"), [summarize.Line(x.who, clean(x.text)[0]) for x in p.lines])
 
     async def known(req: Request, who: Actor, _: None) -> Any:
         return await anyio.to_thread.run_sync(decisions.cached, store, who, req.query_params.get("project", "")[:64])

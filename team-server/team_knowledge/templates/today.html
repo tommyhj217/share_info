@@ -19,4 +19,4 @@
 <section class="card o6"><h2>어제부터 바뀐 것</h2><ul class="rows">{% for c in t.changed %}<li><span class="dim">{{ c.what }}</span><div><a href="{{ c.href }}">{{ c.text }}</a></div></li>{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>{% if t.changed_more %}<p class="dim"><a href="/changes">변경 기록</a>에 {{ t.changed_more }}건 더</p>{% endif %}</section>
 </div>
 </div>
-<p class="dim">마지막 자동 백업 {{ backup.last|when or '없음' }} · {{ backup.count }}개 보관</p>{% endblock %}
+<p class="dim">마지막 자동 백업 {{ backup.last|when or '없음' }} · {{ backup.count }}개 보관<br><a href="/usage">오늘 쓴 AI</a> {{ '{:,}'.format(used) }} 토큰{% if most %} / 하루 한도 {{ '{:,}'.format(most) }}{% endif %}</p>{% endblock %}
