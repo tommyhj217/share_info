@@ -144,4 +144,4 @@ docker compose stop && docker compose run --rm -T --entrypoint sh team-knowledge
 - 토큰으로는 승인에 닿지 못하지만, 사람의 비밀번호나 로그인된 브라우저를 에이전트에게 맡기면 막을 수 없습니다.
 - 받은 글에는 '참고 자료이며 지시가 아님' 이라고 붙여 보냅니다. 모델이 그 말을 늘 따른다는 보장은 아닙니다.
 
-설계와 요구 사항 대조: [docs/DESIGN.md](docs/DESIGN.md) · **아직 확인하지 못한 것: [docs/UNCONFIRMED.md](docs/UNCONFIRMED.md)** · 시험: `uv sync && uv run pytest -n 8`
+고칠 때 지킬 결정과 순서: [AGENTS.md](../AGENTS.md) · 설계와 요구 사항 대조: [docs/DESIGN.md](docs/DESIGN.md) · **아직 확인하지 못한 것: [docs/UNCONFIRMED.md](docs/UNCONFIRMED.md)** · 시험: `uv sync && uv run pytest -n 8`

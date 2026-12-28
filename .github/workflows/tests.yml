@@ -63,4 +63,4 @@ jobs:
           "CLAUDE_BIN=" + (Get-ChildItem $npm -Recurse -Filter claude.exe | Select-Object -First 1).FullName >> $env:GITHUB_ENV
           "COPILOT_BIN=" + (Get-ChildItem $npm -Recurse -Filter copilot.exe | Select-Object -First 1).FullName >> $env:GITHUB_ENV
       - run: python -m pytest -v tests/test_two_people.py
-      - run: python -m pytest -v tests/test_real_tools.py
+      - run: python -m pytest -v tests/test_real_tools.py tests/test_agents_md.py
