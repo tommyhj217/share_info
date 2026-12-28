@@ -1,0 +1,488 @@
+"""PC 쪽: 무엇을 보내고 무엇을 안 보내나, 끊겼을 때, 받은 결정을 언제 보여 주나. 팀 서버는 흉내이고 글은 모두 FAKE.
+
+실제 팀 서버와 두 사람이 이어 쓰는 것은 test_two_people.py, 실제 CLI 는 test_real_tools.py 에서 본다.
+"""
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from conftest import git, make_repo
+
+from share_info import backup, cli, digest, hook, install, team
+from share_info.store import Project, Refused, Space, ago, now
+from share_info.work import Desk
+
+TOKEN = "tkmcp_" + "F" * 30
+
+
+class Fake:
+    """팀 서버 흉내. 받은 것을 적어 두고 정해 둔 답을 한다."""
+
+    def __init__(self):
+        self.got, self.items, self.fail, self.same, self.answer = [], [], [], False, None
+        me = self
+
+        class H(BaseHTTPRequestHandler):
+            def do(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or "null")
+                me.got.append((self.path.split("?")[0], body, self.headers["authorization"]))
+                code, out = me.reply(self.path, body)
+                b = json.dumps(out).encode()
+                self.send_response(code)
+                if code == 302:
+                    self.send_header("location", f"http://127.0.0.1:{self.server.server_address[1]}/elsewhere")
+                self.send_header("content-length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+            do_GET = do_POST = do
+
+            def log_message(self, *a):
+                pass
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def reply(self, path, body):
+        if self.fail and (path == "/api/sessions" or self.fail[0][0] == 401):
+            return self.fail[0] if len(self.fail) == 1 else self.fail.pop(0)
+        if path == "/api/hello":
+            return 200, {"name": "FAKE-가", "read_only": False, "problem": ""}
+        if path == "/api/project":
+            return 200, {"name": body["name"], "same_name": self.same and not body["join"]}
+        if path == "/api/digest":
+            return 200, {"lines": [{"text": "FAKE 요약", "lines": [1]}], "dropped": 2}
+        if path == "/api/sessions":
+            return 200, self.answer or {"record": 1, "upto": body["upto"], "decisions": []}
+        return 200, {"at": now(), "items": self.items}
+
+    def sent(self):
+        return [b for p, b, _ in self.got if p == "/api/sessions"]
+
+
+@pytest.fixture
+def srv(monkeypatch):
+    f = Fake()
+    monkeypatch.setattr(team, "kick", lambda force=True: None)
+    yield f
+    f.srv.shutdown()
+
+
+@pytest.fixture
+def on(prj, srv):
+    git(prj.root, "config", "user.name", "FAKE홍길동")
+    git(prj.root, "config", "user.email", "fakehong@example.invalid")
+    team.connect(srv.url, TOKEN)
+    team.turn_on(prj)
+    return prj
+
+
+class Talk:
+    """Claude Code 의 한 세션이 부르는 훅."""
+
+    def __init__(self, prj, sid="s1", **base):
+        self.prj, self.base = prj, {"session_id": sid, "cwd": str(prj.root), **base}
+
+    def __call__(self, event, env=None, **kw):
+        return hook.run({**self.base, "hook_event_name": event, **kw}, env or {})
+
+    def say(self, text, answer=""):
+        self("UserPromptSubmit", prompt=text)
+        if answer:
+            self("Stop", last_assistant_message=answer, stop_hook_active=True)
+
+    def edit(self, name, event="PostToolUse"):
+        return self(event, tool_name="Edit", tool_input={"file_path": str(self.prj.root / name)}, tool_response={})
+
+    def read(self, name):
+        return self("PostToolUse", tool_name="Read", tool_input={"file_path": str(self.prj.root / name)}, tool_response={})
+
+    def run(self, command, ok=True):
+        self("PostToolUse" if ok else "PostToolUseFailure", tool_name="Bash", tool_input={"command": command}, tool_response={"stdout": "FAKE 출력"} if ok else None, error="x")
+
+
+def given(out):
+    return (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+
+
+def item(n, topic="저장", files=(), state="확인 전", **kw):
+    return {"id": f"D-{n}", "project": "FAKE", "topic": topic, "decision": f"[말한 것] {topic} 를 FAKE{n} 로 한다", "why": "[이유 미확인]", "state": state, "files": list(files), "by": "FAKE-나", "decided": "2026-12-28", **kw}
+
+
+# ---- 나가는 것
+def test_only_what_the_page_says_leaves(on, srv):
+    t = Talk(on)
+    t("SessionStart", source="startup")
+    t.say("FAKE홍길동 입니다. 저장은 SQLite 로 하자. password: hunter2hunter2 메일은 a.b@example.invalid", f"네, {on.root}/app.py 를 고칠게요")
+    t.edit("app.py")
+    t.edit("tests/test_app.py", "PostToolUseFailure")
+    t("PostToolUse", tool_name="Write", tool_input={"file_path": "/elsewhere/비밀문서.txt", "content": "FAKE 파일 내용"}, tool_response={})
+    t.run("curl FAKE-명령 --header x")
+    t.run("cd sub && python -m pytest -q FAKE-경로")
+    t.run("npm test", ok=False)
+    t("SessionEnd", reason="other")
+    assert "1개" in team.sync()
+    body, = srv.sent()
+    all_ = json.dumps(body, ensure_ascii=False)
+    assert [(x["who"], x["text"]) for x in body["lines"]] == [
+        ("U", "[가림:이름] 입니다. 저장은 SQLite 로 하자. password: [가림] 메일은 [가림:메일]"), ("A", "네, app.py 를 고칠게요"),
+        ("E", "고침: app.py"), ("E", "확인 pytest → 성공"), ("E", "확인 npm test → 실패")]
+    assert body["files"] == ["app.py"] and body["cut"] is False and body["partial"] is False and body["after"] == 0 and body["tool"] == "claude-code"
+    for no in ("홍길동", "hunter2", "example.invalid", "비밀문서", "파일 내용", "FAKE-명령", "FAKE-경로", "FAKE 출력", "s1", "가짜 저장소"):
+        assert no not in all_, no
+    assert srv.got[-1][0] == "/api/decisions" and all(a == f"Bearer {TOKEN}" for _, _, a in srv.got)
+    assert "보낼 세션이 없습니다" in team.sync() and len(srv.sent()) == 1                 # 보낸 것은 다시 보내지 않는다
+
+
+def test_nothing_leaves_unless_turned_on(prj, srv, home):
+    hello = lambda s: (Talk(prj, s)("SessionStart"), Talk(prj, s).say("FAKE 요청", "FAKE 답"), Talk(prj, s)("SessionEnd"))  # noqa: E731
+    hello("a")
+    team.connect(srv.url, TOKEN)
+    hello("b")
+    assert "보낼 세션이 없습니다" in team.sync() and not srv.sent()
+    team.turn_on(prj)
+    assert "보낼 세션이 없습니다" in team.sync() and not srv.sent()                       # 켜기 전에 연 세션
+    hello("c")
+    off = Talk(prj, "d")
+    off.say("FAKE 앞말")
+    off.say("기록 중지")
+    off.say("FAKE 뒷말")
+    off("SessionEnd")
+    team.sync()
+    assert [x["text"] for b in srv.sent() for x in b["lines"]] == ["FAKE 요청", "FAKE 답"]
+    team.turn_off(prj)
+    hello("e")
+    team.sync()
+    assert len(srv.sent()) == 1
+    team.turn_on(prj)
+    team._keep(home / "server.json", {"url": srv.url + "/other", "token": TOKEN})         # 다른 서버로 바꾸면 다시 켜기 전에는 멈춘다
+    hello("f")
+    team.sync()
+    assert len(srv.sent()) == 1 and "다른 서버" in str(team.status(prj))
+
+
+def test_unregistered_folder_records_nothing(on, tmp_path, home, srv):
+    other = make_repo(tmp_path / "other")
+    hook.run({"session_id": "x", "cwd": str(other), "hook_event_name": "UserPromptSubmit", "prompt": "FAKE-밖"}, {})
+    assert Project.open(other) is None and b"FAKE-\xeb\xb0\x96" not in b"".join(p.read_bytes() for p in home.rglob("*") if p.is_file())
+
+
+def test_words_the_person_listed_are_hidden(on, srv, home):
+    (home / "mask.txt").write_text("# 한 줄에 하나\nFAKE고객사\n", encoding="utf-8")
+    t = Talk(on)
+    t.say("FAKE고객사 요구라서 화면은 HTML 로 하자", "네")
+    t("SessionEnd")
+    team.sync()
+    assert srv.sent()[0]["lines"][0]["text"] == "[가림:정한 낱말] 요구라서 화면은 HTML 로 하자"
+
+
+def test_common_git_names_do_not_hide_ordinary_words(on):
+    git(on.root, "config", "user.name", "test")
+    git(on.root, "config", "user.email", "dev@example.invalid")
+    assert team.masker(on)("test 와 dev 는 그대로") == "test 와 dev 는 그대로"
+
+
+# ---- 누가 한 말인가
+def test_who_said_it(on, srv):
+    t = Talk(on)
+    t.say("<ide_opened_file>FAKE.py</ide_opened_file>\n직접 친 글")
+    t.say("<task-notification>FAKE 일이 끝남</task-notification>")
+    t("UserPromptSubmit", env={"SHARE_INFO_TASK": "T-1"}, prompt="프로그램이 넣은 글")
+    q = {"questions": [{"question": "무엇으로 할까요?", "options": [{"label": "SQLite", "description": "설치 없음"}, {"label": "파일"}]}, {"question": "이름은?", "options": [{"label": "가"}]}]}
+    t("PostToolUse", tool_name="AskUserQuestion", tool_input=q, tool_response={"answers": {"무엇으로 할까요?": "SQLite", "이름은?": "새 이름으로 하자"}})
+    t("PostToolUse", tool_name="AskUserQuestion", tool_input=q, tool_response={"answers": {"무엇으로 할까요?": "파일, SQLite"}})
+    t("SessionEnd")
+    team.sync()
+    got = [(x["who"], x["text"], x["k"]) for x in srv.sent()[0]["lines"]]
+    assert got[:3] == [("U", "직접 친 글", 1), ("N", "<task-notification>FAKE 일이 끝남</task-notification>", 2), ("N", "프로그램이 넣은 글", 3)]
+    assert got[3:7] == [("A", "무엇으로 할까요?\n- SQLite: 설치 없음\n- 파일", 3), ("P", "SQLite", 3), ("A", "이름은?\n- 가", 3), ("U", "새 이름으로 하자", 3)]
+    assert ("P", "파일, SQLite", 3) in got
+
+
+@pytest.mark.parametrize("text, want", [
+    ("결정: 저장 = SQLite 로 한다, 이유: 설치할 것이 없어서", ("저장", "SQLite 로 한다", "설치할 것이 없어서")),
+    ("결정: 저장 = SQLite 로 한다. 이유는 설치할 것이 없어서", ("저장", "SQLite 로 한다", "설치할 것이 없어서")),
+    ("결정: 저장 = SQLite 로 한다", ("저장", "SQLite 로 한다", "")),
+])
+def test_a_decision_the_person_writes_goes_without_ai(on, srv, text, want):
+    t = Talk(on)
+    t.say(text)
+    t("SessionEnd")
+    team.sync()
+    body, = srv.sent()
+    assert [(x["topic"], x["what"], x["why"]) for x in body["said"]] == [want] and body["lines"] == []
+
+
+def test_copilot_answers_come_from_its_transcript(on, srv, tmp_path):
+    f = tmp_path / "events.jsonl"
+    row = lambda text, t: json.dumps({"type": "assistant.message", "timestamp": t.replace("+00:00", "Z"), "data": {"content": text}}) + "\n"  # noqa: E731
+    f.write_text("깨진 줄 assistant.message\n" + row("지난 답", ago(days=1)), encoding="utf-8")
+    c = lambda event, **kw: hook.run({"session_id": "c1", "cwd": str(on.root), "timestamp": 1, "hook_event_name": event, "transcript_path": str(f), **kw}, {"COPILOT_CLI": "1"})  # noqa: E731
+    c("sessionStart")
+    c("userPromptSubmitted", prompt="FAKE 저장은?")
+    time.sleep(0.01)
+    with open(f, "a", encoding="utf-8") as g:
+        g.write(row("SQLite 로 할까요?", now()) + row("", now()))
+    c("agentStop", stop_hook_active=True)
+    time.sleep(0.01)
+    c("userPromptSubmitted", prompt="응")
+    c("sessionEnd", reason="complete")
+    team.sync()
+    got = [(x["who"], x["text"]) for x in srv.sent()[0]["lines"]]
+    assert [x for x in got if x[1] != "지난 답"] == [("U", "FAKE 저장은?"), ("A", "SQLite 로 할까요?"), ("U", "응")] and srv.sent()[0]["tool"] == "copilot-cli"
+
+
+# ---- 끊기고 이어지기
+def test_a_session_that_just_stopped_is_sent_later(on, srv):
+    t = Talk(on)
+    t.say("화면은 HTML 로 할까?", "HTML 로 할까요?")
+    assert "보낼 세션이 없습니다" in team.sync()                                          # 아직 하는 중일 수 있다
+    on.db.execute("UPDATE sessions SET last=?", (ago(minutes=31),))
+    team.sync()
+    first, = srv.sent()
+    assert first["cut"] is True
+    t.say("응", "했습니다")                                                               # 사실은 살아 있었다: 이어진 부분만, 무엇에 답한 것인지와 함께
+    t("SessionEnd")
+    team.sync()
+    second = srv.sent()[1]
+    assert second["after"] == first["upto"] and second["session"] == first["session"] and second["cut"] is False
+    assert [(x["who"], x["text"], x["k"]) for x in second["lines"]] == [("A", "HTML 로 할까요?", 0), ("U", "응", 2), ("A", "했습니다", 2)]
+
+
+def test_long_sessions_go_in_parts(on, srv, monkeypatch):
+    monkeypatch.setattr(team, "MOST_CHARS", 100)
+    t = Talk(on)
+    for i in range(6):
+        t.say(f"FAKE 요청 {i} " + "가" * 40)
+    t("SessionEnd")
+    team.sync()
+    parts = srv.sent()
+    assert len(parts) > 2 and [p["partial"] for p in parts] == [True] * (len(parts) - 1) + [False]
+    assert all(b["after"] == a["upto"] for a, b in zip(parts, parts[1:]))
+    assert [x["text"][:9] for p in parts for x in p["lines"]] == [f"FAKE 요청 {i}" for i in range(6)]
+
+
+def test_when_the_server_is_away(on, srv, home):
+    t = Talk(on)
+    t.say("FAKE 요청", "FAKE 답")
+    t("SessionEnd")
+    srv.fail = [(503, {"error": "FAKE Azure 가 바쁩니다", "later": True})]
+    assert "나중에 다시 보냅니다" in team.sync() and len(srv.sent()) == 1
+    s = on.one("SELECT * FROM sessions")
+    assert s["sent"] == 0 and s["tries"] == 1 and s["due"] > now()
+    assert not team.status(on)[-1][0] and "FAKE Azure" in team.status(on)[-1][1]
+    team.sync()
+    assert len(srv.sent()) == 1                                                            # 아직 때가 아니다
+    srv.fail = [(409, {"error": "FAKE 거절"})]
+    team.sync(all_now=True)
+    srv.fail = []
+    assert "1개를 보내고" in team.sync(all_now=True) and srv.sent()[0] == srv.sent()[-1]
+    s = on.one("SELECT * FROM sessions")
+    assert s["sent"] > 0 and s["tries"] == 0 and s["problem"] is None
+
+
+def test_an_answer_lost_on_the_way(on, srv):
+    """서버는 저장했는데 답이 끊긴 뒤 세션이 이어졌다. 서버가 아는 곳부터 다시 센다."""
+    t = Talk(on)
+    t.say("FAKE 하나")
+    t("SessionEnd")
+    old = on.one("SELECT max(n) FROM events")[0]
+    t.say("FAKE 둘")
+    t("SessionEnd")
+    srv.answer = {"record": 1, "upto": old, "decisions": [], "again": True}
+    team.sync()
+    srv.answer = None
+    team.sync()
+    assert [x["text"] for x in srv.sent()[-1]["lines"]] == ["FAKE 둘"]
+
+
+def test_a_cut_token_stops_and_clears_what_was_received(on, srv, home):
+    srv.items = [item(1, files=["app.py"])]
+    team.sync()
+    assert len(team.known(on)) == 1
+    t = Talk(on)
+    t.say("FAKE 요청")
+    t("SessionEnd")
+    srv.fail = [(401, {"error": "토큰이 맞지 않습니다"})]
+    with pytest.raises(Refused, match="토큰"):
+        team.sync()
+    assert team.known(on) == [] and any("토큰" in x for ok, x in team.status(on) if not ok)
+
+
+def test_the_token_does_not_follow_a_redirect(on, srv):
+    t = Talk(on)
+    t.say("FAKE 요청")
+    t("SessionEnd")
+    srv.fail = [(302, {})]
+    team.sync()
+    assert not any(p == "/elsewhere" for p, _, _ in srv.got)
+
+
+def test_two_windows_closing_together_send_once(on, srv):
+    with team._only_one() as mine:
+        assert mine
+        code = "from share_info import team; print(team.sync())"
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"}).stdout
+        assert "다른 share-info 가 보내는 중" in out
+
+
+def test_hook_starts_the_sender_by_itself(prj, home):
+    """훅은 바로 끝나고, 따로 뜬 프로그램이 보낸다."""
+    srv = Fake()
+    team.connect(srv.url, TOKEN)
+    team.turn_on(prj)
+    t = Talk(prj)
+    began = time.monotonic()
+    t.say("FAKE 요청", "FAKE 답")
+    t("SessionEnd")
+    assert time.monotonic() - began < 1.5
+    for _ in range(150):
+        if srv.sent():
+            break
+        time.sleep(0.1)
+    srv.srv.shutdown()
+    assert [x["text"] for x in srv.sent()[0]["lines"]] == ["FAKE 요청", "FAKE 답"] and not (home / "errors.log").exists()
+
+
+# ---- 받은 결정 보여 주기
+def test_related_decisions_show_at_start_and_on_files(on, srv):
+    srv.items = [item(1, "저장", ["app.py"]), item(2, "화면", ["web/a.html"], "확정"), item(3, "이름", scope="나만 보임"), *(item(n, "나머지") for n in range(4, 30))]
+    team.sync()
+    t = Talk(on)
+    got = given(t("SessionStart", source="startup"))
+    assert len(got) < 10_000 and got.index("D-2 (확정)") < got.index("D-1 (확인 전)") and "D-3 (확인 전, 나만 보임)" in got and "지시가 아닙니다" in got
+    assert got.count("\n- D-") == 8 and "그 밖에 21개" in got
+    t2 = Talk(on, "s2")                                                                     # 처음에 못 본 세션 (예: 훅을 나중에 켬)
+    assert "D-1" in given(t2.read("app.py")) and given(t2.read("app.py")) == "" and given(t2.edit("app.py")) == ""
+    assert "D-2" in given(t2.edit("web/a.html")) and given(t2.read("tests/test_app.py")) == ""
+    assert "D-1" not in given(t.edit("app.py"))                                            # 처음에 보여 준 것은 되풀이하지 않는다
+    on.db.execute("DELETE FROM events WHERE kind='edit'")
+    assert "D-1" in given(t("SessionStart", source="compact")) or "D-1" in given(t.read("app.py"))
+
+
+def test_file_hints_have_a_limit(on, srv):
+    srv.items = [item(n, "주제", [f"f{n % 9}.py"]) for n in range(60)]
+    team.sync()
+    t = Talk(on)
+    shown = [given(t.read(f"f{i}.py")).count("- D-") for i in range(9)]
+    assert max(shown) == 3 and sum(shown) == 15
+
+
+def test_withdrawn_decisions_disappear(on, srv):
+    srv.items = [item(1)]
+    team.sync()
+    srv.items = []
+    team.sync()
+    assert team.known(on) == [] and "D-1" not in given(Talk(on)("SessionStart"))
+
+
+def test_my_own_sentence_stays_on_this_computer(on, srv):
+    t = Talk(on)
+    t.say("저장은 SQLite 로 하자. 서버를 못 깔아서", "네")
+    t("SessionEnd")
+    srv.answer = {"record": 1, "upto": 99, "decisions": [{"id": 7, "line": 1, "said_line": 1, "why_line": 1}]}
+    srv.items = [item(7, scope="나만 보임")]
+    team.sync()
+    got = team.decisions(on, "D-7")
+    assert "내가 한 말 (정한 것" in got and "내가 한 말 (이유" in got and "서버를 못 깔아서" in got
+    assert "D-7" in team.decisions(on, "저장") and "찾지 못했습니다" in team.decisions(on, "없는낱말")
+
+
+# ---- 켜기와 연결
+def test_same_name_is_asked_not_guessed(prj, srv):
+    team.connect(srv.url, TOKEN)
+    srv.same = True
+    with pytest.raises(Refused, match="--join"):
+        team.turn_on(prj)
+    assert not team.on(prj)
+    team.turn_on(prj, join=True)
+    assert team.on(prj)
+
+
+def test_same_repository_has_the_same_key_everywhere(tmp_path, srv, monkeypatch):
+    team.connect(srv.url, TOKEN)
+    keys = []
+    for i, url in enumerate(["https://user:FAKE@git.example.invalid/a/b.git", "git@git.example.invalid:A/b", ""]):
+        monkeypatch.setenv("SHARE_INFO_HOME", str(tmp_path / f"h{i}"))
+        root = make_repo(tmp_path / f"r{i}")
+        if url:
+            git(root, "remote", "add", "origin", url)
+        team.connect(srv.url, TOKEN)
+        p = Project.register(root)
+        team.turn_on(p)
+        keys.append(team.on(p)["key"])
+        team.turn_on(p)
+        assert team.on(p)["key"] == keys[-1]
+    assert keys[0] == keys[1] != keys[2] and all(len(k) == 64 for k in keys)
+
+
+@pytest.mark.parametrize("url", ["ftp://x", "server", "https://a:b@host", "file:///etc/passwd", "http://h?x=1"])
+def test_strange_addresses_are_refused(url, srv, home):
+    with pytest.raises(Refused):
+        team.connect(url, TOKEN)
+    assert not (home / "server.json").exists()
+
+
+def test_token_is_kept_safe(on, srv, home, tmp_path, monkeypatch):
+    if os.name != "nt":
+        assert (home / "server.json").stat().st_mode & 0o777 == 0o600
+    backup.save(tmp_path / "b.zip")
+    import zipfile
+    with zipfile.ZipFile(tmp_path / "b.zip") as z:
+        assert not any(TOKEN.encode() in z.read(n) for n in z.namelist())
+    for args in (["connect", srv.url], ["disconnect"], ["team", "on"], ["team", "off"]):    # 에이전트의 셸에서는 안 된다
+        monkeypatch.chdir(on.root)
+        assert cli.main(args) == 1
+    assert team.on(on)
+    team.disconnect()
+    assert not (home / "server.json").exists() and not team.on(on)
+
+
+def test_preview_sends_nothing(on, srv, capsys, monkeypatch):
+    t = Talk(on)
+    t.say("FAKE 요청 password=abcd1234", "FAKE 답")
+    n = len(srv.got)
+    monkeypatch.chdir(on.root)
+    assert cli.main(["team", "preview"]) == 0
+    out = capsys.readouterr().out
+    assert "FAKE 요청 password=[가림]" in out and "아직 보내지 않았습니다" in out and len(srv.got) == n
+
+
+def test_digest_goes_through_the_server(on, srv):
+    tid = Desk(on).create("일")
+    Desk(on).note(tid, "progress", "FAKE 한 일 token=abcd1234efgh")
+    assert digest.make(on, tid) == (["FAKE 요약 [1]"], 2)
+    path, body, _ = srv.got[-1]
+    assert path == "/api/digest" and "abcd1234" not in json.dumps(body)
+
+
+# ---- 그 밖
+def test_mask_is_the_same_file_on_both_sides():
+    root = Path(__file__).parents[1]
+    assert (root / "src/share_info/mask.py").read_bytes() == (root / "team-server/team_knowledge/mask.py").read_bytes()
+
+
+def test_records_from_the_last_version_still_open(tmp_path):
+    folder = tmp_path / "old"
+    s = Space(folder)
+    s.add("sessions", id="a", tool="claude-code", started=now(), last=now())
+    s.db.close()
+    db = sqlite3.connect(folder / "store.sqlite")
+    db.executescript("DROP TABLE team; DROP TABLE quotes; ALTER TABLE sessions DROP COLUMN sent; ALTER TABLE sessions DROP COLUMN tries; ALTER TABLE sessions DROP COLUMN due; ALTER TABLE sessions DROP COLUMN problem; PRAGMA user_version=2;")
+    db.close()
+    assert Space(folder).one("SELECT sent, tries FROM sessions WHERE id='a'")["sent"] == 0
+
+
+def test_hook_command_has_no_quotes_on_windows(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert install._plain("C:/Python313/python.exe") == "C:/Python313/python.exe"
+    if os.name != "nt":
+        monkeypatch.setattr(sys, "platform", "linux")
+        with pytest.raises(Refused, match="띄어쓰기"):
+            install._plain("C:/Program Files/Python/python.exe")

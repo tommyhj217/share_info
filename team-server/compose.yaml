@@ -7,8 +7,17 @@ services:
     environment:
       TK_BASE_URL: ${TK_BASE_URL:?.env 에 TK_BASE_URL=http://서버주소:8080 을 적어 주세요}
       TK_BACKUP_KEEP: ${TK_BACKUP_KEEP:-7}
+      # 세션 요약. 비워 두면 요약만 하지 않고 나머지는 그대로 돈다
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      AZURE_OPENAI_DEPLOYMENT_SUMMARY: ${AZURE_OPENAI_DEPLOYMENT_SUMMARY:-}
+      AZURE_OPENAI_HOST: ${AZURE_OPENAI_HOST:-}
+      # HTTPS. 인증서와 키를 certs 폴더에 두고 .env 에 두 줄을 적는다
+      TK_TLS_CERT: ${TK_TLS_CERT:-}
+      TK_TLS_KEY: ${TK_TLS_KEY:-}
     volumes:
       - data:/data
+      - ./certs:/certs:ro
       # 자동 백업을 다른 디스크에 두려면 아래 줄을 켠다. 폴더 주인은 10001 이어야 한다 (sudo chown 10001 폴더)
       # - /다른/디스크/폴더:/data/backups
     read_only: true

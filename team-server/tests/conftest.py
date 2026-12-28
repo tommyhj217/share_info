@@ -13,16 +13,21 @@ from pathlib import Path
 import httpx2 as httpx
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fake_azure import Azure  # noqa: E402
+
+from team_knowledge import azure  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 PW = "fake-Password-1"
 # 서버가 밖으로 붙으려 하면 적는다 (이름 찾기 포함)
-GUARD = ("import sys,os\ndef h(e,a):\n    if e=='socket.connect' or e=='socket.getaddrinfo' and a[0] not in ('127.0.0.1','0.0.0.0','localhost',None):\n"
+GUARD = ("import sys,os\ndef h(e,a):\n    if e=='socket.connect' and a[1][:2]!=('127.0.0.1',int(os.environ.get('TK_FAKE_AZURE') or 0)) or e=='socket.getaddrinfo' and a[0] not in ('127.0.0.1','0.0.0.0','localhost',None):\n"
          "        open(os.environ['TK_NET_LOG'],'a').write(repr((e,a[1:] if e=='socket.connect' else a[0]))+'\\n')\nsys.addaudithook(h)\n"
          "from team_knowledge.__main__ import main\nsys.exit(main())\n")
 
 
 class Server:
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, **env: str) -> None:
         self.folder = folder
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -31,7 +36,7 @@ class Server:
         self.url = f"http://{host}:{self.port}"
         self.net = folder / "net.log"
         self.log = folder / "server.log"
-        self.env = {**os.environ, "TK_DATA": str(folder / "data"), "TK_PORT": str(self.port), "TK_BASE_URL": self.url, "TK_HOST": "0.0.0.0", "TK_NET_LOG": str(self.net), "PYTHONPATH": str(ROOT)}
+        self.env = {**os.environ, "TK_DATA": str(folder / "data"), "TK_PORT": str(self.port), "TK_BASE_URL": self.url, "TK_HOST": "0.0.0.0", "TK_NET_LOG": str(self.net), "PYTHONPATH": str(ROOT), **{k: "" for k in azure.KEYS}, **env}
         self.p: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
@@ -127,3 +132,20 @@ def server(tmp_path):
 @pytest.fixture
 def two(server):
     return server.person("FAKE-가"), server.person("FAKE-나")
+
+
+@pytest.fixture
+def fake():
+    a = Azure()
+    yield a
+    a.close()
+
+
+@pytest.fixture
+def team(tmp_path, fake):
+    """가짜 Azure 를 붙인 서버와 두 사람."""
+    s = Server(tmp_path, **fake.env, TK_FAKE_AZURE=str(fake.port))
+    s.start()
+    yield s, s.person("FAKE-가"), s.person("FAKE-나")
+    s.stop()
+    assert not s.net.exists(), s.net.read_text()               # 가짜 Azure 말고는 어디로도 나가지 않았다

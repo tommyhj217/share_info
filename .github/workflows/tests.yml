@@ -23,3 +23,44 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
+
+  # 두 사람이 진짜 팀 서버로 이어 쓰기. 진짜 Claude Code 와 Copilot CLI, 모델과 Azure 는 가짜
+  two-people:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, name: 리눅스 PC 와 리눅스 서버}
+          - {os: windows-latest, name: 윈도우 PC 와 리눅스 서버(WSL)}
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+      TEAM_SERVER: "1"
+      SHARE_INFO_REAL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358 @github/copilot@1.0.129
+      - run: python -m pip install -e ".[dev]" uv==0.11.32
+      - name: 윈도우에서는 서버를 리눅스(WSL)에 둔다
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          wsl --install -d Ubuntu-24.04 --web-download --no-launch
+          wsl -d Ubuntu-24.04 -u root -- uname -a
+          $src = (wsl -d Ubuntu-24.04 -u root -- wslpath -a ($PWD.Path -replace '\\','/')).Trim()
+          wsl -d Ubuntu-24.04 -u root -- bash -c "set -e; mkdir -p /root/repo && cp -r '$src/team-server' '$src/src' /root/repo/ && apt-get -qq update && apt-get -qq install -y python3-venv >/dev/null && python3 -m venv /root/uv && /root/uv/bin/pip -q install uv==0.11.32 && cd /root/repo/team-server && /root/uv/bin/uv sync -q --frozen"
+          if ($LASTEXITCODE) { exit 1 }
+          'TEAM_SERVER_CMD=["wsl","-d","Ubuntu-24.04","-u","root","--","bash","-c","cd /root/repo/team-server && exec /root/uv/bin/uv run --frozen python tests/serve.py"]' >> $env:GITHUB_ENV
+          $npm = npm root -g
+          "CLAUDE_BIN=" + (Get-ChildItem $npm -Recurse -Filter claude.exe | Select-Object -First 1).FullName >> $env:GITHUB_ENV
+          "COPILOT_BIN=" + (Get-ChildItem $npm -Recurse -Filter copilot.exe | Select-Object -First 1).FullName >> $env:GITHUB_ENV
+      - run: python -m pytest -v tests/test_two_people.py
+      - run: python -m pytest -v tests/test_real_tools.py

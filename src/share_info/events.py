@@ -8,11 +8,13 @@ from __future__ import annotations
 import json
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
 from .redact import clip
 
+LONG = 8000                      # 요청과 답 글을 이만큼까지 이 컴퓨터에 남긴다
 EVENTS = {
     "sessionstart": "start", "userpromptsubmit": "prompt", "userpromptsubmitted": "prompt",
     "posttooluse": "tool", "posttoolusefailure": "toolfail", "stop": "stop", "agentstop": "stop",
@@ -20,6 +22,8 @@ EVENTS = {
 }
 EDIT = {"write", "edit", "multiedit", "notebookedit", "create", "str_replace", "str_replace_editor", "apply_patch",
         "create_file", "replace_string_in_file", "multi_replace_string_in_file", "insert_edit_into_file", "edit_notebook_file"}
+READ = {"read", "view", "read_file", "readfile", "notebookread"}
+ASK = {"askuserquestion", "ask_user", "askuser", "ask_questions", "askquestions"}
 SHELL = {"bash", "powershell", "shell", "run_in_terminal", "runinterminal", "execute"}
 _PATH_KEYS = ("file_path", "filePath", "path", "notebook_path")
 _PATCH = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$", re.M)
@@ -27,6 +31,16 @@ _EXIT = re.compile(r"exit(?:ed)?(?: with)?(?: exit)? code:? (-?\d+)", re.I)
 # 저장소를 확인하는 명령 (시험·정적 검사·빌드)
 CHECK = re.compile(r"(?<![\w\-./])(?:pytest|unittest|tox|nox|ruff|mypy|flake8|pylint|eslint|tsc|jest|vitest|playwright test|ctest"
                    r"|(?:npm|pnpm|yarn)(?: run)? (?:test|build|lint|typecheck)|(?:go|cargo|dotnet|mvn|gradle|make) (?:test|check|build|verify))(?![\w\-])")
+
+
+_WRAP = re.compile(r"\s*(?:<(ide_\w+|system-reminder)>.*?</\1>\s*)+", re.S)      # 편집기나 도구가 사용자 글 앞에 붙인 것
+
+
+def own_words(text: str) -> tuple[str, bool]:
+    """(글, 사용자가 친 글인가). 백그라운드 일이 끝나 도구가 스스로 연 차례의 글은 <이름> 으로 시작한다."""
+    m = _WRAP.match(text)
+    rest = text[m.end():] if m else text
+    return (rest, True) if rest.strip() and not re.match(r"\s*<[a-z][\w\-]*[ >]", rest) else (text, False)
 
 
 def pick(d: Mapping[str, Any], *names: str) -> Any:
@@ -49,7 +63,7 @@ def normalize(p: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
     # 하위 에이전트의 시작·끝은 이 세션의 끝이 아니다
     if p.get("agent_id") and kind in ("start", "stop", "end"):
         return None
-    out: dict[str, Any] = {"kind": kind, "sid": str(sid), "tool": tool_of(p, env), "cwd": str(p.get("cwd") or os.getcwd())}
+    out: dict[str, Any] = {"kind": kind, "sid": str(sid), "tool": tool_of(p, env), "cwd": str(p.get("cwd") or os.getcwd()), "transcript": pick(p, "transcript_path", "transcriptPath")}
     if kind == "start":
         out.update(source=p.get("source"), model=p.get("model"))
     elif kind == "prompt":
@@ -59,7 +73,6 @@ def normalize(p: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
     elif kind == "stop":
         # Copilot 은 답을 주지 않고, 대화 파일에도 이 순간에는 아직 안 적혀 있을 수 있다. 자리만 적고 읽을 때 찾는다
         out["text"] = pick(p, "last_assistant_message") or ""
-        out["transcript"] = pick(p, "transcript_path", "transcriptPath")
         out["again"] = bool(p.get("stop_hook_active"))
     elif kind == "stopfail":
         out["text"] = f"오류로 멈춤: {pick(p, 'error') or '이유 모름'}"
@@ -83,13 +96,49 @@ def _tool(p: Mapping[str, Any], failed: bool) -> dict[str, Any]:
     patch = next((v for v in args.values() if isinstance(v, str) and "*** Begin Patch" in v), "")
     if base in EDIT or patch:
         if str(args.get("command")) == "view":          # str_replace_editor 의 읽기
+            out["seen"] = [str(v) for v in [pick(args, *_PATH_KEYS)] if v]
             return out
         files = _PATCH.findall(patch) or [str(v) for v in [pick(args, *_PATH_KEYS)] if v]
         files += [str(r[k]) for r in args.get("replacements") or [] if isinstance(r, dict) for k in _PATH_KEYS if r.get(k)]
         out["files"] = list(dict.fromkeys(files))
     elif base in SHELL and args.get("command"):
         out["command"] = str(args["command"])
+    elif base in READ:
+        out["seen"] = [str(v) for v in [pick(args, *_PATH_KEYS)] if v]
+    elif base in ASK:
+        out["asked"] = _asked(args, result)
     return out
+
+
+def _asked(args: dict[str, Any], result: Any) -> list[dict[str, Any]]:
+    """AI 가 보기를 내고 사용자가 고른 것. 보기에 있는 답이면 pick, 직접 적은 답이면 own.
+    Claude Code 의 모양만 문서로 확인했다. 다른 모양이면 누구의 말인지 정하지 않는다 (unknown)."""
+    d = result if isinstance(result, dict) else {}
+    answers = next((x["answers"] for x in (d, args) if isinstance(x.get("answers"), dict)), {})
+    out = []
+    for q in args.get("questions") or [args]:
+        if not isinstance(q, dict) or not (text := str(pick(q, "question", "prompt", "message") or "")):
+            continue
+        opts = [o if isinstance(o, dict) else {"label": o} for o in q.get("options") or q.get("choices") or []]
+        labels = [str(o.get("label") or "").strip() for o in opts]
+        a = answers.get(text)
+        given = [str(x).strip() for x in (a if isinstance(a, list) else [a]) if x not in (None, "")]
+        whole = ", ".join(given)
+        if given and all(g in labels for g in given) or whole and _joined(whole, labels):
+            by = "pick"
+        elif given:
+            by = "own"
+        else:
+            by, whole = "unknown", result if isinstance(result, str) else str(pick(d, "response", "text_result_for_llm", "textResultForLlm") or "")
+        out.append({"q": text, "options": [": ".join(filter(None, (x, str(o.get("description") or "")))) for x, o in zip(labels, opts)], "a": whole, "by": by})
+    return out
+
+
+def _joined(text: str, labels: list[str]) -> bool:
+    """여러 개를 골라 쉼표로 이어 온 답. 보기 이름 안에 쉼표가 있어도 된다."""
+    for x in sorted(filter(None, labels), key=len, reverse=True):
+        text = text.replace(x, "")
+    return not text.strip(", ")
 
 
 def _ok(result: Any, p: Mapping[str, Any], failed: bool, shell: bool) -> bool | None:
@@ -137,6 +186,27 @@ def last_answer(path: str | None, tail: int = 400_000) -> str:
     return ""
 
 
+def copilot_answers(path: str | None, since: str = "", until: str = "") -> list[tuple[str, str]]:
+    """대화 파일에서 (시각, AI 의 답 글). 공개된 형식이 아니라 바뀔 수 있다. 못 읽으면 빈 목록."""
+    out: list[tuple[str, str]] = []
+    try:
+        with open(Path(str(path)).expanduser(), encoding="utf-8", errors="replace") as f:
+            for row in f:
+                if "assistant.message" not in row:
+                    continue
+                try:
+                    e = json.loads(row)
+                    t = datetime.fromisoformat(str(e["timestamp"]).replace("Z", "+00:00")).astimezone(timezone.utc).isoformat(timespec="milliseconds")
+                    text = e["data"].get("content") if e.get("type") == "assistant.message" else ""
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                if isinstance(text, str) and text.strip() and t > since and (not until or t <= until):
+                    out.append((t, clip(text, LONG)))
+    except OSError:
+        pass
+    return out
+
+
 def relative(path: str, root: Path, cwd: str) -> str:
     """저장소 기준 경로. 저장소 밖이면 파일 이름만 남긴다."""
     p = Path(path)
@@ -155,16 +225,19 @@ def to_log(e: dict[str, Any], root: Path, t: str) -> dict[str, Any] | None:
     if k == "start":
         return {"t": t, "e": "start", "tool": e["tool"], "sid": e["sid"], "source": e.get("source"), "model": e.get("model")}
     if k == "prompt":
-        return {"t": t, "e": "prompt", "text": clip(e["text"], 1500)}
+        text, mine = own_words(e["text"])
+        return {"t": t, "e": "prompt", "text": clip(text, LONG), **({} if mine and not e.get("program") else {"by": "program"})}
     if k in ("tool", "toolfail"):
         if e.get("files"):
             files = [f for f in (relative(f, root, e["cwd"]) for f in e["files"]) if f]
             return {"t": t, "e": "edit", "files": files, "ok": e["ok"]} if files else None
         if e.get("command"):
-            return {"t": t, "e": "cmd", "cmd": clip(e["command"], 300), "ok": e["ok"], "check": bool(CHECK.search(e["command"]))}
+            return {"t": t, "e": "cmd", "cmd": clip(e["command"], 300), "ok": e["ok"], "check": bool(m := CHECK.search(e["command"])), **({"what": m[0]} if m else {})}
+        if e.get("asked"):
+            return {"t": t, "e": "ask", "asked": [{**q, "q": clip(q["q"], 2000), "options": [clip(o, 400) for o in q["options"][:12]], "a": clip(q["a"], LONG)} for q in e["asked"]]}
         return None                                      # 읽기·검색은 남기지 않는다
     if k in ("stop", "stopfail"):
-        line = {"t": t, "e": "stop", "text": clip(e.get("text") or "", 2000), "error": k == "stopfail"}
+        line = {"t": t, "e": "stop", "text": clip(e.get("text") or "", LONG), "error": k == "stopfail"}
         return line if line["text"] or not e.get("transcript") else {**line, "transcript": e["transcript"]}
     if k == "end":
         return {"t": t, "e": "end", "reason": e.get("reason")}

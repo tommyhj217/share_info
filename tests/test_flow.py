@@ -5,13 +5,13 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
 from conftest import git, make_repo
 
-from share_info import board, brief, checks, cli, digest, events, hook, install, knowledge, mcp, redact, runner
+from share_info import board, brief, checks, cli, events, hook, install, knowledge, mcp, redact, runner
 from share_info.store import Refused, ago
 from share_info.work import Desk
 
@@ -381,29 +381,3 @@ def test_board(prj):
 
 
 # ---- 요약 (가짜 Azure)
-def test_digest_drops_unsupported_lines(prj, monkeypatch, home):
-    tid = Desk(prj).create("일")
-    Desk(prj).note(tid, "progress", "함수 3개를 만듦")
-    with pytest.raises(Refused, match="AZURE_OPENAI_ENDPOINT"):
-        digest.make(prj, tid)
-    n = len(brief.history(prj, tid, 120).splitlines())
-    seen = {}
-
-    class H(BaseHTTPRequestHandler):
-        def do_POST(self):
-            seen.update(path=self.path, key=self.headers["api-key"], body=json.loads(self.rfile.read(int(self.headers["content-length"]))))
-            text = f"함수 3개를 만들었다 [{n}]\n함수 7개를 만들었다 [{n}]\n근거 없는 말\n없는 번호 [99]"
-            b = json.dumps({"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": text}]}]}).encode()
-            self.send_response(200)
-            self.send_header("content-length", str(len(b)))
-            self.end_headers()
-            self.wfile.write(b)
-
-        def log_message(self, *a):
-            pass
-    srv = HTTPServer(("127.0.0.1", 0), H)
-    Thread(target=srv.serve_forever, daemon=True).start()
-    (home / ".env").write_text(f"AZURE_OPENAI_ENDPOINT=http://127.0.0.1:{srv.server_address[1]}/\nAZURE_OPENAI_API_KEY=FAKE\nAZURE_OPENAI_DEPLOYMENT_LIGHT=fake-light\n", encoding="utf-8")
-    assert digest.make(prj, tid) == ([f"함수 3개를 만들었다 [{n}]"], 3)
-    assert seen["path"] == "/openai/v1/responses" and seen["body"]["store"] is False and seen["body"]["model"] == "fake-light" and seen["key"] == "FAKE"
-    srv.shutdown()

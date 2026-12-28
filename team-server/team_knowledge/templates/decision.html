@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% from "history.html" import history %}{% from "why.html" import by, why, alts, row %}{% block title %}{{ d.topic }}{% endblock %}{% block main %}
+{% set csrf %}<input type="hidden" name="csrf" value="{{ me.csrf }}">{% endset %}
+<h1>{{ d.topic }}</h1><p><span class="tag">{{ d.project }}</span> <span class="tag{{ ' said' if d.state == '확정' }}">{{ d.state }}</span> <span class="tag{{ ' hid' if d.scope != '팀' }}">{{ d.scope }}</span> <span class="dim">{{ d.id }}</span></p>
+{% if d.state == '바뀜' %}<div class="warn">이 결정은 {% if d.replaced_by %}<a href="/d/{{ d.replaced_by[2:] }}">{{ d.replaced_by }}</a> 로 {% endif %}바뀌었습니다.</div>{% endif %}
+<p>{{ by(d.what_by) }} {{ d.what }}</p><h2>이유</h2><p>{{ why(d) }}</p>
+{% if d.mine %}<form class="bar" method="post" action="/d/{{ d.did }}/do">{{ csrf }}<input name="why" maxlength="500" size="48" required placeholder="{{ '이유를 아시면 적어 주세요' if d.why_by == '이유 미확인' else '이유가 다르면 고쳐 적기' }}" aria-label="이유"><button name="do" value="why">이유 적기</button></form>{% endif %}
+{{ alts(d) }}
+<p class="dim">관련 파일: {{ d.files|join(', ') or '없음' }}<br>근거: {{ d.evidence }} · {{ d.decided }}{% if d.mine %}<br>실제로 쓴 문장은 그 PC 에만 있습니다: <code>share-info decisions {{ d.id }}</code>{% endif %}</p>
+<form class="bar" method="post" action="/d/{{ d.did }}/do">{{ csrf }}
+{% if d.raw_state != 'confirmed' %}<button class="go" name="do" value="confirmed">맞음, 확정</button>{% endif %}{% if d.raw_state != 'rejected' %}<button name="do" value="rejected">틀림</button>{% endif %}{% if d.raw_state != 'open' %}<button name="do" value="open">확인 전으로</button>{% endif %}
+{% if d.mine %}{% if d.scope == '팀' %}<button name="do" value="unshare">공유 거두기</button>{% else %}<button name="do" value="share">팀에 공유</button><button name="do" value="discard">지우기</button><span class="dim">지우면 되돌릴 수 없습니다.</span>{% endif %}{% endif %}</form>
+{% if d.twins %}<h2>같은 결정</h2><ul class="rows">{% for a in d.twins %}<li><a href="/d/{{ a.id[2:] }}">{{ a.id }}</a> {{ a.by }} · {{ a.decided }}<div>이유 {{ why(a) }}</div></li>{% endfor %}</ul>{% endif %}
+{% if d.near %}<h2>비슷하거나 다를 수 있는 결정</h2>{% for p in d.near %}{% set o = p.b if p.a.did == d.did else p.a %}<div class="two"><div>{{ row(o) }}</div></div>
+<form class="bar" method="post" action="/pairs">{{ csrf }}<input type="hidden" name="a" value="{{ p.a.did }}"><input type="hidden" name="b" value="{{ p.b.did }}"><input type="hidden" name="back" value="{{ d.did }}"><button name="do" value="same">같은 결정</button><button name="do" value="different">다른 결정</button><button name="do" value="replaces">{{ p.b.id }} 가 {{ p.a.id }} 를 바꿈</button><span class="dim">{{ p.because }}</span></form>{% endfor %}{% endif %}
+{% if d.before %}<h2>바뀌기 전의 결정</h2><ul class="rows">{% for o in d.before %}<li>{{ row(o) }}</li>{% endfor %}</ul>{% endif %}
+{% if d.reasons|length > 1 %}<h2>이유의 이력</h2><ul class="rows">{% for w in d.reasons %}<li>{{ w.why or '이유 미확인' }}<div class="dim">{{ w.who }} · {{ w.created|when }}</div></li>{% endfor %}</ul>{% endif %}
+<h2>변경 기록</h2>{{ history(log, me) }}{% endblock %}

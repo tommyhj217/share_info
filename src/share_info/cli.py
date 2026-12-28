@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import sys
+import time
 from pathlib import Path
 
-from . import __version__, backup, board, brief, bundle, checks, digest, hook, install, knowledge, mcp, runner, today as my
+from . import __version__, backup, board, brief, bundle, checks, digest, hook, install, knowledge, mcp, runner, team, today as my
 from .store import Project, Refused, registry
 from .work import KINDS, Desk, task_id
 
@@ -124,7 +126,19 @@ def parser() -> argparse.ArgumentParser:
     a = add("import", "[사람] 동료의 파일 받기")
     a.add_argument("file")
     a.add_argument("--from", dest="who", required=True, help="누구에게 받았는지")
-    a = add("digest", "긴 이력을 사내 Azure 모델로 요약 (선택)")
+    a = add("connect", "[사람] 팀 서버에 연결하기. 토큰은 따로 물어봄")
+    a.add_argument("url", help="https://서버이름")
+    add("disconnect", "[사람] 팀 서버 연결 끊기. 토큰과 받아 둔 결정을 지움")
+    a = add("team", "[사람] 이 프로젝트를 팀 서버에 켜고 끄기, 상태, 나갈 내용 미리 보기")
+    a.add_argument("do", choices=("on", "off", "status", "preview"))
+    a.add_argument("--name", default="", help="서버에 보일 프로젝트 이름")
+    a.add_argument("--join", action="store_true", help="이름이 같은 프로젝트가 서버에 있을 때, 같은 것이 맞음")
+    a.add_argument("--session", default="", help="preview 에서 볼 세션 번호의 일부")
+    a = add("sync", "끝난 세션을 지금 보내고 팀의 결정을 새로 받기 (평소에는 저절로)")
+    a.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
+    a = add("decisions", "팀 서버에서 받아 둔 이 프로젝트의 결정 찾기. D-n 이면 자세히")
+    a.add_argument("words", nargs="*")
+    a = add("digest", "긴 이력을 팀 서버의 Azure 모델로 요약 (선택)")
     a.add_argument("task")
     a = add("board", "모든 프로젝트를 한눈에 보는 화면 (이 컴퓨터에서만)")
     a.add_argument("--port", type=int, default=8790)
@@ -182,6 +196,17 @@ def run(a: argparse.Namespace) -> int:
         person(f"`share-info {a.cmd}`")
         print(backup.save(Path(a.out)) if a.cmd == "backup" else backup.load(Path(a.file)))
         return 0
+    if a.cmd == "connect":
+        person("`share-info connect`")
+        print(team.connect(a.url, getpass.getpass("토큰 (화면에 보이지 않습니다): ").strip()))
+        return 0
+    if a.cmd == "disconnect":
+        person("`share-info disconnect`")
+        team.disconnect()
+        print("연결을 끊었습니다. 토큰은 웹의 '내 연결' 에서도 끊어 주세요.")
+        return 0
+    if a.cmd == "sync":
+        return _sync(a.quiet)
     if a.cmd == "init":
         prj = Project.register(separate=a.separate)
         print(f"프로젝트 {prj.name} (ID {prj.id})")
@@ -247,6 +272,10 @@ def run(a: argparse.Namespace) -> int:
         print("\n".join(f"{knowledge.STATES[r['state']]}  {knowledge.line(prj, r)}" + (f"  (K-{r['replaces']} 를 바꾸자는 제안)" if r["replaces"] and r["state"] == "proposed" else "") for r in rows) or "지식이 없습니다.")
         for r in knowledge.received(prj):
             print("나눠 받음  " + knowledge.line(prj, r, own=False))
+    elif c == "decisions":
+        print(team.decisions(prj, " ".join(a.words)))
+    elif c == "team" and a.do in ("status", "preview"):
+        print("\n".join(("정상  " if ok else "확인  ") + t for ok, t in team.status(prj)) if a.do == "status" else team.preview(prj, a.session))
     elif c == "digest":
         lines, bad = digest.make(prj, task_id(a.task))
         print("[AI 요약] 근거 번호는 `share-info history` 의 줄 순서입니다. 상태 판단에는 쓰지 않습니다.")
@@ -262,9 +291,27 @@ def run(a: argparse.Namespace) -> int:
     return 0
 
 
+def _sync(quiet: bool) -> int:
+    """quiet 는 훅이 띄운 것. 막 끝난 도구가 마지막 답과 기록을 다 적을 틈을 준다. 실패는 파일에 남기고 다음에 다시 한다."""
+    if not quiet:
+        print(team.sync(all_now=True))
+        return 0
+    time.sleep(2)
+    try:
+        team.sync()
+    except Refused:
+        return 1                                             # 까닭은 team status 와 doctor 에 보인다
+    except Exception as ex:
+        hook.failed(ex)
+        return 1
+    return 0
+
+
 def _person(prj: Project, desk: Desk, a: argparse.Namespace) -> None:
     c = a.cmd
-    if c == "approve":
+    if c == "team":
+        print(team.turn_on(prj, a.name, a.join) if a.do == "on" else team.turn_off(prj))
+    elif c == "approve":
         r = prj.one("SELECT * FROM checks WHERE name=?", a.name)
         if not r:
             raise Refused(f"확인 '{a.name}' 이 없습니다.")

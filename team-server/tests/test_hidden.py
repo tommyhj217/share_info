@@ -118,7 +118,7 @@ def test_read_only_token(two):
     a.know("FAKE 글", ok=True)
     a.hand()
     a.token = re.search(r"tkmcp_[\w\-]+", a.post("/me", label="fake-읽기", days=90, scope="read").text)[0]
-    assert [t["name"] for t in a.rpc("tools/list").json()["result"]["tools"]] == ["knowledge_search", "knowledge_read", "handover_list", "handover_read"]
+    assert [t["name"] for t in a.rpc("tools/list").json()["result"]["tools"]] == ["knowledge_search", "knowledge_read", "decision_search", "decision_read", "handover_list", "handover_read"]
     assert a.call("knowledge_read", id="K-1") and a.call("knowledge_search", query="글")["total"] == 1 and a.call("handover_read", id="H-1") and a.call("handover_list")["total"] == 1
     for tool, args in (("knowledge_propose", {"scope": "common", "topic": "t", "summary": "s", "body": "b"}), ("knowledge_replace", {"id": "K-1", "base_revision": 1, "old_text": "FAKE", "new_text": "x"}),
                        ("knowledge_append", {"id": "K-1", "base_revision": 1, "text": "x"}), ("handover_claim", {"id": "H-1"}), ("handover_post", {})):

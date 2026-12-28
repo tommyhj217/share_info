@@ -2,9 +2,9 @@ name: team-server
 on:
   push:
     branches: [main]
-    paths: ["team-server/**", ".github/workflows/team-server.yml"]
+    paths: ["team-server/**", "src/share_info/**", ".github/workflows/team-server.yml"]
   pull_request:
-    paths: ["team-server/**", ".github/workflows/team-server.yml"]
+    paths: ["team-server/**", "src/share_info/**", ".github/workflows/team-server.yml"]
 permissions:
   contents: read
 defaults:
@@ -54,4 +54,4 @@ jobs:
           (cd ../old/team-server && docker compose up -d --build --wait && $T add FAKE-OLD | grep -q /join/)
           docker compose up -d --build --wait
           $T people | grep FAKE-OLD
-          $T backups | grep before-v2
+          $T backups | grep before-v3

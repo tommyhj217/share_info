@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import sys
 from pathlib import Path
 from typing import Any
 
+from . import team as server_link
 from .store import Project, Refused, common_dir, home, repo_root, write_atomic
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "PreCompact", "SessionEnd")
@@ -26,7 +28,20 @@ def command(team: bool) -> str:
     if team:
         return TEAM
     exe = Path(sys.executable).as_posix()
-    return f"{shlex.quote(exe) if sys.platform != 'win32' else (chr(34) + exe + chr(34) if ' ' in exe else exe)} -m {MARK}"
+    return f"{_plain(exe) if sys.platform == 'win32' else shlex.quote(exe)} -m {MARK}"
+
+
+def _plain(exe: str) -> str:
+    """윈도우의 훅은 Git Bash 에서도 PowerShell 에서도 불린다. 따옴표로 감싼 경로는 PowerShell 에서 글로 읽혀 돌지 않으므로 띄어쓰기 없는 짧은 이름을 쓴다."""
+    if re.fullmatch(r"[\w:/.\-~+]+", exe):
+        return exe
+    if sys.platform == "win32":
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        if 0 < ctypes.windll.kernel32.GetShortPathNameW(exe, buf, 1024) < 1024 and re.fullmatch(r"[\w:/.\-~+\\]+", buf.value):
+            return buf.value.replace("\\", "/")
+    raise Refused(f"파이썬이 있는 폴더 이름에 띄어쓰기나 특수 문자가 있어 훅이 돌지 않을 수 있습니다: {exe}\n"
+                  "띄어쓰기 없는 폴더에 가상 환경을 만들어 그 안에 설치한 뒤 다시 실행하세요. 예: python -m venv C:/share-info-env")
 
 
 def server(prj: Project, team: bool, vscode: bool) -> dict[str, Any]:
@@ -155,4 +170,4 @@ def doctor(prj: Project) -> list[tuple[bool, str]]:
     out.append((r is None, "이력 저장 위치: 저장소 밖" if r is None else f"이력이 저장소 안에 있음 ({r.name}). 커밋되지 않게 .gitignore 를 넣어 두었지만 SHARE_INFO_HOME 을 밖으로 옮기세요"))
     e = home() / "errors.log"
     out.append((not e.exists(), "훅 오류 없음" if not e.exists() else f"훅 오류 기록이 있음: {e}"))
-    return out
+    return out + server_link.status(prj)

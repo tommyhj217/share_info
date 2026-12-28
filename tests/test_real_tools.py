@@ -20,7 +20,7 @@ from conftest import git
 from share_info import brief, checks, install, runner
 from share_info.work import Desk
 
-CLAUDE, COPILOT = shutil.which("claude"), os.environ.get("COPILOT_BIN") or shutil.which("copilot")
+CLAUDE, COPILOT = os.environ.get("CLAUDE_BIN") or shutil.which("claude"), os.environ.get("COPILOT_BIN") or shutil.which("copilot")
 pytestmark = pytest.mark.skipif(not (os.environ.get("SHARE_INFO_REAL") and CLAUDE and COPILOT), reason="SHARE_INFO_REAL=1 과 claude·copilot 이 필요")
 OK = f'"{sys.executable}" -c "import os,sys; ok=os.path.exists(\'more.py\'); print(\'1 passed\' if ok else \'1 failed\'); sys.exit(not ok)"'
 

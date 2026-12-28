@@ -112,10 +112,10 @@ def test_scrub_cleans_automatic_backups_too(server, two):
         db.execute("DELETE FROM changes")
 
 
-def old_file(folder):
+def old_file(folder, version=1):
     folder.mkdir(parents=True)
     db = sqlite3.connect(folder / "team.sqlite")
-    db.executescript((DATA / "v1.sql").read_text(encoding="utf-8"))
+    db.executescript((DATA / f"v{version}.sql").read_text(encoding="utf-8"))
     db.close()
 
 
@@ -124,21 +124,22 @@ def everything(path, tables):
     return {t: db.execute(f"SELECT {','.join(cols)} FROM {t} ORDER BY 1,2").fetchall() for t, cols in tables.items()}
 
 
-def test_upgrade_keeps_every_row_and_backs_up_first(server, tmp_path):
+@pytest.mark.parametrize("version", [1, 2])
+def test_upgrade_keeps_every_row_and_backs_up_first(server, tmp_path, version):
     server.stop()
     import shutil
     shutil.rmtree(server.folder / "data")
-    old_file(server.folder / "data")
+    old_file(server.folder / "data", version)
     path = server.folder / "data" / "team.sqlite"
     db = sqlite3.connect(path)
     tables = {t: [c[1] for c in db.execute(f"PRAGMA table_info({t})")] for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
     db.close()
     before = everything(path, tables)
-    assert len(before["revisions"]) == 4 and len(before["changes"]) > 10
+    assert len(before["revisions"]) == 3 + version and len(before["changes"]) > 10
     server.start()
     assert everything(path, tables) == before
-    saved = [p for p in (server.folder / "data" / "backups").iterdir() if p.name.startswith("before-v2-")]
-    assert len(saved) == 1 and everything(saved[0], tables) == before and sqlite3.connect(saved[0]).execute("PRAGMA user_version").fetchone()[0] == 1
+    saved = [p for p in (server.folder / "data" / "backups").iterdir() if p.name.startswith(f"before-v{st.VERSION}-")]
+    assert len(saved) == 1 and everything(saved[0], tables) == before and sqlite3.connect(saved[0]).execute("PRAGMA user_version").fetchone()[0] == version
 
     from conftest import Person
     a = Person(server, "FAKE-가")                                                          # 비밀번호 그대로
@@ -153,8 +154,9 @@ def test_upgrade_keeps_every_row_and_backs_up_first(server, tmp_path):
     assert a.post("/k/1/decide", do="hide").status_code == 303 and "가 없습니다" in a.refused("knowledge_read", id="K-1")
 
 
-def test_upgraded_and_new_files_have_the_same_shape(tmp_path):
-    old_file(tmp_path / "old")
+@pytest.mark.parametrize("version", [1, 2])
+def test_upgraded_and_new_files_have_the_same_shape(tmp_path, version):
+    old_file(tmp_path / "old", version)
     shape = lambda s: sorted((r[0], r[1]) for r in s.open().execute("SELECT name, replace(replace(sql,char(10),''),'  ','') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))
     clean = lambda rows: [(n, "".join(x.split()).replace('"', "") if (x := q) else "") for n, q in rows]
     assert clean(shape(st.Store(tmp_path / "old"))) == clean(shape(st.Store(tmp_path / "new")))
