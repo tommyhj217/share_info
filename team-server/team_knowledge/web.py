@@ -22,14 +22,16 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import handover, importer, knowledge, members, store as st
+from . import api, azure, decisions, handover, importer, knowledge, members, store as st
 from .backup import KST, Daily
 from .store import Actor, Refused, Store
 
 COOKIE = "tk_session"
 ACTIONS = {"propose": "제안 올림", "approve": "승인", "reject": "거절", "undo": "되돌림", "post": "인계 올림", "claim": "인계 가져감", "member_add": "사람 추가", "member_invite": "초대 링크 만듦",
            "member_on": "사람 켬", "member_off": "사람 끔", "password_set": "비밀번호 정함", "token_issue": "토큰 만듦", "token_revoke": "토큰 끊음", "scrub": "남은 값 가림",
-           "hide": "에이전트에게 숨김", "unhide": "에이전트에게 다시 보임", "merge": "민감한 글로 옮김", "import": "문서 가져옴"}
+           "hide": "에이전트에게 숨김", "unhide": "에이전트에게 다시 보임", "merge": "민감한 글로 옮김", "import": "문서 가져옴",
+           "collect": "자동으로 모음", "share": "팀에 공유", "unshare": "공유 거둠", "discard": "글을 지움", "confirm": "결정을 확정", "wrong": "틀린 결정으로 표시", "reopen": "확인 전으로 돌림",
+           "why": "이유를 적음", "replace": "결정이 바뀜", "pair_same": "같은 결정으로 묶음", "pair_different": "다른 결정으로 둠", "auto_share": "자동 공유 바꿈", "repo_add": "프로젝트 등록", "field_set": "분야 정함"}
 MultiPartParser.spool_max_size = importer.MOST_BYTES * 2       # 받은 파일이 가리기 전에 임시 파일로 디스크에 닿지 않게 메모리에만 둔다
 env = Environment(loader=FileSystemLoader(Path(__file__).with_name("templates")), autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
 env.filters["when"] = lambda s: datetime.fromisoformat(s).astimezone(KST).strftime("%Y-%m-%d %H:%M") if s else ""
@@ -56,7 +58,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     View = Callable[[Request, members.Session, dict[str, str]], Response]
 
     def show(page: str, /, me: members.Session | None = None, status: int = 200, **data: Any) -> Response:
-        return HTMLResponse(env.get_template(page).render(me=me, error=data.pop("error", ""), base_url=base_url, backup=daily.status() if me else None, **data), status)
+        return HTMLResponse(env.get_template(page).render(me=me, error=data.pop("error", ""), base_url=base_url, backup=daily.status() if me else None, http_alone=api.plain_http(base_url), **data), status)
 
     def same_origin(req: Request) -> bool:
         origin = req.headers.get("origin")
@@ -133,7 +135,8 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
 
     # ---- 지식
     def home(req: Request, me: members.Session, form: dict[str, str]) -> Response:
-        return show("home.html", me, items=knowledge.waiting(store), handovers=handover.listing(store, st.Actor(me.member, "web"))["items"], alerts=handover.alerts(store))
+        return show("home.html", me, items=knowledge.waiting(store), handovers=handover.listing(store, st.Actor(me.member, "web"))["items"], alerts=handover.alerts(store), count=decisions.waiting(store, web(me)),
+                    problem=azure.problem() or api.alone_only(store, base_url))
 
     def k_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         q, off = req.query_params.get("q", "")[:300], req.query_params.get("offset", "0")
@@ -143,7 +146,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     def k_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         p = knowledge.page(store, web(me), req.path_params["id"])
         changed = diff(p["confirmed"], p["proposed"]) if p["confirmed"] and p["proposed"] else None
-        return show("entry.html", me, p=p, diff=changed, log=st.changes(store, "entry", p["id"]))
+        return show("entry.html", me, p=p, diff=changed, log=st.changes(store, web(me), "entry", p["id"]))
 
     def k_decide(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         eid, do = req.path_params["id"], form.get("do", "")
@@ -157,13 +160,73 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
         knowledge.decide(store, web(me), eid, int(form["revision"]), do == "approve", form.get("reason", ""))
         return RedirectResponse(f"/k/{eid}", 303)
 
+    # ---- 결정과 내 기록
+    def _off(req: Request) -> int:
+        off = req.query_params.get("offset", "0")
+        return int(off) if off.isdigit() and len(off) < 9 else 0
+
+    def d_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        ask = {k: req.query_params.get(k, "")[:300] for k in ("query", "project", "field", "file")}
+        old = req.query_params.get("changed") == "1"
+        return show("decisions.html", me, ask=ask, changed=old, got=decisions.search(store, web(me), **ask, include_changed=old, limit=50, offset=_off(req)))
+
+    def d_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        did = req.path_params["id"]
+        return show("decision.html", me, d=decisions.page(store, web(me), did), log=st.changes(store, web(me), "decision", did))
+
+    def d_do(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        did, do = req.path_params["id"], form.get("do", "")
+        if do in ("share", "unshare"):
+            decisions.share(store, web(me), "decision", [did], do == "share")
+        elif do == "why":
+            decisions.set_why(store, web(me), did, form.get("why", ""))
+        elif do == "discard":
+            decisions.discard(store, web(me), "decision", did)
+            return RedirectResponse("/r", 303)
+        else:
+            decisions.decide(store, web(me), did, do)
+        return RedirectResponse(f"/d/{did}", 303)
+
+    def pairs(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        if req.method == "POST":
+            a, b, do = form.get("a", ""), form.get("b", ""), form.get("do", "")
+            if not (a.isdigit() and b.isdigit()):
+                raise Refused("어느 결정인지 알 수 없습니다.")
+            decisions.judge(store, web(me), int(a), int(b), do)
+            back = form.get("back", "")
+            return RedirectResponse(f"/d/{back}" if back.isdigit() else "/pairs", 303)
+        return show("pairs.html", me, pairs=decisions.candidates(store, web(me)))
+
+    def r_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        b = req.query_params.get("before", "0")
+        mine = req.query_params.get("team") != "1"
+        return show("records.html", me, mine=mine, projects=decisions.projects(store, web(me)), items=decisions.records(store, web(me), mine, before=int(b) if b.isdigit() and len(b) < 12 else 0))
+
+    def r_do(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        do, picked = form.get("do", ""), form["picked"].split(",")
+        if do == "auto" and form.get("project", "").isdigit():
+            decisions.set_auto(store, web(me), int(form["project"]), form.get("decisions") == "1", form.get("records") == "1")
+        elif do == "field" and form.get("project", "").isdigit():
+            decisions.set_field(store, web(me), int(form["project"]), form.get("field", ""))
+        elif do in ("share", "unshare", "discard"):
+            for kind, letter in (("decision", "d"), ("record", "r")):
+                ids = [int(x[1:]) for x in picked if x[:1] == letter and x[1:].isdigit()]
+                if do == "discard":
+                    for i in ids:
+                        decisions.discard(store, web(me), kind, i)
+                elif ids:
+                    decisions.share(store, web(me), kind, ids, do == "share")
+        else:
+            raise Refused("무엇을 할지 알 수 없습니다.")
+        return RedirectResponse("/r", 303)
+
     # ---- 인계
     def h_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         return show("handovers.html", me, items=handover.listing(store, web(me), "all", limit=50)["items"], alerts=handover.alerts(store))
 
     def h_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         hid = req.path_params["id"]
-        return show("handover.html", me, h=handover.read(store, web(me), hid), hid=hid, mentions=handover.alerts(store).get(hid, []), log=st.changes(store, "handover", hid))
+        return show("handover.html", me, h=handover.read(store, web(me), hid), hid=hid, mentions=handover.alerts(store).get(hid, []), log=st.changes(store, web(me), "handover", hid))
 
     def h_mark(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         hid = req.path_params["id"]
@@ -191,7 +254,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     # ---- 변경 기록 · 내 연결
     def changes(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         b = req.query_params.get("before", "0")
-        return show("changes.html", me, log=st.changes(store, before=int(b) if b.isdigit() and len(b) < 12 else 0))
+        return show("changes.html", me, log=st.changes(store, web(me), before=int(b) if b.isdigit() and len(b) < 12 else 0))
 
     def undo(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         st.undo(store, web(me), req.path_params["seq"])
@@ -218,5 +281,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
         Route("/k/{id:int}/decide", person(k_decide), methods=["POST"]), Route("/h", person(h_list)), Route("/h/{id:int}", person(h_page)),
         Route("/h/{id:int}/mark", person(h_mark), methods=["POST"]),
         Route("/import", person(bring), methods=["GET", "POST"]), Route("/import/go", person(bring_go), methods=["POST"]), Route("/import/{id:int}", person(bring_one), methods=["GET", "POST"]),
+        Route("/d", person(d_list)), Route("/d/{id:int}", person(d_page)), Route("/d/{id:int}/do", person(d_do), methods=["POST"]), Route("/pairs", person(pairs), methods=["GET", "POST"]),
+        Route("/r", person(r_list)), Route("/r/do", person(r_do), methods=["POST"]),
         Route("/changes", person(changes)), Route("/changes/{seq:int}/undo", person(undo), methods=["POST"]), Route("/me", person(mine), methods=["GET", "POST"]),
     ]

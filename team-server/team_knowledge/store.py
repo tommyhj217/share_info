@@ -21,7 +21,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 2
+VERSION = 3
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -50,6 +50,22 @@ ALTER TABLE handovers ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'write' CHECK(scope IN ('read','write'));
 CREATE TABLE imports(id INTEGER PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL, place TEXT NOT NULL);
 ALTER TABLE revisions ADD COLUMN import INTEGER REFERENCES imports;
+""", 3: """
+ALTER TABLE spaces ADD COLUMN field INTEGER REFERENCES spaces;
+CREATE TABLE repos(key TEXT PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL);
+CREATE TABLE sharing(member INTEGER NOT NULL REFERENCES members, space INTEGER NOT NULL REFERENCES spaces, decisions INTEGER NOT NULL DEFAULT 0, records INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(member, space));
+CREATE TABLE records(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL, session TEXT NOT NULL, after INTEGER NOT NULL,
+  upto INTEGER NOT NULL, tool TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL, cut INTEGER NOT NULL, partial INTEGER NOT NULL, goal TEXT NOT NULL, done TEXT NOT NULL, failed TEXT NOT NULL,
+  remaining TEXT NOT NULL, dropped INTEGER NOT NULL, created TEXT NOT NULL, shared INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0, UNIQUE(member, session, after));
+CREATE TABLE reasons(id INTEGER PRIMARY KEY, decision INTEGER REFERENCES decisions, why TEXT NOT NULL, why_by TEXT NOT NULL CHECK(why_by IN ('said','inferred','none')),
+  member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL);
+CREATE TABLE decisions(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, record INTEGER NOT NULL REFERENCES records, member INTEGER NOT NULL REFERENCES members, topic TEXT NOT NULL,
+  what TEXT NOT NULL, what_by TEXT NOT NULL CHECK(what_by IN ('said','agreed','inferred')), reason INTEGER NOT NULL REFERENCES reasons, alternatives TEXT NOT NULL, files TEXT NOT NULL, k INTEGER NOT NULL,
+  decided TEXT NOT NULL, created TEXT NOT NULL, shared INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','confirmed','rejected')),
+  replaced_by INTEGER REFERENCES decisions, gone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX decisions_space ON decisions(space, shared, member);
+CREATE TABLE pairs(a INTEGER NOT NULL REFERENCES decisions, b INTEGER NOT NULL REFERENCES decisions, verdict TEXT NOT NULL CHECK(verdict IN ('same','different')),
+  member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL, PRIMARY KEY(a, b), CHECK(a < b));
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
@@ -60,7 +76,7 @@ TRIGGERS = {
                       "BEGIN SELECT RAISE(ABORT, 'append only'); END",
     "handovers_stay": "CREATE TRIGGER handovers_stay BEFORE DELETE ON handovers BEGIN SELECT RAISE(ABORT, 'append only'); END",
 }
-TABLES = {"entry": "entries", "handover": "handovers"}         # 되돌릴 수 있는 것
+TABLES = {"entry": "entries", "handover": "handovers", "decision": "decisions", "record": "records"}         # 되돌릴 수 있는 것
 
 
 class Refused(Exception):
@@ -231,18 +247,28 @@ def undo(store: Store, who: Actor, seq: int) -> int:
         c = db.execute("SELECT * FROM changes WHERE seq=?", (seq,)).fetchone()
         if not c:
             raise Refused(f"변경 {seq}번이 없습니다.")
+        from .decisions import may_undo, visible
+        if not visible(db, who.member, c["kind"], c["target"]):
+            raise Refused(f"변경 {seq}번이 없습니다.")
         if c["after"] is None:
             raise Refused("사람과 토큰에 관한 기록은 여기서 되돌리지 않습니다. 새로 만들거나 서버에서 다시 켜세요.")
+        if not may_undo(db, who, c):
+            raise Refused("이 변경은 그 기록의 본인만 되돌릴 수 있습니다.")
         if not can_undo(db, c):
             last = db.execute("SELECT max(seq) FROM changes WHERE kind=? AND target=? AND after IS NOT NULL", (c["kind"], c["target"])).fetchone()[0]
             raise Refused(f"그 뒤에 또 바뀌었거나 이미 되돌린 변경입니다. 가장 나중 변경은 {last}번입니다.")
         return undo_in(db, who, c)
 
 
-def changes(store: Store, kind: str = "", target: int = 0, before: int = 0, limit: int = 50) -> list[dict[str, Any]]:
+def changes(store: Store, who: Actor, kind: str = "", target: int = 0, before: int = 0, limit: int = 50) -> list[dict[str, Any]]:
+    """남이 공유하지 않은 결정과 요약에 관한 줄은 빼고 준다."""
+    from .decisions import may_undo
     with store.read() as db:
         rows = db.execute(
             "SELECT c.*, m.name AS who, u.seq AS undone FROM changes c LEFT JOIN members m ON m.id=c.member LEFT JOIN changes u ON u.undo_of=c.seq "
-            "WHERE (?='' OR c.kind=? AND c.target=?) AND (?=0 OR c.seq<?) GROUP BY c.seq ORDER BY c.seq DESC LIMIT ?",
-            (kind, kind, target, before, before, limit)).fetchall()
-        return [{**dict(r), "can_undo": can_undo(db, r)} for r in rows]
+            "WHERE (?='' OR c.kind=? AND c.target=?) AND (?=0 OR c.seq<?) "
+            "AND (c.kind<>'decision' OR EXISTS(SELECT 1 FROM decisions d WHERE d.id=c.target AND (d.member=? OR d.shared=1 AND d.gone=0))) "
+            "AND (c.kind<>'record' OR EXISTS(SELECT 1 FROM records r WHERE r.id=c.target AND (r.member=? OR r.shared=1 AND r.gone=0))) "
+            "AND (c.action NOT IN ('auto_share','repo_add') OR c.member=?) GROUP BY c.seq ORDER BY c.seq DESC LIMIT ?",
+            (kind, kind, target, before, before, who.member, who.member, who.member, limit)).fetchall()
+        return [{**dict(r), "can_undo": can_undo(db, r) and may_undo(db, who, r)} for r in rows]

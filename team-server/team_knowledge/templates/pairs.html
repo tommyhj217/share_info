@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% from "why.html" import row %}{% block title %}견주기{% endblock %}{% block main %}<h1>견주기 {{ pairs|length }}짝</h1>
+<p class="dim">이름이나 파일이 겹쳐 코드가 고른 후보입니다. 같은지, 서로 다른지, 나중 것이 앞의 것을 바꿨는지 골라 주세요. 똑같은 결정은 저절로 묶여 여기 나오지 않습니다.</p>
+{% for p in pairs %}<h2>{{ p.because }}</h2><div class="two"><div><div class="dim">먼저</div>{{ row(p.a) }}</div><div><div class="dim">나중</div>{{ row(p.b) }}</div></div>
+<form class="bar" method="post"><input type="hidden" name="csrf" value="{{ me.csrf }}"><input type="hidden" name="a" value="{{ p.a.did }}"><input type="hidden" name="b" value="{{ p.b.did }}"><button name="do" value="same">같은 결정</button><button name="do" value="different">서로 다른 결정</button><button name="do" value="replaces">나중 것이 바꿈</button></form>{% else %}<p class="dim">견줄 것이 없습니다.</p>{% endfor %}{% endblock %}

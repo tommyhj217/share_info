@@ -4,6 +4,7 @@
       projects/<이름-지문>/project.json   어느 저장소인지
       projects/<이름-지문>/store.sqlite   그 프로젝트의 작업·이력·지식
       shared/store.sqlite                사람이 '나누기' 로 정한 지식만
+      server.json                        팀 서버 주소와 토큰 (연결했을 때만. 백업에 넣지 않는다)
 
 프로젝트마다 파일을 따로 둔다. 조건 하나를 빠뜨려 다른 프로젝트의 글이 섞이는 일이 생기지 않게 하려는 것이다.
 `share-info init` 을 한 저장소에서만 기록하고, 등록하지 않은 폴더에서는 아무것도 하지 않는다.
@@ -24,11 +25,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULTS = {"nudge": True, "nudge_edits": 3, "retention_days": 90}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, tool TEXT, branch TEXT, started TEXT, last TEXT, last_kind TEXT,
-  ended INTEGER DEFAULT 0, private INTEGER DEFAULT 0, error INTEGER DEFAULT 0, transcript TEXT, task INTEGER);
+  ended INTEGER DEFAULT 0, private INTEGER DEFAULT 0, error INTEGER DEFAULT 0, transcript TEXT, task INTEGER,
+  sent INTEGER DEFAULT 0, tries INTEGER DEFAULT 0, due TEXT, problem TEXT);
 CREATE TABLE IF NOT EXISTS events(n INTEGER PRIMARY KEY, t TEXT NOT NULL, session TEXT, task INTEGER, kind TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ev_session ON events(session, n);
 CREATE INDEX IF NOT EXISTS ev_task ON events(task, n);
@@ -43,6 +45,8 @@ CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, t TEXT, chk TEXT, comman
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, t TEXT, task INTEGER, session TEXT, tool TEXT, by TEXT, kind TEXT, text TEXT, files TEXT DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, t TEXT, topic TEXT, text TEXT, kind TEXT, source TEXT, files TEXT DEFAULT '{}',
   by TEXT, tool TEXT, state TEXT, replaces INTEGER, targets TEXT DEFAULT '', origin TEXT DEFAULT '', decided TEXT);
+CREATE TABLE IF NOT EXISTS team(id TEXT PRIMARY KEY, pos INTEGER, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS quotes(decision TEXT NOT NULL, part TEXT NOT NULL, t TEXT, text TEXT NOT NULL, PRIMARY KEY(decision, part));
 CREATE TABLE IF NOT EXISTS undone(note INTEGER PRIMARY KEY, t TEXT NOT NULL);
 CREATE VIEW IF NOT EXISTS live_notes AS SELECT * FROM notes WHERE id NOT IN (SELECT note FROM undone);
 CREATE TRIGGER IF NOT EXISTS runs_keep BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, '확인 기록은 고칠 수 없습니다'); END;
@@ -52,7 +56,9 @@ CREATE TRIGGER IF NOT EXISTS notes_keep2 BEFORE DELETE ON notes BEGIN SELECT RAI
 CREATE TRIGGER IF NOT EXISTS events_keep BEFORE UPDATE ON events WHEN OLD.task IS NOT NULL OR NEW.data<>OLD.data OR NEW.t<>OLD.t OR NEW.kind<>OLD.kind OR NEW.session IS NOT OLD.session
   BEGIN SELECT RAISE(ABORT, '이력은 고칠 수 없습니다'); END;
 """
-ADDED = {"draft": "INTEGER DEFAULT 0", "priority": "INTEGER DEFAULT 2", "area": "TEXT DEFAULT ''"}      # 형식 1 의 tasks 에 없던 칸
+# 옛 형식의 표에 없던 칸
+ADDED = {"tasks": {"draft": "INTEGER DEFAULT 0", "priority": "INTEGER DEFAULT 2", "area": "TEXT DEFAULT ''"},
+         "sessions": {"sent": "INTEGER DEFAULT 0", "tries": "INTEGER DEFAULT 0", "due": "TEXT", "problem": "TEXT"}}
 
 
 class Refused(Exception):
@@ -144,10 +150,11 @@ class Space:
             if v < SCHEMA_VERSION:
                 db.executescript(SCHEMA)
                 db.execute("BEGIN IMMEDIATE")                        # 두 도구가 함께 올려도 한 번만
-                have = {r["name"] for r in db.execute("PRAGMA table_info(tasks)")}
-                for name, kind in ADDED.items():
-                    if name not in have:
-                        db.execute(f"ALTER TABLE tasks ADD COLUMN {name} {kind}")
+                for table, cols in ADDED.items():
+                    have = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
+                    for name, kind in cols.items():
+                        if name not in have:
+                            db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
                 db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 db.execute("COMMIT")
             if os.name != "nt":

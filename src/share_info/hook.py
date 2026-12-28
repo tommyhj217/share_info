@@ -7,14 +7,15 @@ import re
 import sys
 from typing import Any, Mapping
 
-from . import brief, knowledge
-from .events import normalize, to_log
+from . import brief, knowledge, team
+from .events import normalize, relative, to_log
 from .redact import clip
 from .store import Project, cli_name, home, now
 from .work import Desk, task_id
 
 # VS Code 확장은 열어 둔 파일 정보를 메시지 앞에 붙인다
 _TAG = re.compile(r"\s*(?:<(ide_\w+)>.*?</\1>\s*)*(지식|결정)\s*:\s*(\S.*)", re.S)
+_WHY = re.compile(r"[\s,.;]*(?:(?:이유|까닭)\s*(?:[:=]\s*|[는은]\s*[:=]?\s+)|왜냐하면\s+)(\S.*)", re.S)
 _OFF = re.compile(r"\s*기록\s*(?:중지|하지\s*마)\s*[.!]?\s*$")
 _STARTED = re.compile(r"작업 번호: T-(\d+)")
 _CLI_START = re.compile(r"share[-_]info\S*\s+start\b")
@@ -52,19 +53,25 @@ def run(payload: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
     else:
         prj.db.execute("UPDATE sessions SET last=?, last_kind=?, ended=?, error=?, transcript=COALESCE(?, transcript) WHERE id=?",
                        (t, kind, int(kind == "end"), int(kind == "stopfail"), e.get("transcript"), sid))
+    e["program"] = bool(worker or wish)                            # 프로그램이 넣은 글은 사람의 말로 치지 않는다
     row = to_log(e, prj.root, t)
     tag = kind == "prompt" and _TAG.match(e["text"])
     if row and not tag:
         prj.log(row.pop("e"), {k: v for k, v in row.items() if k != "t" and v is not None}, session=sid, task=task, t=t)
+    if kind in ("start", "end", "stop") and team.on(prj):
+        team.kick(force=kind != "stop")
     if kind == "start":
         prj.purge()
         more = f"\n## 나눌 요구 [사람]\n{clip(wish, 6000)}\n" if wish else ""
-        return _context(brief.session(prj, sid, task) + more, "SessionStart", e["tool"])
-    if tag and not (worker or wish):                               # 프로그램이 넣은 글은 사람의 말로 치지 않는다
-        said = remember(prj, tag.group(2), tag.group(3).strip(), e["tool"])
+        old = team.at_start(prj, sid)
+        return _context(brief.session(prj, sid, task, room=len(old)) + old + more, "SessionStart", e["tool"])
+    if tag and not e["program"]:
+        said = remember(prj, tag.group(2), tag.group(3).strip(), e["tool"], sid)
         return {**_context(said, "UserPromptSubmit", e["tool"]), "systemMessage": said}
-    if kind == "tool" and e.get("files"):
-        return _lesson(prj, sid, (row or {}).get("files") or [], e["tool"])
+    if kind == "tool" and (e.get("files") or e.get("seen")):
+        files = (row or {}).get("files") or [relative(f, prj.root, e["cwd"]) for f in e.get("seen") or []]
+        got = [x for x in (_lesson(prj, sid, files) if e.get("files") else "", team.for_files(prj, sid, files)) if x]
+        return _context("\n\n".join(got), "PostToolUse", e["tool"]) if got else {}
     if kind == "stop" and not e.get("again"):
         return _nudge(prj, sid, task, t)
     return {}
@@ -85,14 +92,18 @@ def _context(text: str, event: str, tool: str) -> dict[str, Any]:
     return nested if tool == "claude-code" else {"additionalContext": text, **nested}
 
 
-def remember(prj: Project, what: str, body: str, tool: str) -> str:
+def remember(prj: Project, what: str, body: str, tool: str, sid: str = "") -> str:
     """사용자가 '지식: …' '결정: …' 으로 시작한 글은 에이전트를 거치지 않고 사람의 것으로 적는다."""
     topic, sep, rest = body.partition(" = ") if "\n" not in body.split(" = ")[0] else ("", "", "")
     r = knowledge.add(prj, rest if sep else body, by="person", topic=topic if sep else "", kind="decision" if what == "결정" else "knowledge", tool=tool)
+    if what == "결정" and sid:                                     # 팀 서버로는 AI 를 거치지 않고 이 글이 그대로 간다
+        text = rest if sep else body
+        m = _WHY.search(text)
+        prj.log("decided", {"topic": r["topic"], "what": clip(text[: m.start()] if m and m.start() else text, 1000), "why": clip(m[1], 1500) if m and m.start() else ""}, session=sid)
     return f"사용자가 정한 {what}을 적었습니다 (K-{r['id']} {r['topic']}). 이 프로젝트의 다음 세션도 받습니다."
 
 
-def _lesson(prj: Project, sid: str, files: list[str], tool: str) -> dict[str, Any]:
+def _lesson(prj: Project, sid: str, files: list[str]) -> str:
     """같은 파일에서 전에 안 된 시도가 있으면 고친 그때 한 번 알린다. 찾아보라고 시키면 대개 찾아보지 않는다."""
     seen: set[str] = set()
     for e in prj.all("SELECT data FROM events WHERE session=? AND kind='lesson'", sid):
@@ -100,9 +111,9 @@ def _lesson(prj: Project, sid: str, files: list[str], tool: str) -> dict[str, An
     new = [f for f in files if f not in seen]
     got = brief.lessons(prj, new) if new else []
     if not got:
-        return {}
+        return ""
     prj.log("lesson", {"files": new}, session=sid)
-    return _context("방금 고친 파일에 남은 기록입니다. 같은 시도를 되풀이하는지 보세요.\n" + "\n".join(got), "PostToolUse", tool)
+    return "방금 고친 파일에 남은 기록입니다. 같은 시도를 되풀이하는지 보세요.\n" + "\n".join(got)
 
 
 def _nudge(prj: Project, sid: str, task: int | None, t: str) -> dict[str, Any]:
@@ -128,18 +139,22 @@ def _nudge(prj: Project, sid: str, task: int | None, t: str) -> dict[str, Any]:
     return {"decision": "block", "reason": f"파일 {len(files)}개를 고쳤지만 {ask} 확인하지 못한 것은 확인하지 못했다고 적고 끝내세요."}
 
 
+def failed(ex: Exception) -> None:
+    try:
+        home().mkdir(parents=True, exist_ok=True)
+        with open(home() / "errors.log", "a", encoding="utf-8") as f:
+            f.write(f"{now()} {type(ex).__name__}: {clip(str(ex), 300)}\n")
+    except OSError:
+        pass
+
+
 def main(event: str = "") -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")
         out = run(payload, event=event) if isinstance(payload, dict) else {}
     except Exception as ex:                              # 이유는 파일에 남긴다
         out = {}
-        try:
-            home().mkdir(parents=True, exist_ok=True)
-            with open(home() / "errors.log", "a", encoding="utf-8") as f:
-                f.write(f"{now()} {type(ex).__name__}: {clip(str(ex), 300)}\n")
-        except OSError:
-            pass
+        failed(ex)
     if out:
         sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
         sys.stdout.buffer.flush()

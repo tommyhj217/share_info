@@ -9,6 +9,6 @@ USER app
 ENV TK_DATA=/data TK_HOST=0.0.0.0 TK_PORT=8080 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 VOLUME /data
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["python", "-c", "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8080/healthz', timeout=4)"]
+HEALTHCHECK --interval=30s --timeout=6s --start-period=10s CMD ["python", "-m", "team_knowledge", "health"]
 ENTRYPOINT ["python", "-m", "team_knowledge"]
 CMD ["serve"]

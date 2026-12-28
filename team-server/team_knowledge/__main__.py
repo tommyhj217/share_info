@@ -31,9 +31,9 @@ def _scrub(db: sqlite3.Connection, value: str) -> int:
     triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
     for name, _ in triggers:
         db.execute(f"DROP TRIGGER {name}")
-    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports"):
+    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports", "records", "decisions", "reasons"):
         for _, c, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
-            if kind != "TEXT" or c in ("hash", "kind", "status", "scope", "before", "after"):
+            if kind != "TEXT" or c in ("hash", "kind", "status", "scope", "before", "after", "session", "what_by", "why_by", "state"):
                 continue
             for v in dict.fromkeys((value, name_key(value))):
                 n += db.execute(f"UPDATE {table} SET {c}=replace({c},?,'[가림:지움]') WHERE instr({c},?)", (v, v)).rowcount
@@ -77,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="team_knowledge", description="팀 지식 공유 MCP 서버")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve", help="서버 켜기")
+    sub.add_parser("health", help="이 컴퓨터의 서버가 살아 있는지 (도커가 부름)")
     for c, h in (("add", "사람을 넣고 초대 링크 만들기"), ("invite", "초대 링크 다시 만들기 (비밀번호를 잊었을 때)"), ("disable", "그 사람의 토큰과 로그인을 바로 막기"), ("enable", "다시 켜기")):
         sub.add_parser(c, help=h).add_argument("name")
     sub.add_parser("people", help="사람 목록")
@@ -93,16 +94,34 @@ def main(argv: list[str] | None = None) -> int:
     if not keep.isdigit() or not 1 <= int(keep) <= 90:
         print("TK_BACKUP_KEEP 은 1부터 90 사이의 수로 적어 주세요.", file=sys.stderr)
         return 1
+    cert, tls_key = os.environ.get("TK_TLS_CERT", ""), os.environ.get("TK_TLS_KEY", "")
+    if a.cmd == "health":
+        import ssl
+        import urllib.request
+        here = ssl._create_unverified_context()                # 바로 이 컴퓨터에 묻는 것이라 인증서의 이름은 보지 않는다
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=here))
+        try:
+            return 0 if opener.open(f"{'https' if cert else 'http'}://127.0.0.1:{port}/healthz", timeout=4).status == 200 else 1
+        except OSError:
+            return 1
+    if bool(cert) != bool(tls_key) or cert and not base.startswith("https://"):
+        print("HTTPS 로 켜려면 TK_TLS_CERT 와 TK_TLS_KEY 를 함께 적고, TK_BASE_URL 도 https:// 로 바꿔 주세요.", file=sys.stderr)
+        return 1
     store = Store(Path(os.environ.get("TK_DATA", "data")), Path(d) if (d := os.environ.get("TK_BACKUP_DIR")) else None)
     try:
         if a.cmd == "serve":
             import uvicorn
 
+            from . import api, azure
             from .app import create
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
             logging.getLogger("mcp").setLevel(logging.ERROR)
+            for note in (azure.problem(), api.alone_only(store, base)):
+                if note:
+                    logging.getLogger("team_knowledge").warning(note)
             # 주소에 초대 값과 찾은 낱말이 들어가므로 접속 기록은 남기지 않는다
-            uvicorn.run(create(store, base, port, Daily(store, int(keep))), host=host, port=port, workers=1, access_log=False, server_header=False)
+            uvicorn.run(create(store, base, port, Daily(store, int(keep))), host=host, port=port, workers=1, access_log=False, server_header=False,
+                        ssl_certfile=cert or None, ssl_keyfile=tls_key or None, timeout_graceful_shutdown=8)       # 브라우저가 연결을 붙들고 있어도 도커가 끊기(10초) 전에 스스로 닫는다
         elif a.cmd in ("add", "invite"):
             secret = members.add(store, a.name) if a.cmd == "add" else members.invite(store, a.name)
             print(f"{a.name} 님에게만 전해 주세요. 한 번만 쓸 수 있고 24시간 뒤에 끝납니다.\n{base}/join/{secret}")
