@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULTS = {"nudge": True, "nudge_edits": 3, "retention_days": 90, "guard": []}      # guard: 바뀌면 사람이 볼 파일로 사람이 더 정한 것
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, tool TEXT, branch TEXT, started TEXT, last TEXT, last_kind TEXT,
@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, t TEXT, topic TEXT,
   by TEXT, tool TEXT, state TEXT, replaces INTEGER, targets TEXT DEFAULT '', origin TEXT DEFAULT '', decided TEXT);
 CREATE TABLE IF NOT EXISTS team(id TEXT PRIMARY KEY, pos INTEGER, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS quotes(decision TEXT NOT NULL, part TEXT NOT NULL, t TEXT, text TEXT NOT NULL, PRIMARY KEY(decision, part));
+CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, t TEXT NOT NULL, url TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, tries INTEGER DEFAULT 0, due TEXT, problem TEXT);
 CREATE TABLE IF NOT EXISTS undone(note INTEGER PRIMARY KEY, t TEXT NOT NULL);
 CREATE VIEW IF NOT EXISTS live_notes AS SELECT * FROM notes WHERE id NOT IN (SELECT note FROM undone);
 CREATE TRIGGER IF NOT EXISTS runs_keep BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, '확인 기록은 고칠 수 없습니다'); END;
@@ -266,6 +267,7 @@ class Project(Space):
         old = ago(days=days)
         with self.tx() as db:
             n = db.execute("DELETE FROM events WHERE t < ?", (old,)).rowcount
+            db.execute("DELETE FROM outbox WHERE t < ?", (old,))
             db.execute("DELETE FROM sessions WHERE last < ? AND id NOT IN (SELECT session FROM events WHERE session IS NOT NULL)", (old,))
         return n
 

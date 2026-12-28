@@ -59,7 +59,14 @@ def run(payload: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
     if row and not tag:
         prj.log(row.pop("e"), {k: v for k, v in row.items() if k != "t" and v is not None}, session=sid, task=task, t=t)
     if kind in ("start", "end", "stop") and team.on(prj):
-        team.kick(force=kind != "stop")
+        team.kick(force=kind != "stop" or team.queued(prj))
+    if e.get("reported") and team.on(prj):
+        try:
+            team.attach(prj, sid, task, e["reported"])
+            if team.queued(prj):
+                team.kick()
+        except Exception as ex:                                    # 확인 결과를 못 붙여도 보고와 기록은 그대로 간다
+            failed(ex)
     if kind == "start":
         prj.purge()
         more = f"\n## 나눌 요구 [사람]\n{clip(wish, 6000)}\n" if wish else ""

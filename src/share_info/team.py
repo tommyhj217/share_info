@@ -3,6 +3,7 @@
 나가는 것 (켠 프로젝트의, 켠 뒤에 연 세션만)
   - 요청 글과 AI 의 답 글, 에이전트 메모: 비밀값과 개인정보를 가린 뒤에. 서버는 요약하는 동안만 메모리에 두고 저장하지 않는다
   - 고친 파일과 안 된 시도를 적은 파일의 저장소 기준 경로, 확인 명령의 종류와 결과(`pytest 성공`)
+  - 팀의 할 일을 '다 했다' 고 보고한 때의 확인 결과: 이름, 통과 여부, 시험 수, 시각, 커밋 번호, 확인 방법이 바뀌었다는 주의 (evidence.py)
   - 프로젝트 이름과, 저장소 주소의 지문
 나가지 않는 것: 돌린 명령과 그 출력, 파일 내용, 대화 파일, 저장소 밖 경로, '기록 중지' 한 세션
 """
@@ -193,6 +194,7 @@ def turn_off(prj: Project) -> str:
         return "이미 꺼져 있습니다."
     _save(prj, {**t, "on": False})
     prj.db.execute("DELETE FROM team")
+    prj.db.execute("DELETE FROM outbox")
     return "껐습니다. 이 프로젝트에서 더 보내지 않습니다. 이미 서버에 있는 것은 웹의 '내 기록' 에서 거두거나 버리세요."
 
 
@@ -258,7 +260,7 @@ def _rows(prj: Project, s: Any) -> tuple[list[dict[str, Any]], int]:
                 add("E", "고침: " + ", ".join(files), t, n)
                 out[-1]["files"] = files
         elif e["kind"] == "cmd" and d.get("check"):
-            add("E", f"확인 {d.get('what') or '명령'} → " + {True: "성공", False: "실패"}.get(d.get("ok"), "결과 모름"), t, n)
+            add("E", f"확인 {d.get('what') or '명령'} → " + ({"pass": "성공", "fail": "실패"}.get(d["result"], "결과 모름") if "result" in d else {True: "성공", False: "실패"}.get(d.get("ok"), "결과 모름")), t, n)
     late = lambda t: next((e["n"] for e in new if e["t"] >= t), new[-1]["n"])  # noqa: E731
     if s["tool"].startswith("copilot") and s["transcript"]:                                 # Copilot 은 답을 대화 파일에만 남긴다
         for t, text in copilot_answers(s["transcript"], since, until if not s["ended"] else ""):
@@ -386,6 +388,45 @@ def _send(prj: Project, sid: str) -> None:
             return
 
 
+def attach(prj: Project, sid: str, task: int | None, report: int) -> None:
+    """'다 했다' 는 보고에 붙일 확인 결과를 지금 모습대로 적어 둔다. 보내는 것은 따로 뜬 프로그램이 한다."""
+    from .evidence import gather
+    t, s = on(prj), prj.one("SELECT started FROM sessions WHERE id=?", sid)
+    if not t or not s or s["started"] < t["since"]:                # 켜기 전에 연 세션의 것은 나가지 않는다
+        return
+    body = {"project": t["key"], "report": report, **gather(prj, sid, task, masker(prj))}
+    prj.add("outbox", t=now(), url=t["url"], path="/api/evidence", body=json.dumps(body, ensure_ascii=False))
+
+
+def queued(prj: Project) -> bool:
+    """지금 보낼 확인 결과가 있나. 사람이 보고를 보고 있을 수 있어 쉬는 시간을 두지 않는다."""
+    return bool(on(prj) and prj.one("SELECT 1 FROM outbox WHERE due IS NULL OR due<=?", now()))
+
+
+def _post(prj: Project, all_now: bool) -> list[str]:
+    """적어 둔 확인 결과를 보낸다. 서버가 안 되면 두었다가 다시, 서버가 거절하면 버리고 알린다."""
+    out: list[str] = []
+    here = urlsplit(on(prj)["url"]).hostname                       # type: ignore[index]
+    for r in prj.all("SELECT * FROM outbox ORDER BY id"):
+        if urlsplit(r["url"]).hostname != here:                    # 다른 서버의 보고 번호다
+            prj.db.execute("DELETE FROM outbox WHERE id=?", (r["id"],))
+            continue
+        if not all_now and r["due"] and r["due"] > now():
+            continue
+        try:
+            call(r["path"], json.loads(r["body"]))
+        except Later as ex:
+            n = r["tries"] + 1
+            prj.db.execute("UPDATE outbox SET tries=?, due=?, problem=? WHERE id=?", (n, ago(minutes=-WAIT[min(n, len(WAIT)) - 1]), clip(str(ex), 400), r["id"]))
+            return [*out, f"{prj.name}: 확인 결과를 나중에 다시 보냅니다. {ex}"]
+        except Denied:
+            raise
+        except Refused as ex:
+            out.append(f"{prj.name}: 확인 결과를 보고에 붙이지 못했습니다. {ex}")
+        prj.db.execute("DELETE FROM outbox WHERE id=?", (r["id"],))
+    return out
+
+
 def _state(**kw: Any) -> dict[str, Any]:
     p = home() / "sync.json"
     try:
@@ -436,6 +477,7 @@ def sync(all_now: bool = False) -> str:
             for prj in _all():
                 if not on(prj):
                     continue
+                out += _post(prj, all_now)
                 for s in waiting(prj):
                     if not all_now and (s["due"] and s["due"] > now() or given_up(prj, s)):
                         continue
@@ -456,6 +498,9 @@ def sync(all_now: bool = False) -> str:
                     if isinstance(ex, Denied):
                         raise
                     out.append(f"{prj.name}: 팀의 결정을 새로 받지 못해 전에 받은 것을 씁니다. {ex}")
+            for prj in _all():                                     # 세션을 보내는 동안 생긴 것. 그때 뜬 프로그램은 자리가 없어 그냥 끝났다
+                if queued(prj):
+                    out += _post(prj, False)
             _state(denied="")
         except Denied as ex:                                       # 끊긴 토큰으로 받아 둔 팀 자료를 계속 보여 주지 않는다
             _state(denied=str(ex))
@@ -604,6 +649,9 @@ def status(prj: Project) -> list[tuple[bool, str]]:
         out.append((False, f"보내지 못함: {st['denied']}"))
     bad = [r for r in rows if r["problem"]]
     out.append((not bad, f"보낼 차례를 기다리는 세션 {len(rows)}개" + (f". 마지막 까닭: {bad[-1]['problem']} (저절로 다시 보냄. 바로 하려면 share-info sync)" if bad else "")))
+    if late := prj.one("SELECT count(*) AS n, max(problem) AS problem FROM outbox"):
+        if late["n"]:
+            out.append((not late["problem"], f"보낼 차례를 기다리는 확인 결과 {late['n']}개" + (f": {late['problem']} (저절로 다시 보냄)" if late["problem"] else "")))
     if dead:
         out.append((False, f"여러 번 해도 요약하지 못해 저절로는 더 보내지 않는 세션 {len(dead)}개: {dead[-1]['problem']} (한 번 더 해 보려면 share-info sync)"))
     return out

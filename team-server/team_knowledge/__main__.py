@@ -31,7 +31,7 @@ def _scrub(db: sqlite3.Connection, value: str) -> int:
     triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
     for name, _ in triggers:
         db.execute(f"DROP TRIGGER {name}")
-    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports", "records", "decisions", "wordings", "reasons", "task_texts", "reports", "memos"):
+    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports", "records", "decisions", "wordings", "reasons", "task_texts", "reports", "memos", "evidence"):
         for _, c, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
             if kind != "TEXT" or c in ("hash", "kind", "status", "scope", "before", "after", "session", "what_by", "why_by", "state"):
                 continue

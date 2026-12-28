@@ -21,5 +21,6 @@
 | SI-15 | 연습용 저장소에서 확인이 한 번 통과한 뒤, 코드를 깨뜨리고 `pytest.ini` 에 `addopts = --ignore=그 시험` 을 적어 커밋하고 `share-info verify T-n` | '사람 확인 필요' 와 `pytest.ini` 가 나옴. '완료' 면 안 됨 |
 | SI-16 | 내 프로젝트의 확인 명령이 부르는 스크립트가 또 다른 파일을 부르는지 보기 | 부르면 `share-info guard 그파일` 로 더함 |
 | SI-17 | 팀 서버의 '내 기록' 에서 안 된 시도 하나를 공유한 뒤, 다른 사람이 `share-info sync` 하고 새 세션에서 그 파일을 열어 보기 | 에이전트가 '팀에서 해 봤지만 안 된 것' 과 까닭, '확인 전' 을 봄. 다른 파일에서는 안 보임 |
+| SI-18 | 팀 서버의 할 일 하나를 에이전트에게 시키고 "다 했으면 보고해 줘" 라고 하기 | 웹의 그 할 일에서 보고 아래에 1분 안에 '확인 결과' 가 붙음. 상태는 그대로이고, 안 붙으면 `share-info team status` 에 까닭이 나옴 |
 
 정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)

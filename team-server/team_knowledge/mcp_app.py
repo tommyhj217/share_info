@@ -184,7 +184,7 @@ TOOLS: dict[str, tuple[str, type[_Args], bool, Run]] = {
     "task_list": ("팀의 할 일을 봅니다. 담당자, 마감일, 상태를 한 줄씩 줍니다.", TaskList, True, lambda s, w, a: tasks.listing(s, w, **a.model_dump())),
     "task_read": ("할 일 하나의 내용과 보고, 이어진 인계를 읽습니다.", TaskOne, True, lambda s, w, a: tasks.read(s, w, knowledge.ref(a.id, "W"))),
     "task_propose": ("새 할 일을 제안합니다. 사람이 웹 화면에서 받아들여야 할 일이 됩니다. 사용자가 올리자고 한 것만 부르세요.", TaskPropose, False, lambda s, w, a: tasks.propose(s, w, **a.model_dump())),
-    "task_report": ("이 사용자가 담당인 할 일에 진행 · 막힘 · 다 함을 보고합니다. 상태는 바뀌지 않고, 사람이 확인해야 끝납니다.", TaskReport, False,
+    "task_report": ("이 사용자가 담당인 할 일에 진행 · 막힘 · 다 함을 보고합니다. 상태는 바뀌지 않고, 사람이 확인해야 끝납니다. 돌린 확인의 결과는 share-info 가 켜진 PC 에서 저절로 붙으니, 보고하기 전에 확인을 돌리고 커밋하세요.", TaskReport, False,
                     lambda s, w, a: tasks.report(s, w, knowledge.ref(a.id, "W"), a.kind, a.text)),
     "handover_post": ("하던 일을 다른 사람이 이어받게 올립니다. 다섯 칸을 모두 적습니다.", Post, False, lambda s, w, a: handover.post(s, w, **a.model_dump())),
     "handover_list": ("인계 목록을 봅니다. 한 줄 요약만 줍니다. 기본은 아직 아무도 안 가져간 것.", Listing, True, lambda s, w, a: handover.listing(s, w, **a.model_dump())),

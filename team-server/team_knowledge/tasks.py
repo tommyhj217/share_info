@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import calendar as cal
+import json
 import sqlite3
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -27,7 +28,7 @@ CLAIM = {"done": "다 했다고 함", "blocked": "막혔다고 함"}            
 TITLE, BODY, NOTE, MEMO = 120, 10_000, 2_000, 2_000
 _OPEN = "t.state IN ('todo','doing','blocked')"
 _ROW = ("SELECT t.*, x.title, x.body, x.project, x.source, x.masked, m.name AS author, o.name AS owner_name, o.active AS owner_on, f.name AS offered_name, g.name AS giver, "
-        "r.kind AS claim, r.text AS claim_text FROM tasks t JOIN task_texts x ON x.id=t.text JOIN members m ON m.id=t.member LEFT JOIN members o ON o.id=t.owner "
+        "r.kind AS claim, r.text AS claim_text, r.id AS claim_id FROM tasks t JOIN task_texts x ON x.id=t.text JOIN members m ON m.id=t.member LEFT JOIN members o ON o.id=t.owner "
         "LEFT JOIN members f ON f.id=t.offered LEFT JOIN members g ON g.id=t.offered_by "
         "LEFT JOIN reports r ON r.id=(SELECT max(id) FROM reports WHERE task=t.id AND gone=0 AND (via='mcp' OR kind='more')) AND r.id>t.seen AND r.kind IN ('done','blocked') AND " + _OPEN + " ")
 
@@ -49,6 +50,64 @@ def day(s: str) -> str | None:
     if not d or len(s) != 10 or not 2000 <= d.year < 2100:
         raise Refused("마감일은 2026-12-31 처럼 적어 주세요.")
     return s
+
+
+# ---- 확인 결과
+def _clock(s: str) -> str:
+    return f"{datetime.fromisoformat(s).astimezone(KST):%m-%d %H:%M}"
+
+
+def _judge(v: sqlite3.Row) -> dict[str, Any]:
+    """PC 가 보낸 확인 결과를 사람이 읽을 말로. 하나라도 모자라면 무엇이 모자란지를 앞에 적는다."""
+    items, cautions = json.loads(v["items"]), json.loads(v["cautions"])
+    ran = [i for i in items if i["how"] == "run"]
+    look = ran or items                                            # share-info 가 직접 돌린 것이 있으면 그것으로 본다
+    bad, old = [i["name"] for i in look if i["result"] != "pass"], [i["name"] for i in look if i["same"] is not True]
+    good = False
+    if not items:
+        head = "돌린 확인이 기록에 없습니다. 에이전트의 말뿐입니다."
+    elif bad:
+        head = f"통과했다고 볼 수 없는 확인이 있습니다: {', '.join(bad)}"
+    elif old:
+        head = f"통과한 뒤 코드가 바뀌었거나 지금 코드와 같은지 모르는 확인이 있습니다: {', '.join(old)}"
+    elif not ran:
+        head = "에이전트가 스스로 돌린 확인만 통과했습니다. share-info 가 직접 돌린 것은 없습니다."
+    elif v["dirty"] is None or v["dirty"]:
+        head = "확인은 통과했지만 " + ("커밋하지 않은 변경이 있습니다." if v["dirty"] else "커밋한 코드와 같은지 모릅니다.")
+    elif cautions:
+        head = "확인은 통과했지만 사람이 볼 것이 있습니다."
+    else:
+        good, head = True, f"확인 {len(ran)}개가 커밋 {v['commit_id']} 에서 모두 통과했습니다."
+    lines = []
+    for i in items:
+        if i["result"] == "none":
+            lines.append(f"{i['name']}: 아직 돌리지 않음")
+            continue
+        text = {"pass": "통과", "fail": "실패", "unknown": "결과 모름"}[i["result"]] + (f", 시험 {i['tests']}개" if i["tests"] is not None else "")
+        by = "share-info 가 직접 돌림" if i["how"] == "run" else "에이전트가 돌린 것" + (", 일부만 골라서" if i["part"] else "")
+        lines.append(f"{i['name']}: {text} ({by}, {_clock(i['at'])}" + (f", 커밋 {i['commit']}" if i["commit"] else "") + ")" + ("" if i["same"] else " · 그 뒤 코드가 바뀜" if i["same"] is False else " · 지금 코드와 같은지 모름"))
+    lines += [f"주의: {c}" for c in cautions]
+    return {"good": good, "head": head, "lines": lines,
+            "foot": f"{v['project']} · 보고할 때의 커밋 {v['commit_id'] or '없음'} · {_clock(v['at'])}"}
+
+
+def _proof(db: sqlite3.Connection, rid: int) -> dict[str, Any] | None:
+    v = db.execute("SELECT v.*, s.name AS project FROM evidence v JOIN spaces s ON s.id=v.space WHERE v.report=? ORDER BY v.at DESC, v.id DESC LIMIT 1", (rid,)).fetchone()
+    return _judge(v) if v else None
+
+
+def attach(store: Store, who: Actor, rid: int, key: str, at: str, commit: str, dirty: bool | None, items: list[dict[str, Any]], cautions: list[str]) -> dict[str, Any]:
+    """본인의 에이전트가 '다 했다' 고 한 보고에 확인 결과를 붙인다. 할 일의 상태는 바꾸지 않는다."""
+    with store.write() as db:
+        r = db.execute("SELECT task FROM reports WHERE id=? AND member=? AND via='mcp' AND kind='done'", (rid, who.member)).fetchone()
+        if not r:
+            raise Refused(f"R-{rid} 라는, 이 사용자의 에이전트가 다 했다고 한 보고가 없습니다.")
+        space = decisions.space_of(db, key)
+        if not db.execute("SELECT 1 FROM evidence WHERE report=? AND at=?", (rid, at)).fetchone():       # 답이 끊겨 다시 보낸 것
+            db.execute("INSERT INTO evidence(report,space,member,client,at,created,commit_id,dirty,items,cautions) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (rid, space, who.member, who.client, at, stamp(), commit, None if dirty is None else int(dirty), json.dumps(items, ensure_ascii=False), json.dumps(cautions, ensure_ascii=False)))
+            log(db, who, "evidence", "report", rid, note=f"W-{r['task']}")
+        return {"id": f"W-{r['task']}"}
 
 
 # ---- 보기
@@ -115,7 +174,7 @@ def listing(store: Store, who: Actor, query: str = "", state: str = "open", mine
 
 
 def _reports(db: sqlite3.Connection, tid: int) -> list[dict[str, Any]]:
-    return [{**dict(r), "what": REPORT[r["kind"]]} for r in db.execute(
+    return [{**dict(r), "what": REPORT[r["kind"]], "proof": _proof(db, r["id"]) if r["kind"] == "done" and r["via"] == "mcp" else None} for r in db.execute(
         "SELECT r.*, m.name AS by, (SELECT max(seq) FROM changes c WHERE c.kind='report' AND c.target=r.id) AS seq FROM reports r JOIN members m ON m.id=r.member WHERE r.task=? AND r.gone=0 ORDER BY r.id DESC", (tid,))]
 
 
@@ -127,7 +186,7 @@ def read(store: Store, who: Actor, tid: int) -> dict[str, Any]:
     with store.read() as db:
         r = _one(db, who, tid)
         out = {**brief(r, today()), "body": r["body"], "by": r["author"], "created": r["created"][:10],
-               "reports": [{"what": x["what"], "text": x["text"], "by": x["by"] + (" 의 에이전트" if x["via"] == "mcp" else ""), "at": x["created"][:10]} for x in _reports(db, tid)[:20]],
+               "reports": [{"what": x["what"], "text": x["text"], "by": x["by"] + (" 의 에이전트" if x["via"] == "mcp" else ""), "at": x["created"][:10]} | ({"checks": [x["proof"]["head"], *x["proof"]["lines"]]} if x["proof"] else {}) for x in _reports(db, tid)[:20]],
                "handovers": _handovers(db, who, tid)}
         return out | ({"source": r["source"]} if r["source"] else {})
 
@@ -200,9 +259,9 @@ def report(store: Store, who: Actor, tid: int, kind: str, text: str) -> dict[str
             raise Refused(f"W-{tid} 는 '{STATE[r['state']]}' 이라 보고를 받지 않습니다.")
         last = db.execute("SELECT * FROM reports WHERE task=? AND gone=0 ORDER BY id DESC LIMIT 1", (tid,)).fetchone()
         if last and (last["member"], last["via"], last["kind"], last["text"]) == (who.member, who.via, kind, text) and last["id"] > r["seen"]:
-            return {"id": f"W-{tid}", "changed": False, "message": "같은 보고가 이미 있어 새로 적지 않았습니다."}
-        _say(db, who, tid, kind, text, hits)
-        return {"id": f"W-{tid}", "changed": True, "masked": hits, "state": STATE[r["state"]],
+            return {"id": f"W-{tid}", "report": f"R-{last['id']}", "changed": False, "message": "같은 보고가 이미 있어 새로 적지 않았습니다."}
+        rid = _say(db, who, tid, kind, text, hits)
+        return {"id": f"W-{tid}", "report": f"R-{rid}", "changed": True, "masked": hits, "state": STATE[r["state"]],
                 "message": {"progress": "보고를 붙였습니다.", "blocked": "막혔다고 보고했습니다. 상태는 사람이 웹 화면에서 바꿉니다.",
                             "done": "다 했다고 보고했습니다. 아직 끝난 것이 아닙니다. 사람이 웹 화면에서 확인해야 끝납니다."}[kind]}
 
@@ -392,8 +451,9 @@ def page(store: Store, who: Actor, tid: int) -> dict[str, Any]:
         near = [{"tid": x["id"], "title": x["title"], "state": STATE[x["state"]]} for x in _rows(db, who, "t.id<>? AND t.state IN ('todo','doing','blocked','proposed')", tid)
                 if decisions._like(mine, decisions._pairs(x["title"])) >= 0.6][:3] if r["state"] == "proposed" else []
         texts = [dict(x) for x in db.execute("SELECT x.*, m.name AS by FROM task_texts x JOIN members m ON m.id=x.member WHERE x.task=? AND x.id<>? ORDER BY x.id DESC", (tid, r["text"]))]
-        return {**_full(r, now), "body": r["body"], "source": r["source"], "masked": r["masked"], "priority_n": r["priority"], "owner_id": r["owner"] or 0, "offered_id": r["offered"] or 0, "mine": r["owner"] == who.member,
-                "for_me": r["offered"] == who.member and r["state"] in OPEN, "seen": version(db, tid), "reports": _reports(db, tid), "handovers": hands, "near": near, "texts": texts,
+        reports = _reports(db, tid)
+        return {**_full(r, now), "proof": next((x["proof"] for x in reports if x["id"] == r["claim_id"]), None), "body": r["body"], "source": r["source"], "masked": r["masked"], "priority_n": r["priority"], "owner_id": r["owner"] or 0, "offered_id": r["offered"] or 0, "mine": r["owner"] == who.member,
+                "for_me": r["offered"] == who.member and r["state"] in OPEN, "seen": version(db, tid), "reports": reports, "handovers": hands, "near": near, "texts": texts,
                 "leaks": bool(r["sensitive"] and any(not h.get("sensitive") for h in hands)), "mentions": knowledge.mentions(db, " ".join([r["title"], r["body"], r["project"]]))}
 
 
@@ -526,5 +586,5 @@ def waiting(store: Store, who: Actor) -> dict[str, list[dict[str, Any]]]:
     now = today()
     with store.read() as db:
         return {"proposed": [_full(r, now) for r in sorted(_rows(db, who, "t.state='proposed'"), key=lambda r: r["id"])],
-                "claims": [_full(r, now) for r in _rows(db, who, _OPEN + " AND t.owner=?", who.member) if r["claim"]]}
+                "claims": [{**_full(r, now), "proof": _proof(db, r["claim_id"])} for r in _rows(db, who, _OPEN + " AND t.owner=?", who.member) if r["claim"]]}
 

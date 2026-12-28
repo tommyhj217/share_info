@@ -192,6 +192,23 @@ def test_a_failure_one_shared_is_seen_by_the_other_who_opens_the_file(server, pa
     assert "반올림" not in b.read("app.py", "later")
 
 
+def test_done_report_shows_the_others_what_was_really_run(server, pair):
+    a, b = pair
+    ask = lambda who, tool, **args: json.loads(json.loads(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(server.url + "/mcp", json.dumps(  # noqa: E731
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}).encode(),
+        {"Authorization": f"Bearer {who.token}", "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}), timeout=60).read())["result"]["content"][0]["text"])
+    me = re.search(r'<option value="(\d+)"[^>]*>FAKE-A<', a.web("/w"))[1]
+    a.post("/w", title="FAKE 합계 고치기", owner=me)
+    w = next(x["id"] for x in ask(a, "task_list")["data"]["items"] if x["title"] == "FAKE 합계 고치기")
+    a.hook("SessionStart", source="startup")
+    a.hook("UserPromptSubmit", prompt="합계를 고쳐 줘")
+    a.hook("PostToolUse", tool_name="Bash", tool_input={"command": "pytest -q"}, tool_response={"stdout": "FAKE"})
+    args = {"id": w, "kind": "done", "text": "FAKE 고쳤습니다"}
+    a.hook("PostToolUse", tool_name="mcp__team-knowledge__task_report", tool_input=args, tool_response=[{"type": "text", "text": json.dumps(ask(a, "task_report", **args), ensure_ascii=False)}])
+    page = b.wait(lambda: "확인 결과</span>" in (x := b.web(f"/w/{w[2:]}")) and x)
+    assert "에이전트가 스스로 돌린 확인만 통과했습니다" in page and "pytest: 통과 (에이전트가 돌린 것," in page and ask(b, "task_read", id=w)["data"]["state"] == "할 일"
+
+
 def test_a_session_that_died_is_collected_by_the_next_one(server, pair):
     a, _ = pair
     a.hook("UserPromptSubmit", "dead-bash", prompt="화면은 HTML 로 하자")
@@ -221,3 +238,23 @@ def test_with_the_real_tools(server, pair, tmp_path, llm):  # noqa: F811
         ask(other, "FAKE 이 파일을 봐 줘 " + see(other, name))
         got = requests(log)[n:]
         assert f"{say}. 이유 [말한 것] 설치할 것이 없어서" in text(got[0])      # 세션을 열자마자 모델이 받는다
+
+
+@pytest.mark.skipif(not (os.environ.get("SHARE_INFO_REAL") and CLAUDE and COPILOT), reason="SHARE_INFO_REAL=1 과 claude·copilot 이 필요")
+@pytest.mark.parametrize("which", [0, 1], ids=["claude", "copilot"])
+def test_real_tools_attach_what_they_ran_to_the_done_report(server, pair, tmp_path, llm, which):  # noqa: F811
+    """진짜 도구가 진짜 MCP 로 '다 했다' 고 보고하면, 훅이 보고 번호를 알아보고 그 도구가 돌린 확인을 붙인다."""
+    me, port = pair[which], llm[0]
+    use = lambda args: go(args, me, {**env(tmp_path, me, port), "SHARE_INFO_HOME": str(me.home)})  # noqa: E731
+    auth = f"Authorization: Bearer {me.token}"
+    use([CLAUDE, "mcp", "add", "--transport", "http", "--scope", "user", "team-knowledge", server.url + "/mcp", "--header", auth] if not which
+        else [COPILOT, "mcp", "add", "--transport", "http", "--header", auth, "team-knowledge", server.url + "/mcp"])
+    title = f"FAKE 진짜 도구로 하는 일 {which}"
+    me.post("/w", title=title, owner=re.search(rf'<option value="(\d+)"[^>]*>{me.name}<', me.web("/w"))[1])
+    w = re.search(rf'<a href="/w/(\d+)"[^>]*>{title}', me.web("/w"))[1]
+    run = call("Bash" if not which else "powershell" if os.name == "nt" else "bash", command="python -m unittest test_fake", description="x")
+    (me.root / "test_fake.py").write_text("import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n", encoding="utf-8")
+    say = "FAKE 해 줘 " + run + call("mcp__team-knowledge__task_report" if not which else "team-knowledge-task_report", id=f"W-{w}", kind="done", text="FAKE 다 했습니다")
+    use([CLAUDE, "-p", say, "--permission-mode", "acceptEdits", "--allowedTools", "Bash mcp__team-knowledge"] if not which else [COPILOT, "-p", say, "--allow-all-tools"])
+    page = me.wait(lambda: "확인 결과</span>" in (x := me.web(f"/w/{w}")) and x)
+    assert "unittest: 통과 (에이전트가 돌린 것, 일부만 골라서" in page

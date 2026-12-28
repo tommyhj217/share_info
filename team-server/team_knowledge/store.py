@@ -21,7 +21,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 8
+VERSION = 9
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -107,6 +107,11 @@ ALTER TABLE decisions DROP COLUMN kind;
 ALTER TABLE decisions RENAME COLUMN sort TO kind;
 ALTER TABLE decisions ADD COLUMN proof TEXT NOT NULL DEFAULT '' CHECK(proof IN ('','check','said','note','ai'));
 ALTER TABLE sharing ADD COLUMN tried INTEGER NOT NULL DEFAULT 0;
+""", 9: """
+CREATE TABLE evidence(id INTEGER PRIMARY KEY, report INTEGER NOT NULL REFERENCES reports, space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL,
+  at TEXT NOT NULL, created TEXT NOT NULL, commit_id TEXT NOT NULL, dirty INTEGER, items TEXT NOT NULL, cautions TEXT NOT NULL, UNIQUE(report, at));
+CREATE TRIGGER evidence_keep BEFORE UPDATE ON evidence BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER evidence_stay BEFORE DELETE ON evidence BEGIN SELECT RAISE(ABORT, 'append only'); END;
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
