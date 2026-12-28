@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -39,7 +40,10 @@ _SETUP = re.compile(r"""(?:^|/)(?:
   | cargo\.toml | pom\.xml | (?:build|settings)\.gradle(?:\.kts)? | [^/]+\.runsettings | directory\.build\.(?:props|targets)
   | \.gitlab-ci\.yml | jenkinsfile | azure-pipelines[^/]*\.ya?ml )$
   | ^\.github/(?:workflows|actions)/""", re.I | re.X)
-_LINT = {"ruff", "mypy", "pyright", "flake8", "pylint", "black", "isort", "eslint", "tsc", "prettier", "shellcheck"}      # 적힌 파일이 확인할 대상인 도구
+_RUNNERS = {"python", "python3", "py", "bash", "sh", "zsh", "dash", "pwsh", "powershell", "node", "deno", "bun", "tsx", "ts-node", "ruby", "perl", "php", "source", "."}
+_SHELLS = {"bash", "sh", "zsh", "dash"}
+_WRAPPERS = {"uv", "poetry", "pipenv", "hatch", "pdm", "run", "npx", "env", "time", "timeout", "nice", "nohup", "sudo", "exec", "command", "call", "cmd", "start", "xvfb-run", "coverage"}
+_TARGETS = {"pytest", "unittest", "py_compile", "compileall", "ruff", "mypy", "pyright", "flake8", "pylint", "black", "isort", "eslint", "tsc", "prettier", "shellcheck"}   # 뒤에 적힌 파일이 확인할 대상인 도구
 _CONF = re.compile(r"-c|-f|-p|--?[\w\-]*(?:config|rcfile|settings|project)[\w\-]*", re.I)
 
 
@@ -109,24 +113,59 @@ def within(path: str, area: str) -> bool:
     return path == area or path.startswith(area.rstrip("/") + "/") or fnmatch(path, area)
 
 
-def _called(command: str, paths: set[str]) -> set[str]:
-    """확인 명령에 적힌 파일. `timeout 60 bash ci/check.sh`, `(cd web && ./go.sh)`, `python -m tools.check` 처럼 부르는 모양이 많아,
-    부르는 자리를 따지지 않고 저장소에 있는 파일이면 모두 넣는다. 검사 도구에 준 대상(`ruff check app.py`)만 뺀다.
+def _called(command: str, paths: set[str], where: tuple[str, ...] = ("",)) -> set[str]:
+    """확인 명령이 실행하는 파일과 설정으로 받는 파일. `timeout 60 bash ci/check.sh`, `(cd web && ./go.sh)`, `python -m tools.check`.
+    확인할 대상으로 적은 파일은 고치는 것이 일이므로 넣지 않는다 (`ruff check app.py`, `bash ci/check.sh app.py`, `grep -q 9 app.py`).
     그 파일이 또 부르는 것까지는 따라가지 않는다."""
+    lex = shlex.shlex(command.replace("\\", "/"), posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ""
+    try:
+        words = list(lex)
+    except ValueError:                                       # 따옴표가 맞지 않음
+        words = re.findall(r"[();|&]+|[^\s();|&'\"]+", command.replace("\\", "/"))
     out: set[str] = set()
-    where = [""]
-    for part in re.split(r"&&|\|\||[;|&\n]", command.replace("\\", "/")):
-        words = [w for w in re.split(r"""[\s'"()`=,]+""", part) if w] + re.findall(r'"([^"]+)"|\'([^\']+)\'', part)
-        words = [w if isinstance(w, str) else "".join(w) for w in words]
-        lint = any(w.rsplit("/", 1)[-1].lower().removesuffix(".exe") in _LINT for w in words)
-        for before, w in zip(["", *words], words):
-            if before in ("cd", "pushd", "/d"):
-                where.append(os.path.join(where[-1], w))
-                continue
-            if lint and not _CONF.fullmatch(before):
-                continue
-            names = [w] if before != "-m" else [f"{d}{w.replace('.', '/')}{end}" for d in ("", "src/") for end in (".py", "/__main__.py")]
-            out |= {p for n in names for d in where if (p := os.path.normpath(os.path.join(d, n)).replace("\\", "/")) in paths and not _TEST.search(p)}
+    part: list[str] = []
+    for w in [*words, ";"]:
+        if not re.fullmatch(r"[();|&<>]+", w):
+            part.append(w)
+            continue
+        if part[:1] in (["cd"], ["pushd"]):
+            where = (*where, os.path.join(where[-1], part[-1]))
+        elif part:
+            out |= _part(part, paths, where)
+        part = []
+    return out
+
+
+def _part(words: list[str], paths: set[str], where: tuple[str, ...]) -> set[str]:
+    def find(*names: str) -> set[str]:
+        return {p for n in names if n for d in where if (p := os.path.normpath(os.path.join(d, n)).replace("\\", "/")) in paths}
+
+    def base(w: str) -> str:
+        return re.sub(r"\.exe$|(?<=^python3)\.\d+$", "", w.rsplit("/", 1)[-1].lower())
+
+    while words and re.fullmatch(r"\w+=.*", words[0]):
+        words = words[1:]
+    out: set[str] = set()
+    for w, nxt in zip(words, words[1:] + [""]):
+        key, eq, value = w.partition("=")
+        if _CONF.fullmatch(key):
+            out |= find(value if eq else nxt)
+    names = ["" if n and w in (".", "source") else base(w) for n, w in enumerate(words)]      # `pytest .` 의 점은 폴더다
+    if any(n in _TARGETS and not _RUNNERS & set(names[i:]) for i, n in enumerate(names)):      # `uv run --with pytest python …` 의 pytest 는 대상이 아니다
+        return out
+    runner = ""
+    wrapped = bool(words) and names[0] in _WRAPPERS
+    for n, w in enumerate(words):
+        if names[n] in _RUNNERS and not runner:
+            runner = names[n]
+        elif runner and re.fullmatch(r"-[a-z]*c|-e|--eval|-p|--print", w):
+            return out | (_called(words[n + 1], paths, where) if runner in _SHELLS and n + 1 < len(words) else set())
+        elif runner and w == "-m":
+            m = "".join(words[n + 1:n + 2]).replace(".", "/")
+            return out | find(*(f"{d}{m}{end}" for d in ("", "src/") for end in (".py", "/__main__.py")))
+        elif (runner or wrapped or n == 0) and (hit := find(w)):
+            return out | hit
     return out
 
 

@@ -69,7 +69,7 @@ share-info changes                                     #    누가 무엇을 바
 시험 코드를 그대로 두어도 `pytest.ini` 에서 그 시험을 빼거나 `Makefile` 의 명령을 바꾸면, 코드가 깨진 채로 확인이 통과합니다. 그래서 아래 파일이 작업을 시작한 커밋과 달라졌으면 통과해도 저절로 완료가 되지 않고, 무엇이 바뀌었는지와 볼 명령을 보여 줍니다.
 
 - 알려진 설정 파일: `pytest.ini`, `conftest.py`, `pyproject.toml`, `tox.ini`, `package.json`, `Makefile`, `jest.config.*`, `.github/workflows/` 등. 새로 만들거나 지운 것도 봅니다.
-- 확인 명령이 바로 부르는 파일: `bash ci/check.sh` 의 `ci/check.sh`, `python -m tools.check` 의 `tools/check.py`. 명령에 적힌 저장소 안의 파일은 모두 봅니다
+- 확인 명령이 바로 부르는 파일: `bash ci/check.sh` 의 `ci/check.sh`, `python -m tools.check` 의 `tools/check.py`. 확인할 대상으로 적은 파일(`ruff check app.py`)은 고치는 것이 일이라 넣지 않습니다
 - 사람이 더 정한 것: `share-info guard ci/ data/cases.json`. 그 스크립트가 또 부르는 파일은 저절로 알지 못하니 여기에 적습니다.
 
 `pyproject.toml` 이나 `package.json` 은 의존성만 바꿔도 걸립니다. 확인 방법이 바뀐 것을 놓치지 않으려고 한 번 더 묻는 쪽을 골랐습니다. 보고 괜찮으면 `share-info done T-3` 입니다.

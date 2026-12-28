@@ -359,11 +359,17 @@ def test_count_is_not_compared_across_commands_a_person_changed(prj):
     ("cd web && cd .. && bash ci/check.sh", {"ci/check.sh"}),
     ("ruff check app.py", set()),
     ("uv run ruff check --config ci/other.ini app.py", {"ci/other.ini"}),
-    ("pytest tests/test_app.py", set()),
+    ("python -m pytest app.py", set()),
+    ("python3 -c \"print(open('app.py').read())\"", set()),
+    ("grep -q 9 app.py", set()),
+    ("bash ci/check.sh app.py", {"ci/check.sh"}),
+    ("python3.12 ci/check.py --config=ci/other.ini app.py", {"ci/check.py", "ci/other.ini"}),
+    ("bash -c \"cd ci && echo '(' && sh check.sh; cat app.py\"", {"ci/check.sh"}),
+    ("make -f ci/other.ini test", {"ci/other.ini"}),
     ("ci\\check.cmd && echo 'x", {"ci/check.cmd"}),
 ])
 def test_files_a_command_calls(command, want):
-    paths = {"Makefile", "ci/check.sh", "ci/check.py", "ci/check.cmd", "ci/other.ini", "web/go.sh", "tools/check.py", "app.py", "ci/my check.py", "tests/test_app.py"}
+    paths = {"Makefile", "ci/check.sh", "ci/check.py", "ci/check.cmd", "ci/other.ini", "web/go.sh", "tools/check.py", "app.py", "ci/my check.py"}
     assert checks.setup_files(paths, [command]) == want | {"Makefile"}
 
 
