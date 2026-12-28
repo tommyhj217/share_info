@@ -10,7 +10,6 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from fnmatch import fnmatch
 from functools import cached_property
 from typing import Any
 
@@ -96,9 +95,7 @@ class Desk:
             raise Refused(f"같은 제목의 작업이 이미 있습니다: T-{same['id']}. 이어서 하려면 그 번호로 시작하세요.")
         for a in after or []:
             self.row(a)
-        where = [clip(x.strip().replace("\\", "/").removeprefix("./"), 200) for x in area or [] if x.strip()]
-        if any(x.startswith(("/", "..")) or "\n" in x for x in where):
-            raise Refused("area 는 저장소 안의 폴더나 파일입니다. 예: src/convert, tests/*.py")
+        where = [checks.repo_path(x, "area") for x in area or [] if x.strip()]
         tid = self.prj.add("tasks", title=title, goal=clip(goal, 1500), by=by, created=now(), after=",".join(map(str, after or [])), origin=clip(origin, 120),
                            priority=priority, area="\n".join(where), draft=int(draft), tool=tool or None)
         for c in criteria or []:
@@ -345,26 +342,58 @@ class Desk:
         return v
 
     def _cautions(self, r: sqlite3.Row, crit: list[sqlite3.Row]) -> list[str]:
-        """통과해도 믿기 전에 볼 것: 정한 범위를 벗어남, 기존 시험을 고치거나 지움, 도는 시험 수가 줄어듦."""
+        """통과해도 믿기 전에 볼 것: 정한 범위를 벗어남, 기존 시험이나 확인 방법을 정하는 파일을 바꿈, 도는 시험 수가 줄거나 셀 수 없게 됨."""
         out = []
         area = list(filter(None, (r["area"] or "").split("\n")))
         if area:
-            stray = [f for f in files_of(self.prj, "task=?", r["id"]) if not any(f == a or f.startswith(a.rstrip("/") + "/") or fnmatch(f, a) for a in area)]
+            stray = [f for f in files_of(self.prj, "task=?", r["id"]) if not any(checks.within(f, a) for a in area)]
             if stray:
                 out.append(f"[코드] 정한 범위({', '.join(area[:3])}) 밖의 파일 {len(stray)}개를 고침: {', '.join(stray[:3])}")
-        base = json.loads(r["base_tests"] or "{}")
+        base, told = json.loads(r["base_tests"] or "{}"), set()
         if base and self.files is not None:
             gone = [p for p in base if p not in self.files]
             changed = [p for p in base if p in self.files and self.files[p] != base[p]]
+            told = {*gone, *changed}
             if gone:
                 out.append(f"[코드] 작업을 시작한 뒤 시험 파일 {len(gone)}개가 없어짐: {', '.join(gone[:3])}")
             if changed:
                 out.append(f"[코드] 작업을 시작한 뒤 있던 시험 파일 {len(changed)}개가 고쳐짐: {', '.join(changed[:3])}")
-        for name in dict.fromkeys(c["chk"] for c in crit if c["chk"]):
-            n = [x["passed"] for x in self.prj.all("SELECT passed FROM runs WHERE chk=? AND result='pass' AND passed IS NOT NULL ORDER BY id DESC LIMIT 20", name)]
-            if n and n[0] < max(n):
-                out.append(f"[코드] '{name}' 에서 통과한 시험 수가 {max(n)}개에서 {n[0]}개로 줄어듦")
+        names = list(dict.fromkeys(c["chk"] for c in crit if c["chk"]))
+        if names and r["base_commit"] is not None:
+            out += self._setup_changed(r["base_commit"], names, told)
+        for name in names:
+            n = [x["passed"] for x in self.prj.all("SELECT r.passed FROM runs r JOIN checks k ON k.name=r.chk AND k.command=r.command WHERE r.chk=? AND r.result='pass' ORDER BY r.id DESC LIMIT 20", name)]
+            most = max((x for x in n if x is not None), default=None)
+            if most is not None and n[0] is None:
+                out.append(f"[코드] '{name}' 에서 전에는 통과한 시험이 {most}개로 보였는데, 이번 출력에서는 셀 수 없음")
+            elif most is not None and n[0] < most:
+                out.append(f"[코드] '{name}' 에서 통과한 시험 수가 {most}개에서 {n[0]}개로 줄어듦")
         return out
+
+    def _setup_changed(self, base: str, names: list[str], told: set[str]) -> list[str]:
+        """작업을 시작한 커밋과 견줘, 확인을 어떻게 돌릴지 정하는 파일이 바뀌었나.
+        작업을 잡기 전에 고쳐 두고 커밋하지 않은 것도 걸리게, 작업 폴더가 아니라 커밋과 견준다."""
+        if self.files is None:
+            return []
+        old = self._tree_at(base)
+        if old is None:
+            return [f"[코드] 작업을 시작한 커밋 {base} 를 찾지 못해, 확인 방법을 정하는 파일이 바뀌었는지 알 수 없음"]
+        commands = [k["command"] for n in names if (k := self.prj.one("SELECT command FROM checks WHERE name=?", n))]
+        look = checks.setup_files({*old, *self.files}, commands, self.prj.config()["guard"]) - told      # 이미 알린 시험 파일은 되풀이하지 않는다
+        got = [(p, "새로 생김" if p not in old else "없어짐" if p not in self.files else "고쳐짐") for p in sorted(look) if old.get(p) != self.files.get(p)]
+        if not got:
+            return []
+        more = f" 외 {len(got) - 5}개" if len(got) > 5 else ""
+        out = f"[코드] 작업을 시작한 뒤 확인 방법을 정하는 파일이 바뀜: {', '.join(f'{p} ({how})' for p, how in got[:5])}{more}"
+        diff = " ".join(json.dumps(p, ensure_ascii=False) if " " in p else p for p, _ in got[:5] if p in old)
+        return [out + (f". 보기: git diff {base} -- {diff}" if diff else "") + (". 새로 생긴 파일은 열어서 보기" if any(p not in old for p, _ in got[:5]) else "")]
+
+    def _tree_at(self, commit: str) -> dict[str, str] | None:
+        """빈 글자는 커밋이 하나도 없을 때 시작한 것."""
+        seen = self.__dict__.setdefault("_trees", {})
+        if commit not in seen:
+            seen[commit] = checks.head_tree(self.prj, commit) if commit else {}
+        return seen[commit]
 
     def views(self, closed: int = 5) -> list[View]:
         """사람이 볼 차례 순. 끝난 것은 최근 몇 개만."""

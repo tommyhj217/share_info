@@ -103,6 +103,9 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("name")
     a.add_argument("command")
     a.add_argument("--timeout", type=int, default=900)
+    a = add("guard", "[사람] 바뀌면 사람이 볼 파일을 더 정하기 (확인이 부르는 스크립트 등). 적지 않으면 목록")
+    a.add_argument("path", nargs="*", help="저장소 안의 파일이나 폴더. 예: scripts/check.sh, tools/*")
+    a.add_argument("--remove", action="store_true", help="적은 것을 목록에서 빼기")
     for n, t in (("done", "[사람] 직접 보고 완료로 정하기"), ("reopen", "[사람] 끝난 작업을 다시 열기"), ("drop", "[사람] 작업을 그만두기")):
         a = add(n, t)
         a.add_argument("task")
@@ -285,6 +288,8 @@ def run(a: argparse.Namespace) -> int:
     elif c == "approve" and not a.name:
         for r in prj.all("SELECT * FROM checks ORDER BY state, name"):
             print(f"{ {'approved': '허락함', 'proposed': '기다림', 'rejected': '거절함'}[r['state']]}  {r['name']}: {r['command']}")
+    elif c == "guard" and not a.path:
+        print("\n".join(prj.config()["guard"]) or "더 정한 것이 없습니다. pytest.ini, Makefile 처럼 알려진 설정 파일과 확인 명령이 바로 부르는 파일은 정하지 않아도 봅니다.")
     else:
         person(f"`share-info {c}`")
         _person(prj, desk, a)
@@ -321,6 +326,19 @@ def _person(prj: Project, desk: Desk, a: argparse.Namespace) -> None:
     elif c == "check":
         checks.propose(prj, a.name, a.command, "person", a.timeout)
         print(f"확인 '{a.name}' 을 정했습니다.")
+    elif c == "guard":
+        here = os.path.relpath(Path.cwd(), prj.root)             # 하위 폴더에서 적어도 저장소 기준으로
+        want = [checks.repo_path(os.path.normpath(os.path.join(here, x))) for x in a.path]
+        have = prj.config()["guard"]
+        for x in want:
+            if a.remove and x not in have:
+                print(f"목록에 없습니다: {x}")
+            elif not a.remove and not any(checks.within(f, x) for f in desk.files or {}):
+                print(f"주의: 지금 {x} 에 맞는 파일이 없습니다. 이름을 다시 봐 주세요. 앞으로 생기면 봅니다.")
+        have = [x for x in have if x not in want] + ([] if a.remove else list(dict.fromkeys(want)))
+        prj.configure(guard=have)
+        prj.log("guard", {"paths": want, "remove": a.remove, "by": "person"})
+        print("이 파일들이 작업 중에 바뀌면 통과해도 사람이 봅니다:\n" + "\n".join(have) if have else "더 정한 것이 없습니다.")
     elif c == "done":
         desk.person_done(task_id(a.task), a.note)
         print("완료로 정했습니다.")

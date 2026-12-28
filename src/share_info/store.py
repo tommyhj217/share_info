@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 SCHEMA_VERSION = 3
-DEFAULTS = {"nudge": True, "nudge_edits": 3, "retention_days": 90}
+DEFAULTS = {"nudge": True, "nudge_edits": 3, "retention_days": 90, "guard": []}      # guard: 바뀌면 사람이 볼 파일로 사람이 더 정한 것
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, tool TEXT, branch TEXT, started TEXT, last TEXT, last_kind TEXT,
   ended INTEGER DEFAULT 0, private INTEGER DEFAULT 0, error INTEGER DEFAULT 0, transcript TEXT, task INTEGER,

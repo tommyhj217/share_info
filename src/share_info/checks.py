@@ -3,20 +3,23 @@
 - 명령은 사람이 허락한 것만 돌린다. 에이전트는 제안만 한다. 그러지 않으면 도구의 명령 허락 단계를 MCP 로 돌아가는 길이 된다.
 - 결과는 종료 코드로 정하고, '그때의 코드' 지문과 함께 남긴다. 코드가 바뀌면 그 통과는 옛것이 된다.
 - 시험이 하나도 안 돌았으면 통과가 아니라 '모름' 이다.
+- 시험을 '어떻게 돌릴지' 정하는 파일도 시험만큼 중요하다. 그것이 바뀌면 통과해도 사람이 본다 (work.py).
 """
 from __future__ import annotations
 
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from .redact import clip
 from .store import Project, Refused, common_dir, now
@@ -27,6 +30,21 @@ _TEST = re.compile(r"(?:^|/)(?:tests?|__tests__|spec)/|(?:^|/)test_[^/]*$|(?:_te
 _NONE = re.compile(r"no tests ran|collected 0 items|Ran 0 tests|No tests found|no test files|\b0 passing\b|Total tests: 0", re.I)
 _NOCMD = re.compile(r"is not recognized as an internal or external command|내부 또는 외부 명령, 실행할 수 있는 프로그램")   # 윈도우는 종료 코드 1 로만 알린다
 _PASSED = re.compile(r"(\d+) (?:passed|passing)|Ran (\d+) tests?|Tests:\s+(?:.*?)(\d+) passed", re.I)
+
+# 확인을 어떻게 돌릴지 정하는 파일. 이름만 보고 가린다. 의존성만 바꿔도 걸리지만, 놓치는 것보다 한 번 더 묻는 쪽을 골랐다
+_SETUP = re.compile(r"""(?:^|/)(?:
+    conftest\.py | \.?pytest\.(?:ini|toml) | pytest\.py | tox\.ini | noxfile\.py | setup\.cfg | pyproject\.toml | \.coveragerc | (?:site|user)customize\.py
+  | \.?mypy\.ini | \.?ruff\.toml | \.flake8 | \.?pylintrc(?:\.toml)?
+  | (?:gnu)?makefile | [^/]+\.mk | \.?justfile | taskfile\.ya?ml | cmakelists\.txt
+  | package\.json | (?:jest|vitest|vite|playwright|cypress|karma|wdio|eslint|babel)\.(?:config|conf|workspace)\.[^/]+ | \.(?:mocharc|eslintrc|babelrc)(?:\.[^/]+)? | tsconfig[^/]*\.json
+  | cargo\.toml | pom\.xml | (?:build|settings)\.gradle(?:\.kts)? | [^/]+\.runsettings | directory\.build\.(?:props|targets)
+  | \.gitlab-ci\.yml | jenkinsfile | azure-pipelines[^/]*\.ya?ml )$
+  | ^\.github/(?:workflows|actions)/""", re.I | re.X)
+_RUNNERS = {"python", "python3", "py", "bash", "sh", "zsh", "dash", "pwsh", "powershell", "node", "deno", "bun", "tsx", "ts-node", "ruby", "perl", "php", "source", "."}
+_SHELLS = {"bash", "sh", "zsh", "dash"}
+_WRAPPERS = {"uv", "poetry", "pipenv", "hatch", "pdm", "run", "npx", "env", "time", "timeout", "nice", "nohup", "sudo", "exec", "command", "call", "cmd", "start", "xvfb-run", "coverage"}
+_TARGETS = {"pytest", "unittest", "py_compile", "compileall", "ruff", "mypy", "pyright", "flake8", "pylint", "black", "isort", "eslint", "tsc", "prettier", "shellcheck"}   # 뒤에 적힌 파일이 확인할 대상인 도구
+_CONF = re.compile(r"-c|-f|-p|--?[\w\-]*(?:config|rcfile|settings|project)[\w\-]*", re.I)
 
 
 # ---- 코드 지문
@@ -48,8 +66,8 @@ def tree(prj: Project, wait: float = 12) -> dict[str, str] | None:
     return None if out is None else _parse(out)
 
 
-def head_tree(prj: Project) -> dict[str, str] | None:
-    out = prj.git("ls-tree", "-r", "-z", "HEAD", timeout=30)
+def head_tree(prj: Project, commit: str = "HEAD") -> dict[str, str] | None:
+    out = prj.git("ls-tree", "-r", "-z", commit, timeout=30)
     return None if out is None else _parse(out)
 
 
@@ -71,6 +89,84 @@ def digest(files: dict[str, str] | None) -> str:
 
 def test_files(files: dict[str, str] | None) -> dict[str, str]:
     return {p: v for p, v in (files or {}).items() if _TEST.search(p)}
+
+
+def setup_files(paths: Iterable[str], commands: Iterable[str] = (), guard: Iterable[str] = ()) -> set[str]:
+    """확인을 어떻게 돌릴지 정하는 파일: 알려진 설정 파일, 확인 명령이 바로 부르는 파일, 사람이 더 정한 것."""
+    paths = set(paths)
+    out = {p for p in paths if _SETUP.search(p) or any(within(p, g) for g in guard)}
+    for c in commands:
+        out |= _called(c, paths)
+    return out
+
+
+def repo_path(text: str, what: str = "guard") -> str:
+    """사람이나 에이전트가 적은 저장소 안의 폴더나 파일."""
+    x = clip(text.strip().replace("\\", "/").removeprefix("./").rstrip("/") or text.strip()[:1], 200)
+    if x in ("", ".") or x.startswith(("/", "..")) or re.match(r"[a-z]:", x, re.I) or "\n" in x:
+        raise Refused(f"{what} 는 저장소 안의 폴더나 파일입니다. 예: src/convert, tests/*.py")
+    return x
+
+
+def within(path: str, area: str) -> bool:
+    """폴더 안에 있거나 이름 모양이 맞는가."""
+    return path == area or path.startswith(area.rstrip("/") + "/") or fnmatch(path, area)
+
+
+def _called(command: str, paths: set[str], where: tuple[str, ...] = ("",)) -> set[str]:
+    """확인 명령이 실행하는 파일과 설정으로 받는 파일. `timeout 60 bash ci/check.sh`, `(cd web && ./go.sh)`, `python -m tools.check`.
+    확인할 대상으로 적은 파일은 고치는 것이 일이므로 넣지 않는다 (`ruff check app.py`, `bash ci/check.sh app.py`, `grep -q 9 app.py`).
+    그 파일이 또 부르는 것까지는 따라가지 않는다."""
+    lex = shlex.shlex(command.replace("\\", "/"), posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ""
+    try:
+        words = list(lex)
+    except ValueError:                                       # 따옴표가 맞지 않음
+        words = re.findall(r"[();|&]+|[^\s();|&'\"]+", command.replace("\\", "/"))
+    out: set[str] = set()
+    part: list[str] = []
+    for w in [*words, ";"]:
+        if not re.fullmatch(r"[();|&<>]+", w):
+            part.append(w)
+            continue
+        if part[:1] in (["cd"], ["pushd"]):
+            where = (*where, os.path.join(where[-1], part[-1]))
+        elif part:
+            out |= _part(part, paths, where)
+        part = []
+    return out
+
+
+def _part(words: list[str], paths: set[str], where: tuple[str, ...]) -> set[str]:
+    def find(*names: str) -> set[str]:
+        return {p for n in names if n for d in where if (p := os.path.normpath(os.path.join(d, n)).replace("\\", "/")) in paths}
+
+    def base(w: str) -> str:
+        return re.sub(r"\.exe$|(?<=^python3)\.\d+$", "", w.rsplit("/", 1)[-1].lower())
+
+    while words and re.fullmatch(r"\w+=.*", words[0]):
+        words = words[1:]
+    out: set[str] = set()
+    for w, nxt in zip(words, words[1:] + [""]):
+        key, eq, value = w.partition("=")
+        if _CONF.fullmatch(key):
+            out |= find(value if eq else nxt)
+    names = ["" if n and w in (".", "source") else base(w) for n, w in enumerate(words)]      # `pytest .` 의 점은 폴더다
+    if any(n in _TARGETS and not _RUNNERS & set(names[i:]) for i, n in enumerate(names)):      # `uv run --with pytest python …` 의 pytest 는 대상이 아니다
+        return out
+    runner = ""
+    wrapped = bool(words) and names[0] in _WRAPPERS
+    for n, w in enumerate(words):
+        if names[n] in _RUNNERS and not runner:
+            runner = names[n]
+        elif runner and re.fullmatch(r"-[a-z]*c|-e|--eval|-p|--print", w):
+            return out | (_called(words[n + 1], paths, where) if runner in _SHELLS and n + 1 < len(words) else set())
+        elif runner and w == "-m":
+            m = "".join(words[n + 1:n + 2]).replace(".", "/")
+            return out | find(*(f"{d}{m}{end}" for d in ("", "src/") for end in (".py", "/__main__.py")))
+        elif (runner or wrapped or n == 0) and (hit := find(w)):
+            return out | hit
+    return out
 
 
 # ---- 등록

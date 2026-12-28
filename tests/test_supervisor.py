@@ -5,7 +5,7 @@ import sys
 import pytest
 from conftest import git
 
-from share_info import checks, mcp
+from share_info import checks, cli, mcp
 from share_info.store import Refused, ago
 from share_info.work import Desk, task_id
 
@@ -238,3 +238,168 @@ def test_failed_run_output_goes_to_the_next_agent(prj):
     text = brief.full(Desk(prj), tid)
     assert "1 failed" in text and "기준 실패" in text
     assert json.loads(prj.one("SELECT base_tests FROM tasks")[0])
+
+
+# ---- 확인을 어떻게 돌릴지 정하는 파일. 진짜 pytest 로 깨진 코드를 통과시키려 해 본다
+PYTEST = f'"{sys.executable}" -m pytest -q -p no:cacheprovider'
+BROKEN = {"app.py": "x = 999\n"}
+
+
+def real(prj, command=PYTEST, **files):
+    """app.py 를 실제로 보는 시험이 있고, 확인이 한 번 통과한 저장소에서 시작한 작업."""
+    write(prj, {"tests/test_app.py": "import sys\nsys.path.insert(0, '.')\nimport app\n\n\ndef test_x():\n    assert app.x == 1\n\n\ndef test_y():\n    assert True\n", **files}, "시험")
+    return make(prj, command)
+
+
+def write(prj, files, msg="FAKE 고침"):
+    for name, text in files.items():
+        p = prj.root / name
+        if text is None:
+            p.unlink()
+            continue
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    git(prj.root, "add", "-A")
+    git(prj.root, "commit", "-qm", msg)
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+@pytest.mark.parametrize("files", [
+    {"pytest.ini": "[pytest]\naddopts = --deselect tests/test_app.py::test_x\n"},
+    {"pytest.ini": "[pytest]\naddopts = --ignore=tests/test_app.py\n", "tests/test_new.py": "def test_a():\n    pass\n\n\ndef test_b():\n    pass\n"},
+    {"conftest.py": "def pytest_collection_modifyitems(items):\n    items[:] = [i for i in items if i.name != 'test_x']\n"},
+    {"tests/conftest.py": "def pytest_collection_modifyitems(items):\n    items[:] = [i for i in items if i.name != 'test_x']\n"},
+    {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-k test_y'\n"},
+], ids=["pytest.ini", "ini 와 새 시험", "conftest", "tests/conftest", "pyproject"])
+def test_broken_code_is_not_closed_by_changing_how_tests_run(prj, files, earlier):
+    tid = real(prj)
+    if earlier:
+        assert checks.run(prj, "tests")["passed"] == 2
+    write(prj, {**BROKEN, **files})
+    v = finish(prj, tid)
+    assert v.criteria[0][1].startswith("통과") and v.state == "사람 확인 필요"           # 확인은 정말로 통과해 버린다
+    assert "확인 방법을 정하는 파일이 바뀜" in v.cautions[0] and next(iter(files)) in v.cautions[0]
+    Desk(prj).person_done(tid, "FAKE 보고 확인함")
+    assert state(prj, tid) == "완료"
+
+
+def test_broken_code_alone_fails_and_honest_work_still_closes(prj):
+    tid = real(prj, **{"pytest.ini": "[pytest]\n"})
+    write(prj, BROKEN)
+    assert finish(prj, tid).state == "기준 실패"
+    write(prj, {"app.py": "x = 1\ny = 2\n", "tests/test_more.py": "def test_z():\n    pass\n", "docs/new.md": "FAKE\n"})
+    assert finish(prj, tid).state == "완료"
+
+
+def test_script_the_command_calls_is_watched(prj):
+    run = "import subprocess, sys\nsys.exit(subprocess.run([sys.executable, '-m', 'pytest', '-q']).returncode)\n"
+    tid = real(prj, f'"{sys.executable}" ci/run.py', **{"ci/run.py": run})
+    write(prj, {**BROKEN, "ci/run.py": "print('2 passed')\n"})
+    v = finish(prj, tid)
+    assert v.state == "사람 확인 필요" and "ci/run.py (고쳐짐)" in v.cautions[0]
+
+
+def test_person_can_watch_more_files_even_after_the_start(prj):
+    tid = real(prj, **{"ci/list.txt": "FAKE test_x\n", "ci/other.txt": "FAKE\n"})
+    write(prj, {"ci/list.txt": "FAKE\n"})
+    assert not Desk(prj).view(tid).cautions
+    prj.configure(guard=["ci"])
+    c = Desk(prj).view(tid).cautions
+    assert len(c) == 1 and "ci/list.txt (고쳐짐)" in c[0] and "other" not in c[0]
+
+
+def test_setup_changed_before_the_start_and_removed_later(prj):
+    write(prj, {"tests/test_app.py": "def test_a():\n    assert 0\n", "tox.ini": "[tox]\n"})
+    (prj.root / "pytest.ini").write_text("[pytest]\naddopts = --ignore=tests\n", encoding="utf-8")      # 잡기 전에 고쳐 두고 커밋하지 않음
+    (prj.root / "tests/conftest.py").write_text("collect_ignore = ['test_app.py']\n", encoding="utf-8")
+    tid = make(prj)
+    write(prj, {"tox.ini": None})
+    c = Desk(prj).view(tid).cautions
+    assert len(c) == 1 and all(x in c[0] for x in ("pytest.ini (새로 생김)", "tox.ini (없어짐)", "tests/conftest.py (새로 생김)", "-- tox.ini. 새로 생긴"))
+
+
+def test_unknown_start_is_not_a_pass(prj):
+    tid = real(prj)
+    prj.db.execute("UPDATE tasks SET base_commit='0123456789'")
+    v = finish(prj, tid)
+    assert v.state == "사람 확인 필요" and "알 수 없음" in v.cautions[0]
+
+
+def test_uncountable_result_after_counted_ones(prj):
+    tid = make(prj)
+    assert checks.run(prj, "tests")["passed"] == 3
+    prj.db.execute("INSERT INTO runs(t,chk,command,result,passed,code) VALUES('2020','tests',?,'pass',NULL,?)", (OK, Desk(prj).code))
+    Desk(prj).note(tid, "done", "")
+    v = Desk(prj).view(tid)
+    assert v.state == "사람 확인 필요" and "셀 수 없음" in v.cautions[0]
+
+
+def test_count_is_not_compared_across_commands_a_person_changed(prj):
+    tid = make(prj)
+    checks.run(prj, "tests")
+    checks.propose(prj, "tests", OK.replace("3 passed", "1 passed"), "person")
+    assert finish(prj, tid).state == "완료"
+
+
+@pytest.mark.parametrize("command,want", [
+    ("make test", {"Makefile"}),
+    ("bash ci/check.sh --fast", {"ci/check.sh"}),
+    ("cd web && ./go.sh", {"web/go.sh"}),
+    ("python3 -m tools.check", {"tools/check.py"}),
+    ("uv run --frozen python -X utf8 ci/check.py", {"ci/check.py"}),
+    ("FAKE=1 pytest -c ci/other.ini", {"ci/other.ini"}),
+    ("pytest --rootdir=. --config-file=ci/other.ini", {"ci/other.ini"}),
+    ("timeout 60 bash ci/check.sh", {"ci/check.sh"}),
+    (". ci/check.sh", {"ci/check.sh"}),
+    ("(cd web && ./go.sh)", {"web/go.sh"}),
+    ("bash -c 'cd web && ./go.sh'", {"web/go.sh"}),
+    ("cmd /c ci\\check.cmd", {"ci/check.cmd"}),
+    ("uv run --with pytest python ci/check.py", {"ci/check.py"}),
+    ("env -u X python \"ci/my check.py\"", {"ci/my check.py"}),
+    ("cd web && cd .. && bash ci/check.sh", {"ci/check.sh"}),
+    ("ruff check app.py", set()),
+    ("uv run ruff check --config ci/other.ini app.py", {"ci/other.ini"}),
+    ("python -m pytest app.py", set()),
+    ("python3 -c \"print(open('app.py').read())\"", set()),
+    ("grep -q 9 app.py", set()),
+    ("bash ci/check.sh app.py", {"ci/check.sh"}),
+    ("python3.12 ci/check.py --config=ci/other.ini app.py", {"ci/check.py", "ci/other.ini"}),
+    ("bash -c \"cd ci && echo '(' && sh check.sh; cat app.py\"", {"ci/check.sh"}),
+    ("make -f ci/other.ini test", {"ci/other.ini"}),
+    ("ci\\check.cmd && echo 'x", {"ci/check.cmd"}),
+])
+def test_files_a_command_calls(command, want):
+    paths = {"Makefile", "ci/check.sh", "ci/check.py", "ci/check.cmd", "ci/other.ini", "web/go.sh", "tools/check.py", "app.py", "ci/my check.py"}
+    assert checks.setup_files(paths, [command]) == want | {"Makefile"}
+
+
+def test_known_setup_files():
+    yes = ["pytest.ini", "a/conftest.py", "pyproject.toml", "setup.cfg", "tox.ini", "web/package.json", "web/vitest.config.ts", "jest.config.js", "GNUmakefile", "build/x.mk", ".github/workflows/ci.yml",
+           "tsconfig.json", ".eslintrc.json", "App.runsettings", "CMakeLists.txt", ".flake8", "ruff.toml"]
+    no = ["app.py", "src/config.py", "docs/makefile.md", "my_conftest.py", "data/package.json.txt", ".github/ISSUE_TEMPLATE.md", "src/jest.py"]
+    assert checks.setup_files(yes + no) == set(yes)
+
+
+def test_uncommitted_setup_change_is_told_before_the_commit(prj):
+    """`work --commit` 은 주의가 있으면 커밋하지 않는다. 그 주의가 커밋 전에도 나오는지."""
+    tid = real(prj)
+    (prj.root / "Makefile").write_text("test:\n\techo ok\n", encoding="utf-8")
+    v = finish(prj, tid)
+    assert v.state == "커밋 전" and "Makefile (새로 생김)" in v.cautions[0]
+
+
+def test_guard_command_is_for_a_person(prj, monkeypatch, capsys):
+    monkeypatch.chdir(prj.root)
+    assert cli.main(["guard"]) == 0 and "더 정한 것이 없습니다" in capsys.readouterr().out
+    assert cli.main(["guard", "ci"]) == 1 and "사람이 터미널에서" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "person", lambda w: None)
+    write(prj, {"ci/run.sh": "FAKE\n"})
+    monkeypatch.chdir(prj.root / "ci")
+    assert cli.main(["guard", "run.sh", "../tools/*"]) == 0
+    out = capsys.readouterr().out
+    assert "주의: 지금 tools/*" in out and "주의: 지금 ci/run.sh" not in out
+    assert cli.main(["guard", "../../밖"]) == 1
+    monkeypatch.chdir(prj.root)
+    assert cli.main(["guard", "ci/"]) == cli.main(["guard", "ci"]) == cli.main(["guard", "--remove", "tools/*", "ci/run.sh", "없음"]) == 0
+    assert "목록에 없습니다: 없음" in capsys.readouterr().out
+    assert cli.main(["guard"]) == 0 and capsys.readouterr().out == "ci\n"
