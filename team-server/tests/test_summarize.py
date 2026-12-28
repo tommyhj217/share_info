@@ -1,8 +1,16 @@
-"""AI 가 뽑은 것을 코드가 근거와 맞춰 보는 규칙. AI 의 답은 시험이 정한다. 모두 FAKE."""
-import pytest
-from fake_azure import decision
+"""AI 가 뽑은 것을 코드가 근거와 맞춰 보는 규칙. AI 의 답은 시험이 정한다. 모두 FAKE.
 
-from team_knowledge.summarize import Check, Line
+프롬프트를 바꿔 실제 모델이 더 잘 뽑는지는 여기서 알 수 없다. 그것은 tests/real_azure.py 로 본다.
+"""
+import subprocess
+import sys
+
+import pytest
+from conftest import ROOT
+from fake_azure import decision, rows
+from real_azure import CASES, wrong
+
+from team_knowledge.summarize import PROMPT, Check, Line
 
 
 def check(d, *lines, files=()):
@@ -93,3 +101,82 @@ def test_long_sentences_of_the_person_are_not_copied():
     got, c = check({"what": say, "lines": [1], "said_quote": say, "why": say, "why_quote": say}, ("U", say))
     assert got["what"].endswith("…") and len(got["what"]) < 70 and len(got["why"]) < 70
     assert c.item({"text": say, "lines": [1]}) == "" and c.dropped == 1
+
+
+# ---- 이유가 빠지거나 다른 결정으로 나뉘지 않기
+Q, R = "저장은 json으로 하자", "사람이 열어 보기 쉬워서"
+ONE = [("U", f"{Q}.이유는 {R}")]
+
+
+def many(lines, *ds):
+    return Check([Line(w, t, "", i) for i, (w, t) in enumerate(lines, 1)], []).decisions([decision(**{"topic": "FAKE", "lines": [1], **d}) for d in ds])
+
+
+def test_a_reason_cut_off_as_its_own_decision_goes_back():
+    for quote in (R, f"이유는 {R}", "열어 보기 쉬워서"):
+        for ds in ([{"what": Q, "said_quote": Q}, {"what": quote, "said_quote": quote}], [{"what": quote, "said_quote": quote}, {"what": Q, "said_quote": Q}]):
+            got, = many(ONE, *ds)
+            assert (got["what"], got["what_by"], got["why_by"], got["why_line"]) == (Q, "said", "said", 1) and got["why"] == quote.removeprefix("이유는 ")
+
+
+def test_each_reason_goes_to_its_own_decision():
+    say = [("U", "저장은 json으로 하자. 이유는 쉬워서 좋고 빨라서. 자료가 자주 바뀌니까 백업은 매일 하자")]
+    got = many(say, {"what": Q, "said_quote": Q}, {"what": "백업은 매일 하자", "said_quote": "백업은 매일 하자"}, {"what": "빨라서", "said_quote": "쉬워서 좋고 빨라서"}, {"what": "자료가 자주 바뀌니까", "said_quote": "자료가 자주 바뀌니까"})
+    assert [(x["what"], x["why"]) for x in got] == [(Q, "쉬워서 좋고 빨라서"), ("백업은 매일 하자", "자료가 자주 바뀌니까")]
+
+
+def test_two_reasons_for_one_decision_both_stay():
+    say = [("U", f"{Q}. 이유는 {R}. 그리고 설치할 게 없어서")]
+    got, = many(say, {"what": Q, "said_quote": Q, "why": R, "why_quote": R}, {"what": "설치할 게 없어서", "said_quote": "설치할 게 없어서"})
+    assert got["why"] == f"{R}, 설치할 게 없어서" and got["why_by"] == "said"
+
+
+def test_a_real_decision_is_never_taken_for_a_reason():
+    say = [("U", f"{Q}. 느려서 캐시는 빼자. 캐시를 빼자 느려서. 이유는 사용자가 많아서")]
+    for quote in ("느려서 캐시는 빼자", "캐시를 빼자 느려서"):
+        assert len(many(say, {"what": Q, "said_quote": Q}, {"what": quote, "said_quote": quote})) == 2
+    for other in ("속도 때문에 캐시로 가죠", "형식은 보고서", "실행은 서버에서", "캐시는 빼주세요"):
+        assert len(many([("U", f"{Q}. {other}")], {"what": Q, "said_quote": Q}, {"what": other, "said_quote": other})) == 2
+    assert len(many(say, {"what": Q, "said_quote": Q}, {"what": "사용자가 많아서", "said_quote": "사용자가 많아서"})) == 1
+    assert len(many([("U", "사용자가 많아서")], {"what": "사용자가 많아서", "said_quote": "사용자가 많아서"})) == 1      # 붙일 결정이 없으면 버리지 않는다
+
+
+@pytest.mark.parametrize("say,why,quote,want,by", [
+    (R, "가독성이 좋음", f"이유는 {R}", R, "said"),                         # 낱말을 바꿔 적음: 본인이 한 말로
+    ("설치할 게 없어서", "설치 불필요", "설치할 게 없어서", "설치할 게 없어서", "said"),
+    ("쉬워서", "쉬워서", "쉬워서", "쉬워서", "said"),                       # 세 글자
+    ("비싸서", "싸서", "싸서", "", "none"),                                 # 다른 낱말의 토막
+    ("안 빨라서", "빨라서", "빨라서", "", "none"),                          # 뒤집은 말
+    (R, "가독성이 좋음", "가독성이 좋아서", "", "none"),                    # 하지 않은 말
+])
+def test_a_spoken_reason_keeps_the_spoken_words(say, why, quote, want, by):
+    got, = many([("U", f"{Q}.이유는 {say}")], {"what": Q, "said_quote": Q, "why": why, "why_quote": quote})
+    assert (got["why"], got["why_by"]) == (want, by)
+
+
+def golden(text):
+    """사례마다 바르게 뽑은 답. 프롬프트가 아니라 답을 받은 뒤의 처리를 본다."""
+    talk = [(n, w, b) for n, w, b in rows(text)]
+    want = next(w for _, t, w in CASES if [b for _, b in t] == [b for _, _, b in talk])
+    out = []
+    for word, by, why, _ in want:
+        n, _, body = next(x for x in talk if word in x[2])
+        what = next(p for p in body.replace("?", ".").split(".") if word in p).strip()
+        what = what.removeprefix("사람이 열어 보기 쉬우니까 ")
+        out.append(decision(topic="FAKE", what=what, lines=[n], said_quote=what if by == "said" else "", agreed_line=2 if by == "agreed" else 0, why=why, why_quote=why))
+    return {"goal": {"text": "", "lines": []}, "done": [], "failed": [], "remaining": [], "decisions": out}
+
+
+def test_the_cases_pass_when_the_model_answers_well(fake):
+    fake.reply = golden
+    r = subprocess.run([sys.executable, "-"], input=(ROOT / "tests/real_azure.py").read_text(encoding="utf-8"), capture_output=True, text=True, cwd=ROOT, env={**fake.env, "PATH": "", "PYTHONUTF8": "1"}, timeout=60)
+    assert r.returncode == 0 and "9개 가운데 9개 맞음" in r.stdout, r.stdout + r.stderr
+    assert len(fake.seen) == len(CASES) and all(x["instructions"] == PROMPT for x in fake.seen)
+    fake.reply = lambda text: {**golden(text), "decisions": []}
+    assert wrong([], CASES[0][2]) and subprocess.run([sys.executable, "-"], input=(ROOT / "tests/real_azure.py").read_text(encoding="utf-8"), capture_output=True, text=True, cwd=ROOT, env={**fake.env, "PATH": "", "PYTHONUTF8": "1"}, timeout=60).returncode == 1
+
+
+def test_the_prompt_says_what_was_asked():
+    """모델이 따르는지는 모른다. 지시가 빠지거나 서로 어긋나지 않는지만."""
+    for part in ("따로 결정으로 만들지 말고", "what 과 why 는 말한 낱말을 그대로", "AI 가 댄 이유를 빠뜨리지 않는다", "지어내지 않는다"):
+        assert PROMPT.count(part) == 1
