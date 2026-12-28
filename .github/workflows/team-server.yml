@@ -54,6 +54,7 @@ jobs:
           $T people | tee people.txt
           grep -q FAKE people.txt && ! grep -q FAKE2 people.txt
           test "$(docker compose exec -T team-knowledge python -V)" = "Python 3.13.18"
+          docker compose exec -T team-knowledge python -c 'from team_knowledge import samples; assert len(samples.load()) >= 30'      # 이미지 안에서 샘플 대화를 읽을 수 있는지
       - name: 첫 판(저장 형식 1)에서 만든 자료를 지금 판으로 옮기기
         run: |
           T="docker compose exec -T team-knowledge python -m team_knowledge"
@@ -62,4 +63,4 @@ jobs:
           (cd ../old/team-server && docker compose up -d --build --wait && $T add FAKE-OLD | grep -q /join/)
           docker compose up -d --build --wait
           $T people | grep FAKE-OLD
-          $T backups | grep before-v4
+          $T backups | grep before-v5

@@ -4,7 +4,8 @@
 - 팀에 보여도 '확인 전' 이고, 사람이 웹에서 확인해야 확정이다.
 - 남의 공유하지 않은 것은 목록 · 찾기 · 건수 · 변경 기록 어디에도 나오지 않는다. 번호로 물어도 없는 것과 같은 답을 준다.
 - 똑같은 결정만 저절로 묶어 보인다. 비슷한 것은 후보로만 내고 사람이 고른다.
-- 바뀐 결정은 지우지 않는다. 옛것에 새것의 번호를 단다.
+- 본인이 나중에 자기 말로 바꾼 결정과 더한 이유는 그 결정에 바로 넣는다. 번호는 그대로이고 바꾸기 전 내용은 이력으로 남는다. 되돌리기는 본인만 한다.
+- 그 밖에 바뀐 결정은 사람이 고른다. 옛것을 지우지 않고 새것의 번호를 단다.
 - 세션의 대화는 저장하지 않는다. 본인이 한 말의 문장도 저장하지 않고, 말한 것이라는 표시와 몇 번째 요청인지만 남긴다.
 """
 from __future__ import annotations
@@ -16,12 +17,15 @@ import unicodedata
 from typing import Any
 
 from .store import Actor, Refused, Store, log, move, name_key, stamp, state_of, text_field
+from .summarize import Known, cover
 
 WHAT_BY = {"said": "말한 것", "agreed": "동의함", "inferred": "AI 추정"}
 WHY_BY = {"said": "말한 것", "inferred": "AI 추정", "none": "이유 미확인"}
 STATE = {"open": "확인 전", "confirmed": "확정", "rejected": "틀림"}
-_ROW = ("SELECT d.*, s.name AS project, f.name AS field, m.name AS author, w.why, w.why_by, r.tool, r.started, n.shared AS new_shared, n.member AS new_member FROM decisions d "
-        "JOIN spaces s ON s.id=d.space LEFT JOIN spaces f ON f.id=s.field JOIN members m ON m.id=d.member JOIN reasons w ON w.id=d.reason JOIN records r ON r.id=d.record "
+# 처음 내용은 decisions 에, 바뀐 내용은 wordings 에 있다. 이름이 겹치면 앞의 칸이 쓰인다
+_ROW = ("SELECT coalesce(x.what,d.what) AS what, coalesce(x.what_by,d.what_by) AS what_by, coalesce(x.alternatives,d.alternatives) AS alternatives, coalesce(x.files,d.files) AS files, "
+        "coalesce(x.k,d.k) AS k, coalesce(x.decided,d.decided) AS decided, d.*, s.name AS project, f.name AS field, m.name AS author, w.why, w.why_by, r.tool, r.started, n.shared AS new_shared, n.member AS new_member FROM decisions d "
+        "JOIN spaces s ON s.id=d.space LEFT JOIN spaces f ON f.id=s.field JOIN members m ON m.id=d.member JOIN reasons w ON w.id=d.reason LEFT JOIN wordings x ON x.id=d.wording JOIN records r ON r.id=coalesce(x.record,d.record) "
         "LEFT JOIN decisions n ON n.id=d.replaced_by ")
 _SEEN = "d.gone=0 AND (d.shared=1 OR d.member=?)"
 
@@ -118,17 +122,104 @@ def collect(store: Store, who: Actor, p: dict[str, Any], got: dict[str, Any]) ->
                           *(json.dumps(got[k], ensure_ascii=False) for k in ("done", "failed", "remaining")), got["dropped"], stamp(), auto["records"])).lastrowid
         assert rid
         log(db, who, "collect", "record", rid, note="자동 공유" if auto["records"] else "")
-        out = []
-        for d in got["decisions"]:
-            why = db.execute("INSERT INTO reasons(why,why_by,member,created) VALUES(?,?,?,?)", (d["why"], d["why_by"], who.member, stamp())).lastrowid
+        out, names, unplaced = [], {}, list(got.get("unplaced", []))
+
+        def add(d: dict[str, Any]) -> None:
+            why = db.execute("INSERT INTO reasons(why,why_by,member,created,record) VALUES(?,?,?,?,?)", (d["why"], d["why_by"], who.member, stamp(), rid)).lastrowid
             did = db.execute("INSERT INTO decisions(space,record,member,topic,what,what_by,reason,alternatives,files,k,decided,created,shared) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                              (space, rid, who.member, d["topic"], d["what"], d["what_by"], why, json.dumps(d["alternatives"], ensure_ascii=False), json.dumps(d["files"], ensure_ascii=False),
                               d["k"], d["t"] or p["ended"], stamp(), auto["decisions"])).lastrowid
             assert did
             db.execute("UPDATE reasons SET decision=? WHERE id=?", (did, why))
             log(db, who, "collect", "decision", did, note="자동 공유" if auto["decisions"] else "")
-            out.append({"id": did, "line": d.get("line", 0), "said_line": d.get("said_line", 0), "why_line": d.get("why_line", 0)})
+            names[d.get("name") or ""] = did
+            out.append(_where(did, d))
+        for d in got["decisions"]:
+            add(d)
+        for d in got.get("changes", []):
+            did = names.get(d["of"]) or (int(d["of"][2:]) if re.fullmatch(r"D-\d+", d["of"]) else 0)
+            live = _live(db, who, space, d["t"])                   # 모델이 답하는 동안 바뀌었을 수 있어 여기서 다시 본다
+            old = next((r for r in live if r["id"] == did), None)
+            if old:
+                hit = [_revise(db, who, rid, r, d) for r in live if _norm(r["what"]) == _norm(old["what"])]      # 똑같아서 한 줄로 보이던 내 결정들은 함께 바뀐다
+                if any(hit):
+                    out.append({**_where(did, d), "changed": True})
+            elif d["what"]:
+                add(d)
+            else:
+                unplaced.append({"why": d["why"], "near": []})
+        unplaced = [{**x, "near": [n for i in x["near"] if (n := f"D-{names[i]}" if i in names else i)[0] == "D"]} for x in unplaced]
+        db.execute("UPDATE records SET unplaced=? WHERE id=?", (json.dumps(unplaced, ensure_ascii=False), rid))
         return {"record": rid, "upto": p["upto"], "decisions": out, "again": False}
+
+
+def _live(db: sqlite3.Connection, who: Actor, space: int, until: str = "") -> list[sqlite3.Row]:
+    """대화로 바꿀 수 있는 결정: 본인 것이고, 지금 살아 있고, 그 말보다 나중에 정한 것이 아닌 것. 팀원의 결정은 넣지 않는다."""
+    return [r for r in db.execute(_ROW + "WHERE d.member=? AND d.space=? AND d.gone=0 AND d.replaced_by IS NULL AND d.state<>'rejected' ORDER BY d.id", (who.member, space)) if not until or r["decided"] <= until]
+
+
+def own(store: Store, who: Actor, key: str, session: str) -> list[Known]:
+    """요약할 때 모델에게 함께 보일 내 결정. 똑같은 것은 하나만."""
+    with store.read() as db:
+        here = {r["id"] for r in db.execute("SELECT id FROM records WHERE member=? AND session=?", (who.member, session))}
+        out: dict[str, Known] = {}
+        for r in _live(db, who, space_of(db, key)):
+            out.setdefault(_norm(r["what"]), Known(f"D-{r['id']}", r["topic"], r["what"], r["why"], r["what_by"], r["decided"], r["record"] in here))
+        return list(out.values())
+
+
+def nearest(have: list[Known], said: str, most: int = 80) -> list[Known]:
+    """모델에게 보일 만큼만. 대화의 낱말이 든 것, 최근 것 차례로."""
+    return sorted(have, key=lambda k: (k.here, cover(f"{k.topic} {k.what}", said), k.t), reverse=True)[:most] if len(have) > most else have
+
+
+def _revise(db: sqlite3.Connection, who: Actor, rid: int, old: sqlite3.Row, d: dict[str, Any]) -> bool:
+    """본인 말로 확인된 것을 기존 결정에 넣는다. 바꾸기 전 내용과 이유는 그대로 남고, 변경 하나로 되돌릴 수 있다."""
+    assert who.member
+    before = {"wording": old["wording"], "reason": old["reason"], "state": old["state"]}
+    to: dict[str, Any] = {}
+    why, new = d["why"], bool(d["what"]) and _norm(d["what"]) != _norm(old["what"])
+    if new or d["what"] and old["what_by"] != "said":
+        files = list(dict.fromkeys([*json.loads(old["files"]), *d["files"]]))[:20]
+        to["wording"] = db.execute("INSERT INTO wordings(decision,record,what,what_by,alternatives,files,k,decided,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                                   (old["id"], rid, d["what"], d["what_by"], json.dumps(d["alternatives"], ensure_ascii=False) if new else old["alternatives"], json.dumps(files, ensure_ascii=False), d["k"], d["t"], stamp())).lastrowid
+    if not new and why and old["why_by"] == "said" and not d["swap"]:
+        why = old["why"] if _norm(why) in _norm(old["why"]) else why if _norm(old["why"]) in _norm(why) else f"{old['why']}, {why}"
+        why = why if len(why) <= 500 else d["why"]
+    if new or why and (old["why_by"] != "said" or _norm(why) != _norm(old["why"])):      # 새 내용에 옛 이유를 붙여 두지 않는다
+        to["reason"] = db.execute("INSERT INTO reasons(decision,why,why_by,member,created,record) VALUES(?,?,?,?,?,?)", (old["id"], why, d["why_by"], who.member, stamp(), rid)).lastrowid
+    if not to:
+        return False
+    if old["state"] == "confirmed":                                # 사람이 확인한 것은 바꾸기 전 내용이다
+        to["state"] = "open"
+    move(db, who, "revise" if new else "why_said", "decision", old["id"], before, to)
+    return True
+
+
+def _past(db: sqlite3.Connection, r: sqlite3.Row, me: int | None) -> list[dict[str, Any]]:
+    """바꾸기 전의 내용과 이유, 나중 것부터. 변경 기록을 처음부터 따라가며 만든다. 남에게는 공유한 동안의 것만 보인다."""
+    did = r["id"]
+    log_rows = [(json.loads(c["before"]), json.loads(c["after"]), c["ts"]) for c in db.execute("SELECT before, after, ts FROM changes WHERE kind='decision' AND target=? AND after IS NOT NULL ORDER BY seq", (did,))]
+    first = next((b["shared"] for b, _, _ in log_rows if "shared" in b), r["shared"])
+    now = {"wording": None, "reason": db.execute("SELECT min(id) FROM reasons WHERE decision=?", (did,)).fetchone()[0], "shared": first}
+    seen: dict[tuple[Any, Any], tuple[bool, str]] = {}
+    for b, a, ts in [*log_rows, ({}, {}, "")]:
+        at = (now["wording"], now["reason"])
+        seen[at] = (bool(now["shared"]) or seen.pop(at, (False, ""))[0], ts)
+        now |= {k: a[k] for k in ("wording", "reason", "shared") if k in a}
+    seen.pop((r["wording"], r["reason"]), None)
+    out = []
+    for (w, y), (shown, ts) in reversed(seen.items()):
+        if not shown and r["member"] != me:
+            continue
+        x = db.execute("SELECT what, what_by, decided FROM wordings WHERE id=?", (w,)).fetchone() if w else db.execute("SELECT what, what_by, decided FROM decisions WHERE id=?", (did,)).fetchone()
+        why = db.execute("SELECT why, why_by FROM reasons WHERE id=?", (y,)).fetchone()
+        out.append({"id": f"D-{did}", "what": x["what"], "what_by": WHAT_BY[x["what_by"]], "why": why["why"], "why_by": WHY_BY[why["why_by"]], "decided": x["decided"][:10], "until": ts})
+    return out
+
+
+def _where(did: int, d: dict[str, Any]) -> dict[str, Any]:
+    return {"id": did, "line": d.get("line", 0), "said_line": d.get("said_line", 0), "why_line": d.get("why_line", 0)}
 
 
 # ---- 보기
@@ -173,12 +264,17 @@ def group(rows: list[dict[str, Any]], same: set[tuple[int, int]] | None = None) 
     return list(out.values())
 
 
+def _judged(db: sqlite3.Connection, where: str = "") -> set[tuple[int, int]]:
+    """사람이 견준 짝. 그 뒤에 어느 한쪽의 내용이 바뀌었으면 다시 물어야 하므로 뺀다."""
+    return {(p["a"], p["b"]) for p in db.execute(f"SELECT a, b FROM pairs {where or 'WHERE 1'} AND NOT EXISTS(SELECT 1 FROM decisions d JOIN wordings x ON x.id=d.wording WHERE d.id IN (pairs.a,pairs.b) AND x.created>pairs.created)")}
+
+
 def rows(store: Store, who: Actor, project: int = 0, changed: bool = False) -> tuple[list[dict[str, Any]], set[tuple[int, int]]]:
     with store.read() as db:
         got = [_view(r, who.member) for r in db.execute(
-            _ROW + f"WHERE {_SEEN} AND d.state<>'rejected' AND (?=0 OR d.space=?) AND (? OR d.replaced_by IS NULL) ORDER BY d.state='confirmed' DESC, d.decided DESC, d.id DESC",
+            _ROW + f"WHERE {_SEEN} AND d.state<>'rejected' AND (?=0 OR d.space=?) AND (? OR d.replaced_by IS NULL) ORDER BY d.state='confirmed' DESC, coalesce(x.decided,d.decided) DESC, d.id DESC",
             (who.member, project, project, changed))]
-        return got, {(p["a"], p["b"]) for p in db.execute("SELECT a, b FROM pairs WHERE verdict='same'")}
+        return got, _judged(db, "WHERE verdict='same'")
 
 
 def search(store: Store, who: Actor, query: str = "", project: str = "", field: str = "", file: str = "", include_changed: bool = False, limit: int = 20, offset: int = 0) -> dict[str, Any]:
@@ -238,7 +334,7 @@ def read(store: Store, who: Actor, did: int) -> dict[str, Any]:
     with store.read() as db:
         r = _one(db, who, did)
         v = _view(r, who.member)
-        old = [_view(x, who.member) for x in db.execute(_ROW + f"WHERE d.replaced_by=? AND {_SEEN} ORDER BY d.id DESC", (did, who.member))]
+        old = [*_past(db, r, who.member), *(_view(x, who.member) for x in db.execute(_ROW + f"WHERE d.replaced_by=? AND {_SEEN} ORDER BY d.id DESC", (did, who.member)))]
         return {**for_agent(v), "evidence": v["evidence"], "before": [{"id": o["id"], "decision": f"[{o['what_by']}] {o['what']}", "why": f"[{o['why_by']}] {o['why']}".strip(), "decided": o["decided"]} for o in old]}
 
 
@@ -253,11 +349,11 @@ def page(store: Store, who: Actor, did: int) -> dict[str, Any]:
                     seen.add(x["id"])
                     at.append(x["id"])
                     chain.append(_view(x, who.member))
-        why = [dict(x) for x in db.execute("SELECT w.*, m.name AS who FROM reasons w JOIN members m ON m.id=w.member WHERE w.decision=? ORDER BY w.id DESC", (did,))]
+        past = _past(db, r, who.member)
     all_rows, same = rows(store, who, r["space"])
     me = next((g for g in group(all_rows, same) if g["did"] == did or any(a["id"] == f"D-{did}" for a in g["also"])), None)
     twins = [] if not me else [x for x in [{"id": me["id"], "by": me["by"], "decided": me["decided"], "why": me["why"], "why_by": me["why_by"]}, *me["also"]] if x["id"] != f"D-{did}"]
-    return {**_view(r, who.member), "mine": r["member"] == who.member, "record": r["record"], "raw_state": r["state"], "before": chain, "reasons": why, "twins": twins,
+    return {**_view(r, who.member), "mine": r["member"] == who.member, "record": r["record"], "raw_state": r["state"], "before": chain, "past": past, "twins": twins,
             "near": candidates(store, who, did)}
 
 
@@ -276,7 +372,7 @@ def candidates(store: Store, who: Actor, only: int = 0) -> list[dict[str, Any]]:
     got, same = rows(store, who)
     got = group(got, same)
     with store.read() as db:
-        judged = {(p["a"], p["b"]) for p in db.execute("SELECT a, b FROM pairs")}
+        judged = _judged(db)
     prep = [(v, {v["did"], *(int(a["id"][2:]) for a in v["also"])}, _pairs(v["topic"]), _pairs(v["topic"] + v["what"]), set(v["files"])) for v in got]
     mine = [x for x in prep if only in x[1]]
     out = []
@@ -346,9 +442,10 @@ def discard(store: Store, who: Actor, kind: str, target: int) -> None:
         if r["shared"]:
             raise Refused("팀에 공유한 것입니다. 먼저 공유를 거둔 뒤 지워 주세요.")
         if kind == "record":
-            db.execute("UPDATE records SET goal='', done='[]', failed='[]', remaining='[]', gone=1 WHERE id=?", (target,))
+            db.execute("UPDATE records SET goal='', done='[]', failed='[]', remaining='[]', unplaced='[]', gone=1 WHERE id=?", (target,))
         else:
             db.execute("UPDATE reasons SET why='' WHERE decision=?", (target,))
+            db.execute("UPDATE wordings SET what='', alternatives='[]', files='[]' WHERE decision=?", (target,))
             db.execute("UPDATE decisions SET topic='', what='', alternatives='[]', files='[]', gone=1 WHERE id=?", (target,))
             db.execute("DELETE FROM pairs WHERE a=? OR b=?", (target, target))
             db.execute("UPDATE decisions SET replaced_by=NULL WHERE replaced_by=?", (target,))
@@ -387,11 +484,14 @@ def records(store: Store, who: Actor, mine: bool = True, limit: int = 50, before
             {"m": who.member, "b": before, "n": limit})]
         for r in got:
             r["decisions"] = [{**_view(d, who.member), "shared": d["shared"]} for d in db.execute(_ROW + f"WHERE d.record=? AND {_SEEN} ORDER BY d.id", (r["id"], who.member))]
+            r["changed"] = [_view(d, who.member) for d in db.execute(_ROW + f"WHERE d.record<>? AND {_SEEN} AND (d.wording IN (SELECT id FROM wordings WHERE record=?) OR d.reason IN (SELECT id FROM reasons WHERE record=?)) ORDER BY d.id",
+                                                                     (r["id"], who.member, r["id"], r["id"]))]
+            r["unplaced"] = [x for x in r["unplaced"] if not db.execute("SELECT 1 FROM reasons WHERE why=? AND member=? AND decision IS NOT NULL", (x["why"], who.member)).fetchone()] if mine else []
         return got
 
 
 def _record(r: sqlite3.Row) -> dict[str, Any]:
-    return {**{k: r[k] for k in ("id", "project", "author", "tool", "started", "ended", "cut", "partial", "goal", "dropped", "shared", "gone")}, **{k: json.loads(r[k]) for k in ("done", "failed", "remaining")}}
+    return {**{k: r[k] for k in ("id", "project", "author", "tool", "started", "ended", "cut", "partial", "goal", "dropped", "shared", "gone")}, **{k: json.loads(r[k]) for k in ("done", "failed", "remaining", "unplaced")}}
 
 
 def may_undo(db: sqlite3.Connection, who: Actor, c: sqlite3.Row) -> bool:

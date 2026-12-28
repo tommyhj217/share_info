@@ -13,5 +13,5 @@
 {% if d.near %}<h2>비슷하거나 다를 수 있는 결정</h2>{% for p in d.near %}{% set o = p.b if p.a.did == d.did else p.a %}<p class="dim">{{ p.because }}</p><div class="two"><div>{{ row(o) }}</div></div>
 <form class="bar" method="post" action="/pairs">{{ csrf }}<input type="hidden" name="a" value="{{ p.a.did }}"><input type="hidden" name="b" value="{{ p.b.did }}"><input type="hidden" name="back" value="{{ d.did }}"><button name="do" value="same">같은 결정</button><button name="do" value="different">다른 결정</button><button name="do" value="replaces">{{ p.b.id }} 가 {{ p.a.id }} 를 바꿈</button></form>{% endfor %}{% endif %}
 {% if d.before %}<h2>바뀌기 전의 결정</h2><ul class="rows">{% for o in d.before %}<li>{{ row(o) }}</li>{% endfor %}</ul>{% endif %}
-{% if d.reasons|length > 1 %}<h2>이유의 이력</h2><ul class="rows">{% for w in d.reasons %}<li>{{ w.why or '이유 미확인' }}<div class="dim">{{ w.who }} · {{ w.created|when }}</div></li>{% endfor %}</ul>{% endif %}
+{% if d.past %}<h2>내용과 이유의 이력</h2><ul class="rows">{% for o in d.past %}<li>{{ by(o.what_by) }} {{ o.what }}<div>이유 {{ why(o) }}</div><div class="dim">{{ o.decided }} 에 정함 · {{ o.until|when }} 에 바뀜</div></li>{% endfor %}</ul>{% endif %}
 <h2>변경 기록</h2>{{ history(log, me) }}{% endblock %}

@@ -132,7 +132,7 @@ def test_missing_reason_is_filled_only_by_the_person(team):
     a.post("/r/do", do="share", pick=f"d{did}")
     assert b.post(f"/d/{did}/do", do="why", why="FAKE 남이 지어낸 이유").status_code == 409
     assert a.post(f"/d/{did}/do", do="why", why="서버가 하나라서").status_code == 303
-    assert b.call("decision_read", id=f"D-{did}")["why"] == "[말한 것] 서버가 하나라서" and "이유의 이력" in b.web.get(f"/d/{did}").text
+    assert b.call("decision_read", id=f"D-{did}")["why"] == "[말한 것] 서버가 하나라서" and "내용과 이유의 이력" in b.web.get(f"/d/{did}").text
 
 
 def test_search_by_project_field_and_file(team):
@@ -299,3 +299,17 @@ def test_many_decisions_stay_quick(tmp_path):
         t = time.monotonic()
         f()
         assert time.monotonic() - t < 5
+
+
+def test_reasons_reach_the_record(team, fake):
+    """받은 답이 저장되고 사람과 에이전트에게 보일 때까지. 말한 이유는 그 결정에, AI 가 댄 이유는 AI 추정으로."""
+    _, a, _ = team
+    say, why = "저장은 json으로 하자", "사람이 열어 보기 쉬워서"
+    fake.reply = lambda _: {**auto(""), "decisions": [decision(topic="저장", what=say, lines=[1], said_quote=say), decision(topic="까닭", what=why, lines=[1], said_quote=why)]}
+    did, = ids(Pc(a).send(("U", f"{say}.이유는 {why}")))
+    got = a.call("decision_read", id=f"D-{did}")
+    assert why in str(got) and "이유 미확인" not in str(got) and why in a.web.get(f"/d/{did}").text
+    fake.reply = auto
+    did, = ids(Pc(a, "b" * 64, "FAKE 다른 과제").send(("A", "화면은 HTML 로 할까요? 이유는 틀이 필요 없어서"), ("U", "응")))
+    row, = [x for x in a.call("decision_search", query="HTML")["items"]]
+    assert row["decision"].startswith("[동의함]") and row["why"] == "[AI 추정] 틀이 필요 없어서"

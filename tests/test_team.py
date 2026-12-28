@@ -395,6 +395,19 @@ def test_my_own_sentence_stays_on_this_computer(on, srv):
     assert "D-7" in team.decisions(on, "저장") and "찾지 못했습니다" in team.decisions(on, "없는낱말")
 
 
+def test_what_i_said_before_stays_when_the_decision_changes(on, srv):
+    t = Talk(on)
+    srv.items = [item(7, scope="나만 보임")]
+    for upto, text in ((2, "저장은 JSON 으로 하자"), (99, "저장은 YAML 로 바꾸자")):
+        t.say(text, "네")
+        t("SessionEnd")
+        srv.answer = {"record": 1, "upto": upto, "decisions": [{"id": 7, "line": 1, "said_line": 1, "why_line": 0, "changed": upto == 99}]}
+        team.sync()
+        t = Talk(on, f"s{upto}")
+    got = team.decisions(on, "D-7")
+    assert got.index("JSON 으로 하자") < got.index("YAML 로 바꾸자") and got.count("정한 것") == 2
+
+
 # ---- 켜기와 연결
 def test_waiting_sessions_survive_a_new_address_of_the_same_server(on, srv, home):
     """HTTP 로 시험하다가 HTTPS 로 바꾼 때."""

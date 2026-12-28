@@ -21,7 +21,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 4
+VERSION = 5
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -83,6 +83,13 @@ CREATE TRIGGER task_texts_stay BEFORE DELETE ON task_texts BEGIN SELECT RAISE(AB
 CREATE TRIGGER reports_keep BEFORE UPDATE OF task, kind, text, member, via, client, created ON reports BEGIN SELECT RAISE(ABORT, 'append only'); END;
 CREATE TRIGGER reports_stay BEFORE DELETE ON reports BEGIN SELECT RAISE(ABORT, 'append only'); END;
 CREATE TRIGGER tasks_stay BEFORE DELETE ON tasks BEGIN SELECT RAISE(ABORT, 'append only'); END;
+""", 5: """
+CREATE TABLE wordings(id INTEGER PRIMARY KEY, decision INTEGER NOT NULL REFERENCES decisions, record INTEGER NOT NULL REFERENCES records, what TEXT NOT NULL,
+  what_by TEXT NOT NULL CHECK(what_by IN ('said','agreed','inferred')), alternatives TEXT NOT NULL, files TEXT NOT NULL, k INTEGER NOT NULL, decided TEXT NOT NULL, created TEXT NOT NULL);
+CREATE INDEX wordings_decision ON wordings(decision);
+ALTER TABLE decisions ADD COLUMN wording INTEGER REFERENCES wordings;
+ALTER TABLE reasons ADD COLUMN record INTEGER REFERENCES records;
+ALTER TABLE records ADD COLUMN unplaced TEXT NOT NULL DEFAULT '[]';
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
