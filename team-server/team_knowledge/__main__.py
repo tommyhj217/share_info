@@ -1,4 +1,4 @@
-"""서버 관리 명령: python -m team_knowledge serve | add | invite | disable | enable | people | backup | scrub | samples"""
+"""서버 관리 명령: python -m team_knowledge serve | add | invite | disable | enable | people | backup | usage | scrub | samples"""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import members
+from . import members, usage
 from .backup import AUTO, KST, Daily, copy, ours
 from .store import Refused, Store, log, name_key
 
@@ -83,11 +83,15 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("people", help="사람 목록")
     sub.add_parser("backup", help="백업 파일 만들기").add_argument("file", type=Path)
     sub.add_parser("backups", help="자동 백업 목록과 마지막으로 만든 때")
+    sub.add_parser("usage", help="날마다 쓴 AI 토큰과 하루 한도")
     sub.add_parser("scrub", help="가리지 못하고 저장된 값을 기록과 자동 백업까지 모두 지우기 (값은 물어봄)")
     sub.add_parser("samples", help="정해 둔 FAKE 대화를 실제 모델에 보내 기대한 결정이 나오는지 보기 (저장하지 않음)").add_argument("words", nargs="*", help="이름에 이 낱말이 든 것만")
     a = p.parse_args(argv)
     if sys.version_info[:2] != (3, 13):
         print("파이썬 3.13 으로 실행해 주세요.", file=sys.stderr)
+        return 1
+    if why := usage.setting_problem():
+        print(why, file=sys.stderr)
         return 1
     if a.cmd == "samples":
         from . import samples
@@ -120,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
             from .app import create
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
             logging.getLogger("mcp").setLevel(logging.ERROR)
-            for note in (azure.problem(), api.alone_only(store, base)):
+            for note in (azure.problem(), api.alone_only(store, base), "" if usage.limit() else "AI 하루 한도가 꺼져 있습니다 (TK_AI_DAILY_TOKENS=0)."):
                 if note:
                     logging.getLogger("team_knowledge").warning(note)
             # 주소에 초대 값과 찾은 낱말이 들어가므로 접속 기록은 남기지 않는다
@@ -144,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
             if not ours(store, AUTO):
                 print("자동 백업이 아직 없습니다. 서버가 켜져 있는지, 웹 화면에 실패 알림이 있는지 보세요.", file=sys.stderr)
                 return 1
+        elif a.cmd == "usage":
+            print(usage.text(store))
         elif a.cmd == "scrub":
             value = getpass.getpass("지울 값(화면에 보이지 않음): ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")
             n, files = scrub(store, value)

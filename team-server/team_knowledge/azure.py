@@ -4,12 +4,15 @@
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 KEYS = ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_DEPLOYMENT_SUMMARY")
@@ -17,8 +20,37 @@ HOSTS = (".openai.azure.com", ".cognitiveservices.azure.com", ".services.ai.azur
 WAIT = 240
 
 
+MOST_OUT = 25_000
+PER_SEC = 100                    # 사용량을 못 받은 호출의 출력을 어림할 때, 1초에 만들었다고 치는 토큰
+# 설정이나 서버 탓이 아니라 보낸 글 때문에 거절된 것. 같은 글은 다시 보내도 또 거절된다
+OF_TEXT = {"content_filter", "ResponsibleAIPolicyViolation", "content_policy_violation", "context_length_exceeded", "string_above_max_length", "invalid_prompt"}
+
+
 class NotNow(Exception):
     """지금은 안 되는 것. PC 가 두었다가 다시 보낸다."""
+
+    def __init__(self, why: str, until: str = "", stuck: bool = False) -> None:
+        super().__init__(why)
+        self.until = until                  # 이때까지는 다시 보내도 안 된다
+        self.stuck = stuck                  # 이 글은 다시 보내도 안 될 것 같다. PC 는 몇 번만 더 해 보고 그만둔다
+
+
+@dataclass(frozen=True)
+class Spent:
+    """부른 한 번에 쓴 토큰. 글은 넣지 않는다."""
+    deployment: str
+    outcome: str = "ok"                     # ok 답을 받음 · cut 답이 끝나지 않음 · odd 답이 정한 모양이 아님 · refused 거절 · lost 답을 못 받음
+    input: int = 0                          # 캐시된 것까지
+    cached: int = 0
+    output: int = 0                         # 보이지 않는 추론까지
+    reasoning: int = 0
+    guessed: bool = False                   # 사용량을 받지 못해 글 길이로 어림함
+    secs: float = 0
+
+
+class Meter(Protocol):
+    def before(self) -> None: ...
+    def after(self, s: Spent) -> None: ...
 
 
 def missing() -> list[str]:
@@ -46,12 +78,30 @@ class _Stay(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def ask(instructions: str, text: str, schema: dict[str, Any], name: str) -> dict[str, Any]:
+def _tokens(usage: Any, s: Spent) -> Spent:
+    """답에 온 사용량. 모양이 다르면 어림한 것을 그대로 둔다."""
+    def n(d: Any, k: str) -> int:
+        v = d.get(k) if isinstance(d, dict) else None
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+    if not n(usage, "input_tokens"):
+        return s
+    got = replace(s, input=n(usage, "input_tokens"), output=n(usage, "output_tokens"), reasoning=n(usage.get("output_tokens_details"), "reasoning_tokens"), guessed=False)
+    return replace(got, cached=min(n(usage.get("input_tokens_details"), "cached_tokens"), got.input))
+
+
+def ask(instructions: str, text: str, schema: dict[str, Any], name: str, meter: Meter) -> dict[str, Any]:
     if p := problem():
         raise NotNow(p)
-    body = {"model": os.environ["AZURE_OPENAI_DEPLOYMENT_SUMMARY"], "instructions": instructions, "input": text, "store": False, "max_output_tokens": 25000,
+    meter.before()
+    body = {"model": os.environ["AZURE_OPENAI_DEPLOYMENT_SUMMARY"], "instructions": instructions, "input": text, "store": False, "max_output_tokens": MOST_OUT,
             "text": {"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema}}}
     req = urllib.request.Request(_url(), json.dumps(body).encode(), {"Content-Type": "application/json", "api-key": os.environ["AZURE_OPENAI_API_KEY"]})
+    spent, t0 = Spent(str(body["model"]), input=(len(instructions) + len(text) + 1) // 2, guessed=True), time.monotonic()
+
+    def done(s: Spent, outcome: str) -> None:
+        secs = time.monotonic() - t0
+        meter.after(replace(s, outcome=outcome, secs=secs, output=min(MOST_OUT, int(secs * PER_SEC)) if s.guessed else s.output))
+
     try:
         with urllib.request.build_opener(_Stay).open(req, timeout=WAIT) as r:
             d = json.loads(r.read(8 << 20))
@@ -61,17 +111,24 @@ def ask(instructions: str, text: str, schema: dict[str, Any], name: str) -> dict
             code = str(json.loads(e.read(1 << 16))["error"]["code"])
         except (ValueError, KeyError, TypeError, OSError):
             pass
-        raise NotNow(f"Azure 가 거절했습니다 (HTTP {e.code}{' ' + code if re.fullmatch(r'[A-Za-z_]{1,40}', code) else ''}).") from None
-    except (OSError, ValueError) as e:
+        # 시간이 넘었거나 서버 쪽 오류면 Azure 는 이미 읽고 만들었을 수 있다. 0 으로 치면 한도가 샌다
+        done(*((spent, "lost") if e.code == 408 or e.code >= 500 else (Spent(spent.deployment), "refused")))
+        raise NotNow(f"Azure 가 거절했습니다 (HTTP {e.code}{' ' + code if re.fullmatch(r'[A-Za-z_]{1,40}', code) else ''}).", stuck=e.code in (400, 413) and (e.code == 413 or code in OF_TEXT)) from None
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        if not isinstance(e, urllib.error.URLError):              # 보낸 뒤에 끊겼다. Azure 는 이미 읽었을 수 있다
+            done(spent, "lost")
         raise NotNow(f"Azure 에 연결하지 못했습니다 ({type(e).__name__}).") from None
+    d = d if isinstance(d, dict) else {}
+    spent = _tokens(d.get("usage"), spent)
     status = str(d.get("status") or "")
     if status not in ("", "completed"):
-        raise NotNow(f"Azure 의 답이 끝나지 않았습니다 (상태 {status if re.fullmatch(r'[a-z_]{1,30}', status) else '모름'}).")
-    out = "".join(str(c.get("text") or "") for o in d.get("output") or [] if o.get("type") == "message" for c in o.get("content") or [] if c.get("type") == "output_text")
+        done(spent, "cut")
+        raise NotNow(f"Azure 의 답이 끝나지 않았습니다 (상태 {status if re.fullmatch(r'[a-z_]{1,30}', status) else '모름'}).", stuck=status == "incomplete")
     try:
-        got = json.loads(out)
-    except ValueError:
+        got = json.loads("".join(str(c.get("text") or "") for o in d.get("output") or [] if o.get("type") == "message" for c in o.get("content") or [] if c.get("type") == "output_text"))
+    except (ValueError, AttributeError, TypeError):
         got = None
+    done(spent, "ok" if isinstance(got, dict) else "odd")
     if not isinstance(got, dict):
-        raise NotNow("Azure 의 답이 정한 모양이 아닙니다.")
+        raise NotNow("Azure 의 답이 정한 모양이 아닙니다.", stuck=True)
     return got

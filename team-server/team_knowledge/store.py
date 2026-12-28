@@ -21,7 +21,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 6
+VERSION = 7
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -93,6 +93,13 @@ ALTER TABLE records ADD COLUMN unplaced TEXT NOT NULL DEFAULT '[]';
 """, 6: """
 ALTER TABLE decisions ADD COLUMN kind TEXT NOT NULL DEFAULT 'decision' CHECK(kind IN ('decision','fact'));
 ALTER TABLE decisions ADD COLUMN entry INTEGER REFERENCES entries;
+""", 7: """
+CREATE TABLE ai_calls(id INTEGER PRIMARY KEY, at TEXT NOT NULL, member INTEGER REFERENCES members, kind TEXT NOT NULL, deployment TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK(outcome IN ('ok','cut','odd','refused','lost')), input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL,
+  guessed INTEGER NOT NULL, secs REAL NOT NULL);
+CREATE INDEX ai_calls_at ON ai_calls(at);
+CREATE TRIGGER ai_calls_keep BEFORE UPDATE ON ai_calls BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER ai_calls_stay BEFORE DELETE ON ai_calls BEGIN SELECT RAISE(ABORT, 'append only'); END;
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",

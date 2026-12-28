@@ -62,6 +62,7 @@ class Azure:
         me = self
         self.reply: Callable[[str], Any] = auto                  # 시험마다 바꿀 수 있다. (상태, 답) 을 주면 그대로 보낸다
         self.seen: list[dict[str, Any]] = []
+        self.usage: Any = {"input_tokens": 1000, "input_tokens_details": {"cached_tokens": 200}, "output_tokens": 300, "output_tokens_details": {"reasoning_tokens": 100}, "total_tokens": 1300}
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a: Any) -> None:
@@ -79,7 +80,7 @@ class Azure:
                     out = (400, {"error": {"code": "invalid_json_schema", "message": d["input"]}})
                 else:
                     r = me.reply(d["input"]) if fmt["name"] == "session" else {"lines": [{"text": b[:80], "lines": [n]} for n, _, b in rows(d["input"])[:3]]}
-                    out = r if isinstance(r, tuple) else (200, {"status": "completed", "output": [{"type": "reasoning", "summary": []},
+                    out = r if isinstance(r, tuple) else (200, {"status": "completed", "usage": me.usage, "output": [{"type": "reasoning", "summary": []},
                           {"type": "message", "content": [{"type": "output_text", "text": r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)}]}]})
                 b = json.dumps(out[1], ensure_ascii=False).encode()
                 self.send_response(out[0])

@@ -124,6 +124,7 @@ VS Code 의 Copilot 은 명령 팔레트의 `MCP: Open User Configuration` 에 �
 ```bash
 T="docker compose exec -T team-knowledge python -m team_knowledge"
 $T samples                                                                                 # FAKE 대화 47개를 실제 모델에 보내 기대한 결정과 지식이 나오는지 보기 (62번 호출, 저장하지 않음)
+$T usage                                                                                   # 날마다 쓴 AI 토큰과 하루 한도
 $T backups                                                                                 # 자동 백업 목록
 $T backup /data/b.sqlite && docker compose cp team-knowledge:/data/b.sqlite ./b.sqlite     # 지금 하나 만들어 밖으로. 도는 동안 해도 됨
 echo '잘못 저장된 값' | $T scrub                                                             # 못 가린 값을 지난 판, 기록, 자동 백업까지 지우기
@@ -134,6 +135,16 @@ docker compose stop && docker compose run --rm -T --entrypoint sh team-knowledge
 ```
 
 되돌려 넣으면 그 뒤에 끊은 토큰과 막은 사람도 그때 상태로 살아나니, 켜자마자 `people` 과 '내 연결' 을 확인하고 다시 막아 주세요.
+
+### AI 사용량과 하루 한도
+
+서버가 Azure 를 부를 때마다 토큰 수를 적습니다. 웹의 '오늘' 맨 아래 **오늘 쓴 AI** 를 누르면 날마다 쓴 것이 나오고, 서버에서는 `$T usage` 로 봅니다. 팀 전체의 합과 내 것만 보이고, 대화 내용은 적지 않습니다.
+
+- 하루에 쓰는 토큰이 한도에 닿으면 다음 날 0시(한국 시각)까지 요약을 멈춥니다. 기다리는 세션은 각자의 PC 에 남아 있다가 이어서 갑니다. 한도 바로 아래에서 시작한 호출은 끝까지 하므로 조금 넘을 수 있습니다.
+- 한도는 `.env` 의 `TK_AI_DAILY_TOKENS` 입니다. 비우면 3,000,000 이고 `0` 이면 한도가 없습니다. 바꾼 뒤 `docker compose up -d` 를 하면 기다리던 세션이 한 시간 안에 이어서 갑니다.
+- `.env` 에 배포한 모델의 값(`TK_AI_PRICE_IN`, `TK_AI_PRICE_OUT`)을 적으면 돈으로도 보여 줍니다. 어림이니 청구서는 Azure 에서 보세요.
+- 다른 세션은 요약되는데 어떤 세션만 글 때문에 거절되거나 답이 끝나지 않으면, PC 가 다섯 번 해 보고 그만둡니다. 같은 글에 토큰을 계속 쓰지 않으려는 것입니다. `share-info team status` 에 까닭이 나오고, `share-info sync` 로 한 번 더 해 볼 수 있습니다.
+- `$T samples` 가 쓴 것은 여기에 넣지 않고, 끝날 때 따로 보여 줍니다.
 
 ## 5. 알아 둘 것
 

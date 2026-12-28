@@ -25,12 +25,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULTS = {"nudge": True, "nudge_edits": 3, "retention_days": 90, "guard": []}      # guard: 바뀌면 사람이 볼 파일로 사람이 더 정한 것
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, tool TEXT, branch TEXT, started TEXT, last TEXT, last_kind TEXT,
   ended INTEGER DEFAULT 0, private INTEGER DEFAULT 0, error INTEGER DEFAULT 0, transcript TEXT, task INTEGER,
-  sent INTEGER DEFAULT 0, tries INTEGER DEFAULT 0, due TEXT, problem TEXT);
+  sent INTEGER DEFAULT 0, tries INTEGER DEFAULT 0, due TEXT, problem TEXT, stuck INTEGER DEFAULT 0, stuck_at INTEGER DEFAULT 0, stuck_since TEXT, gave_up INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS events(n INTEGER PRIMARY KEY, t TEXT NOT NULL, session TEXT, task INTEGER, kind TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ev_session ON events(session, n);
 CREATE INDEX IF NOT EXISTS ev_task ON events(task, n);
@@ -58,7 +58,7 @@ CREATE TRIGGER IF NOT EXISTS events_keep BEFORE UPDATE ON events WHEN OLD.task I
 """
 # 옛 형식의 표에 없던 칸
 ADDED = {"tasks": {"draft": "INTEGER DEFAULT 0", "priority": "INTEGER DEFAULT 2", "area": "TEXT DEFAULT ''"},
-         "sessions": {"sent": "INTEGER DEFAULT 0", "tries": "INTEGER DEFAULT 0", "due": "TEXT", "problem": "TEXT"}}
+         "sessions": {"sent": "INTEGER DEFAULT 0", "tries": "INTEGER DEFAULT 0", "due": "TEXT", "problem": "TEXT", "stuck": "INTEGER DEFAULT 0", "stuck_at": "INTEGER DEFAULT 0", "stuck_since": "TEXT", "gave_up": "INTEGER DEFAULT 0"}}
 
 
 class Refused(Exception):
