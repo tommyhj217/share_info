@@ -58,9 +58,9 @@ def desk(server, tmp_path):
     p.terminate()
 
 
-def commands(person, label):
+def commands(person, label, scope="write"):
     """'내 연결' 화면이 보여 준 명령을 그대로 꺼낸다."""
-    return [shlex.split(html.unescape(x)) for x in re.findall(r"<pre>((?:claude|copilot) .*?)</pre>", person.post("/me", label=label, days=90).text)]
+    return [shlex.split(html.unescape(x)) for x in re.findall(r"<pre>((?:claude|copilot) .*?)</pre>", person.post("/me", label=label, days=90, scope=scope).text)]
 
 
 def test_one_uploads_with_claude_and_the_other_takes_it_with_copilot(two, desk):
@@ -84,3 +84,22 @@ def test_one_uploads_with_claude_and_the_other_takes_it_with_copilot(two, desk):
     assert "FAKE 본문 비밀번호: [가림:비밀번호]" in got and "FAKE 안 된 것" in got and "이제 이 일은 이 사용자의 것입니다" in got
     assert "이미 FAKE-나 님이 가져갔습니다" in a.refused("handover_claim", id="H-1")
     assert "FAKE Copilot CLI" in a.web.get("/h/1").text
+
+
+def test_part_edits_and_a_read_only_token(two, desk):
+    a, b = two
+    go, seen = desk
+    a.know("FAKE 순서", body="FAKE 1. 시험\nFAKE 2. 올림", ok=True)
+    a.know("FAKE 숨은 주제", body="FAKE 숨은 본문", ok=True)
+    a.post("/k/2/decide", do="hide")
+    add_claude, _ = commands(a, "FAKE Claude Code")
+    _, add_copilot = commands(b, "FAKE 읽기만", "read")
+    go(CLAUDE, *add_claude[1:])
+    go(COPILOT, *add_copilot[1:])
+    go(CLAUDE, "-p", "FAKE " + call("mcp__team-knowledge__knowledge_replace", id="K-1", base_revision=1, old_text="FAKE 2. 올림", new_text="FAKE 2. 10분 본 뒤 올림"), "--allowedTools", "mcp__team-knowledge")
+    assert a.call("knowledge_read", id="K-1", proposal=True)["body"] == "FAKE 1. 시험\nFAKE 2. 10분 본 뒤 올림"
+    assert a.call("knowledge_read", id="K-1")["body"].endswith("FAKE 2. 올림")                 # 승인 전에는 그대로
+    before = len(seen())
+    go(COPILOT, "-p", "FAKE " + call("team-knowledge-knowledge_search", query="FAKE") + call("team-knowledge-knowledge_append", id="K-1", base_revision=2, text="FAKE 몰래"), "--allow-all-tools")
+    got = seen()[before:]
+    assert "FAKE 순서" in got and "FAKE 숨은" not in seen() and "FAKE 몰래" not in a.web.get("/k/1").text

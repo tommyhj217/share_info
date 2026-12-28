@@ -1,6 +1,7 @@
 """웹 화면과 /mcp 를 한 서버로 묶는다."""
 from __future__ import annotations
 
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
@@ -12,7 +13,8 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import mcp_app, web
+from . import importer, mcp_app, web
+from .backup import Daily
 from .store import Store
 
 # Referrer-Policy 를 no-referrer 로 두면 브라우저가 폼에 Origin: null 을 보내 same_origin 검사에 걸린다
@@ -39,8 +41,8 @@ class Front:
             return await PlainTextResponse("이 주소로는 열 수 없습니다. 서버의 TK_BASE_URL 과 같은 주소로 들어오세요.", 421)(scope, receive, send)
         if scope["path"] != "/mcp" and scope["method"] not in ("GET", "HEAD"):
             size = next((v for k, v in scope["headers"] if k == b"content-length"), b"")
-            if not size.isdigit() or int(size) > WEB_BODY:
-                return await PlainTextResponse("보낸 내용이 너무 큽니다.", 413)(scope, receive, send)
+            if not size.isdigit() or int(size) > (importer.MOST_BYTES if scope["path"] == "/import" else WEB_BODY):
+                return await PlainTextResponse(f"보낸 내용이 너무 큽니다. 문서 가져오기는 한 번에 {importer.MOST_BYTES >> 20}MB 까지이니 폴더를 나눠 주세요.", 413)(scope, receive, send)
 
         async def out(m: Message) -> None:
             if m["type"] == "http.response.start":
@@ -51,7 +53,7 @@ class Front:
         await self.app(scope, receive, out)
 
 
-def create(store: Store, base_url: str, port: int) -> ASGIApp:
+def create(store: Store, base_url: str, port: int, daily: Daily) -> ASGIApp:
     base_url = base_url.rstrip("/")
     u = urlsplit(base_url)
     if u.scheme not in ("http", "https") or not u.netloc or u.path or u.query:
@@ -61,10 +63,14 @@ def create(store: Store, base_url: str, port: int) -> ASGIApp:
 
     @asynccontextmanager
     async def life(_: Starlette) -> AsyncIterator[None]:
+        t = threading.Thread(target=daily.run, name="backup", daemon=True)
+        t.start()
         async with manager.run():
             yield
+        daily.stop.set()
+        t.join(10)                                             # 만들던 백업이 있으면 마치고 끈다
 
     async def missing(_: Request, __: Exception) -> Response:
         return PlainTextResponse("그런 화면이 없습니다.", 404)
-    app = Starlette(routes=[Route("/mcp", endpoint), *web.routes(store, base_url)], lifespan=life, exception_handlers={404: missing})
+    app = Starlette(routes=[Route("/mcp", endpoint), *web.routes(store, base_url, daily)], lifespan=life, exception_handlers={404: missing})
     return Front(app, hosts)

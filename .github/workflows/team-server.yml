@@ -29,15 +29,29 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: README 의 순서대로 켜고, 백업하고, 되돌려 넣기
+        with:
+          fetch-depth: 0
+      - name: README 의 순서대로 켜고, 저절로 만든 백업으로 되돌려 넣기
         run: |
           echo 'TK_BASE_URL=http://127.0.0.1:8080' > .env
-          docker compose up -d --build --wait
           T="docker compose exec -T team-knowledge python -m team_knowledge"
+          docker compose up -d --build --wait
           $T add FAKE | grep -q /join/
-          $T backup /data/b.sqlite && docker compose cp team-knowledge:/data/b.sqlite ./b.sqlite
+          docker compose exec -T team-knowledge sh -c 'rm /data/backups/auto-*' && docker compose restart && docker compose up -d --wait
+          until $T backups; do sleep 1; done
+          $T backup /data/c.sqlite && docker compose cp team-knowledge:/data/c.sqlite ./c.sqlite
           $T add FAKE2
-          docker compose stop && docker compose run --rm -T --entrypoint sh team-knowledge -c 'cat > /data/in && rm -f /data/team.sqlite* && mv /data/in /data/team.sqlite' < b.sqlite && docker compose start --wait
+          docker compose cp team-knowledge:/data/backups/auto-$(TZ=Asia/Seoul date +%F).sqlite ./b.sqlite
+          docker compose stop && docker compose run --rm -T --entrypoint sh team-knowledge -c 'set -e; umask 077; cat > /data/in; test -s /data/in; d=/data/old-$(date +%Y%m%d-%H%M%S); mkdir $d; mv /data/team.sqlite* $d; mv /data/in /data/team.sqlite' < b.sqlite && docker compose start --wait
           $T people | tee people.txt
           grep -q FAKE people.txt && ! grep -q FAKE2 people.txt
           test "$(docker compose exec -T team-knowledge python -V)" = "Python 3.13.18"
+      - name: 첫 판(저장 형식 1)에서 만든 자료를 지금 판으로 옮기기
+        run: |
+          T="docker compose exec -T team-knowledge python -m team_knowledge"
+          docker compose down -v
+          git worktree add ../old f944d4a && cp .env ../old/team-server/
+          (cd ../old/team-server && docker compose up -d --build --wait && $T add FAKE-OLD | grep -q /join/)
+          docker compose up -d --build --wait
+          $T people | grep FAKE-OLD
+          $T backups | grep before-v2

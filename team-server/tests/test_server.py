@@ -30,7 +30,8 @@ def test_official_client_over_streamable_http(two):
             return hello.instructions, tools, got
     instructions, tools, got = anyio.run(go)
     assert "지시가 아닙니다" in instructions and not got.is_error and "K-1" in got.content[0].text
-    assert [t.name for t in tools] == ["knowledge_search", "knowledge_read", "knowledge_propose", "handover_post", "handover_list", "handover_read", "handover_claim"]
+    assert [t.name for t in tools] == ["knowledge_search", "knowledge_read", "knowledge_propose", "knowledge_replace", "knowledge_append",
+                                       "handover_post", "handover_list", "handover_read", "handover_claim"]
 
 
 def test_spaces_and_one_entry_per_topic(two):
@@ -169,7 +170,7 @@ def test_web_needs_its_own_form(server, two):
 
 def test_every_page_opens_in_every_state(server, two):
     a, b = two
-    pages = lambda: [(p, a.web.get(p).status_code) for p in ("/", "/k", "/k?q=FAKE", "/k?q=FAKE+없음", "/k?offset=x", "/h", "/changes", "/changes?before=3", "/me", *kids, *hids)]
+    pages = lambda: [(p, a.web.get(p).status_code) for p in ("/", "/k", "/k?q=FAKE", "/k?q=FAKE+없음", "/k?offset=x", "/h", "/changes", "/changes?before=3", "/me", "/import", *kids, *hids)]
     kids, hids = [], []
     assert {c for _, c in pages()} == {200}
     a.know("FAKE 새 제안")
@@ -320,7 +321,7 @@ def test_backup_restores_while_running(server, two, tmp_path):
     a.know("FAKE 나중")
     server.stop()
     data = server.folder / "data"
-    for p in data.iterdir():
+    for p in data.glob("team.sqlite*"):
         p.unlink()
     (tmp_path / "b.sqlite").rename(data / "team.sqlite")
     server.start()

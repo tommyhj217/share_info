@@ -19,6 +19,7 @@ from .store import Actor, Refused, Store, later, log, name_key, stamp, text_fiel
 MOST = 10
 PREFIX = "tkmcp_"
 SESSION_HOURS = 12
+SCOPES = {"write": "읽고 올리기", "read": "읽기만"}
 _tries: dict[str, list[float]] = defaultdict(list)
 
 
@@ -165,7 +166,9 @@ def logout(store: Store, cookie: str) -> None:
 
 
 # ---- MCP 토큰
-def issue(store: Store, member: int, label: str, days: int) -> str:
+def issue(store: Store, member: int, label: str, days: int, scope: str = "write") -> str:
+    if scope not in SCOPES:
+        raise Refused("권한은 읽고 올리기나 읽기만 가운데 고릅니다.")
     if days not in (30, 90, 365):
         raise Refused("기간은 30일, 90일, 365일 중에서 고릅니다.")
     label = text_field("토큰 이름", label, 40, one_line=True)[0]
@@ -173,9 +176,9 @@ def issue(store: Store, member: int, label: str, days: int) -> str:
     with store.write() as db:
         if db.execute("SELECT count(*) FROM tokens WHERE member=? AND revoked IS NULL AND expires>?", (member, stamp())).fetchone()[0] >= 10:
             raise Refused("쓰고 있는 토큰이 10개입니다. 안 쓰는 토큰을 먼저 끊으세요.")
-        tid = db.execute("INSERT INTO tokens(member,label,hash,created,expires) VALUES(?,?,?,?,?)", (member, label, _sha(s), stamp(), later(days=days))).lastrowid
+        tid = db.execute("INSERT INTO tokens(member,label,hash,created,expires,scope) VALUES(?,?,?,?,?,?)", (member, label, _sha(s), stamp(), later(days=days), scope)).lastrowid
         assert tid
-        log(db, Actor(member, "web"), "token_issue", "token", tid, note=label)
+        log(db, Actor(member, "web"), "token_issue", "token", tid, note=f"{label} ({SCOPES[scope]})")
     return s
 
 
@@ -197,11 +200,11 @@ def verify(store: Store, token: str) -> Actor | None:
     if not token.startswith(PREFIX):
         return None
     with store.read() as db:
-        r = db.execute("SELECT t.id, t.label, t.member, t.last_used FROM tokens t JOIN members m ON m.id=t.member WHERE t.hash=? AND t.revoked IS NULL AND t.expires>? AND m.active=1",
+        r = db.execute("SELECT t.id, t.label, t.member, t.scope, t.last_used FROM tokens t JOIN members m ON m.id=t.member WHERE t.hash=? AND t.revoked IS NULL AND t.expires>? AND m.active=1",
                        (_sha(token), stamp())).fetchone()
     if not r:
         return None
     if not r["last_used"] or r["last_used"] < later(minutes=-10):
         with store.write() as db:
             db.execute("UPDATE tokens SET last_used=? WHERE id=?", (stamp(), r["id"]))
-    return Actor(r["member"], "mcp", r["label"])
+    return Actor(r["member"], "mcp", r["label"], r["scope"] != "write")

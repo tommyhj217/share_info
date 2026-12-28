@@ -7,44 +7,47 @@ import logging
 import os
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from . import members
-from .store import TRIGGERS, Refused, Store, log, name_key
+from .backup import AUTO, KST, Daily, copy, ours
+from .store import Refused, Store, log, name_key
 
 
 def backup(store: Store, to: Path) -> None:
-    """서버가 도는 동안에도 안전한 복사본을 만든다. 파일을 그냥 복사하면 최근 변경이 빠질 수 있다."""
-    fd = os.open(to, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    os.close(fd)
-    src, dst = store.open(), sqlite3.connect(to)
+    """서버가 도는 동안에도 안전한 복사본을 만든다."""
+    if to.exists():
+        raise FileExistsError
+    src = store.open()
     try:
-        src.backup(dst)
-        dst.execute("PRAGMA journal_mode=DELETE")
-        if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise Refused("백업을 확인하지 못했습니다. 이 파일을 쓰지 마세요.")
+        copy(src, to.parent, to.name)
     finally:
         src.close()
-        dst.close()
 
 
-def scrub(store: Store, value: str) -> int:
-    """가리지 못하고 저장된 값을 지난 판과 기록까지 모두 지운다. 더하기만 하는 기록의 단 하나뿐인 예외."""
+def _scrub(db: sqlite3.Connection, value: str) -> int:
+    n = 0
+    triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
+    for name, _ in triggers:
+        db.execute(f"DROP TRIGGER {name}")
+    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports"):
+        for _, c, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
+            if kind != "TEXT" or c in ("hash", "kind", "status", "scope", "before", "after"):
+                continue
+            for v in dict.fromkeys((value, name_key(value))):
+                n += db.execute(f"UPDATE {table} SET {c}=replace({c},?,'[가림:지움]') WHERE instr({c},?)", (v, v)).rowcount
+    for _, sql in triggers:
+        db.execute(sql)
+    return n
+
+
+def scrub(store: Store, value: str) -> tuple[int, int]:
+    """가리지 못하고 저장된 값을 지난 판과 기록, 자동 백업까지 모두 지운다. 더하기만 하는 기록의 단 하나뿐인 예외."""
     if len(value.strip()) < 4:
         raise Refused("4자 이상 적어 주세요.")
-    n = 0
     with store.write() as db:
-        for t in TRIGGERS:
-            db.execute(f"DROP TRIGGER {t}")
-        for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens"):
-            for c in db.execute(f"PRAGMA table_info({table})").fetchall():
-                if c["type"] != "TEXT" or c["name"] in ("hash", "kind", "status", "before", "after"):
-                    continue
-                for v, to in ((value, "[가림:지움]"), (name_key(value), "[가림:지움]")):
-                    n += db.execute(f"UPDATE {table} SET {c['name']}=replace({c['name']},?,?) WHERE instr({c['name']},?)", (v, to, v)).rowcount
-        for sql in TRIGGERS.values():
-            db.execute(sql)
-        if n:
+        if n := _scrub(db, value):
             log(db, members.SERVER, "scrub", "server", 0, note=f"{n}칸")
     db = store.open()
     try:
@@ -52,7 +55,22 @@ def scrub(store: Store, value: str) -> int:
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         db.close()
-    return n
+    files = 0
+    for p in ours(store):                                      # 백업은 복사본에서 지우고 확인한 뒤 바꿔 넣는다
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        try:
+            src = sqlite3.connect(p)
+            src.backup(db)
+            src.close()
+            if _scrub(db, value):
+                db.execute("VACUUM")
+                when = p.stat()
+                copy(db, p.parent, p.name)
+                os.utime(p, (when.st_atime, when.st_mtime))
+                files += 1
+        finally:
+            db.close()
+    return n, files
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,14 +81,19 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(c, help=h).add_argument("name")
     sub.add_parser("people", help="사람 목록")
     sub.add_parser("backup", help="백업 파일 만들기").add_argument("file", type=Path)
-    sub.add_parser("scrub", help="가리지 못하고 저장된 값을 기록까지 모두 지우기 (값은 물어봄)")
+    sub.add_parser("backups", help="자동 백업 목록과 마지막으로 만든 때")
+    sub.add_parser("scrub", help="가리지 못하고 저장된 값을 기록과 자동 백업까지 모두 지우기 (값은 물어봄)")
     a = p.parse_args(argv)
     if sys.version_info[:2] != (3, 13):
         print("파이썬 3.13 으로 실행해 주세요.", file=sys.stderr)
         return 1
     host, port = os.environ.get("TK_HOST", "127.0.0.1"), int(os.environ.get("TK_PORT", "8080"))
     base = os.environ.get("TK_BASE_URL", f"http://127.0.0.1:{port}").rstrip("/")
-    store = Store(Path(os.environ.get("TK_DATA", "data")))
+    keep = os.environ.get("TK_BACKUP_KEEP", "7")
+    if not keep.isdigit() or not 1 <= int(keep) <= 90:
+        print("TK_BACKUP_KEEP 은 1부터 90 사이의 수로 적어 주세요.", file=sys.stderr)
+        return 1
+    store = Store(Path(os.environ.get("TK_DATA", "data")), Path(d) if (d := os.environ.get("TK_BACKUP_DIR")) else None)
     try:
         if a.cmd == "serve":
             import uvicorn
@@ -79,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
             logging.getLogger("mcp").setLevel(logging.ERROR)
             # 주소에 초대 값과 찾은 낱말이 들어가므로 접속 기록은 남기지 않는다
-            uvicorn.run(create(store, base, port), host=host, port=port, workers=1, access_log=False, server_header=False)
+            uvicorn.run(create(store, base, port, Daily(store, int(keep))), host=host, port=port, workers=1, access_log=False, server_header=False)
         elif a.cmd in ("add", "invite"):
             secret = members.add(store, a.name) if a.cmd == "add" else members.invite(store, a.name)
             print(f"{a.name} 님에게만 전해 주세요. 한 번만 쓸 수 있고 24시간 뒤에 끝납니다.\n{base}/join/{secret}")
@@ -92,10 +115,16 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "backup":
             backup(store, a.file)
             print(f"백업했습니다: {a.file}")
+        elif a.cmd == "backups":
+            for f in ours(store):
+                print(f"{f}\t{datetime.fromtimestamp(f.stat().st_mtime, KST):%Y-%m-%d %H:%M}\t{f.stat().st_size // 1024}KB")
+            if not ours(store, AUTO):
+                print("자동 백업이 아직 없습니다. 서버가 켜져 있는지, 웹 화면에 실패 알림이 있는지 보세요.", file=sys.stderr)
+                return 1
         elif a.cmd == "scrub":
             value = getpass.getpass("지울 값(화면에 보이지 않음): ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")
-            n = scrub(store, value)
-            print(f"{n}칸에서 지웠습니다. 전에 만든 백업 파일에는 남아 있으니 따로 지우세요." if n else "저장된 글에서 찾지 못했습니다.")
+            n, files = scrub(store, value)
+            print(f"{n}칸에서 지웠습니다. 자동 백업 {files}개에서도 지웠습니다. 다른 곳에 따로 복사해 둔 백업에는 남아 있으니 직접 지우세요." if n or files else "저장된 글에서 찾지 못했습니다.")
     except (Refused, FileExistsError) as e:
         print(str(e) if isinstance(e, Refused) else "같은 이름의 파일이 이미 있습니다.", file=sys.stderr)
         return 1

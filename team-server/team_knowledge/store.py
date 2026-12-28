@@ -10,8 +10,9 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -20,7 +21,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 1
+VERSION = 2
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -41,6 +42,15 @@ CREATE TABLE changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, me
   client TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL, target INTEGER NOT NULL, before TEXT, after TEXT, note TEXT NOT NULL, undo_of INTEGER REFERENCES changes);
 CREATE INDEX changes_target ON changes(kind, target);
 """
+# 판을 올릴 때 하는 일. 새 파일도 1판에서 시작해 같은 길을 지나므로 새로 깐 곳과 올린 곳의 모양이 같다.
+UPGRADES = {2: """
+ALTER TABLE entries ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entries ADD COLUMN behind INTEGER REFERENCES entries;
+ALTER TABLE handovers ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'write' CHECK(scope IN ('read','write'));
+CREATE TABLE imports(id INTEGER PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL, place TEXT NOT NULL);
+ALTER TABLE revisions ADD COLUMN import INTEGER REFERENCES imports;
+"""}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
     "revisions_stay": "CREATE TRIGGER revisions_stay BEFORE DELETE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
@@ -50,7 +60,7 @@ TRIGGERS = {
                       "BEGIN SELECT RAISE(ABORT, 'append only'); END",
     "handovers_stay": "CREATE TRIGGER handovers_stay BEFORE DELETE ON handovers BEGIN SELECT RAISE(ABORT, 'append only'); END",
 }
-STATE = {"entry": ("entries", ("confirmed", "proposed")), "handover": ("handovers", ("status", "claimed_by", "claimed_client", "claimed_at"))}
+TABLES = {"entry": "entries", "handover": "handovers"}         # 되돌릴 수 있는 것
 
 
 class Refused(Exception):
@@ -62,6 +72,12 @@ class Actor:
     member: int | None       # None 은 서버에서 직접 명령을 친 관리자
     via: str                 # mcp · web · server
     client: str = ""         # 토큰 이름. 웹이면 빈 글
+    read_only: bool = False  # 읽기 전용 토큰
+
+    @property
+    def person(self) -> bool:
+        """웹에 로그인한 사람인가. 민감한 글은 사람에게만 보인다."""
+        return self.via == "web" and self.member is not None
 
 
 def stamp(t: datetime | None = None) -> str:
@@ -93,24 +109,41 @@ def text_field(label: str, value: str, most: int, one_line: bool = False, empty:
     return out, hits
 
 
+def run(db: sqlite3.Connection, script: str) -> None:
+    for sql in script.split(";\n"):
+        if sql.strip():
+            db.execute(sql)
+
+
 class Store:
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
+    def __init__(self, folder: Path, backups: Path | None = None) -> None:
+        self.folder, self.backups = folder, backups or folder / "backups"
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = folder / "team.sqlite"
         if not self.path.exists():
             os.close(os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600))
         with self.write() as db:
             v = db.execute("PRAGMA user_version").fetchone()[0]
+            if v > VERSION:
+                raise SystemExit(f"저장 파일의 판({v})이 이 프로그램({VERSION})보다 새것입니다. 새 프로그램을 쓰거나, 판을 올리기 전에 만든 백업을 넣으세요.")
             if v == 0:
-                for sql in SCHEMA.split(";\n"):
-                    if sql.strip():
-                        db.execute(sql)
+                run(db, SCHEMA)
                 for sql in TRIGGERS.values():
                     db.execute(sql)
+            elif v < VERSION:                                  # 자료가 있는 파일. 백업이 안 되면 손대지 않는다
+                from .backup import copy
+                src = self.open()                              # 쓰기 잠금은 db 가 쥔 채, 바뀌기 전 모습을 다른 연결로 읽는다
+                try:
+                    saved = copy(src, self.backups, f"before-v{VERSION}-{datetime.now(UTC):%Y%m%d-%H%M%S}.sqlite")
+                except (OSError, sqlite3.Error, Refused) as e:
+                    raise SystemExit(f"저장 파일을 새 판으로 올리기 전 백업에 실패해 아무것도 바꾸지 않았습니다 ({type(e).__name__}). 백업 폴더와 남은 공간을 확인하세요.") from None
+                finally:
+                    src.close()
+                print(f"저장 파일을 {v}판에서 {VERSION}판으로 올립니다. 올리기 전 백업: {saved}", file=sys.stderr)
+            for n in range(max(v, 1) + 1, VERSION + 1):
+                run(db, UPGRADES[n])
+            if v != VERSION:
                 db.execute(f"PRAGMA user_version={VERSION}")
-            elif v != VERSION:
-                raise SystemExit(f"저장 파일의 판({v})이 이 프로그램({VERSION})과 다릅니다. 맞는 판의 프로그램을 쓰세요.")
 
     def open(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=15, isolation_level=None, check_same_thread=False)
@@ -153,28 +186,46 @@ def log(db: sqlite3.Connection, who: Actor, action: str, kind: str, target: int,
     return cur.lastrowid
 
 
-def state_of(db: sqlite3.Connection, kind: str, target: int) -> dict[str, Any]:
-    table, cols = STATE[kind]
-    return dict(db.execute(f"SELECT {','.join(cols)} FROM {table} WHERE id=?", (target,)).fetchone())
+def state_of(db: sqlite3.Connection, kind: str, target: int, keys: Iterable[str]) -> dict[str, Any]:
+    return dict(db.execute(f"SELECT {','.join(keys)} FROM {TABLES[kind]} WHERE id=?", (target,)).fetchone())
 
 
-def move(db: sqlite3.Connection, who: Actor, action: str, kind: str, target: int, to: dict[str, Any], note: str = "", undo_of: int | None = None,
-         before: dict[str, Any] | None = None) -> int:
-    """상태를 바꾸고 바꾸기 전과 뒤를 남긴다."""
-    table, cols = STATE[kind]
-    old = before or state_of(db, kind, target)
-    new = {**old, **to}
-    db.execute(f"UPDATE {table} SET {','.join(c + '=?' for c in cols)} WHERE id=?", (*(new[c] for c in cols), target))
-    return log(db, who, action, kind, target, old, new, note, undo_of)
+def move(db: sqlite3.Connection, who: Actor, action: str, kind: str, target: int, before: dict[str, Any], to: dict[str, Any], note: str = "", undo_of: int | None = None) -> int:
+    """상태를 바꾸고 바꾸기 전과 뒤를 남긴다. before 에 든 칸만 다루므로, 내용을 바꾼 것과 민감 표시를 바꾼 것은 따로 되돌아간다."""
+    new = {**before, **to}
+    db.execute(f"UPDATE {TABLES[kind]} SET {','.join(c + '=?' for c in new)} WHERE id=?", (*new.values(), target))
+    if kind == "entry":
+        _twins(db, target)
+    return log(db, who, action, kind, target, before, new, note, undo_of)
+
+
+def _twins(db: sqlite3.Connection, target: int) -> None:
+    """한 주제에 글 하나. 민감한 글을 모르고 올린 짝(behind)은 그 글이 숨어 있는 동안 제안으로만 있을 수 있다."""
+    e = db.execute("SELECT * FROM entries WHERE id=?", (target,)).fetchone()
+    main = db.execute("SELECT * FROM entries WHERE id=?", (e["behind"] or target,)).fetchone()
+    twin = db.execute("SELECT * FROM entries WHERE behind=? AND coalesce(confirmed,proposed) IS NOT NULL", (main["id"],)).fetchone()
+    if twin and twin["confirmed"]:
+        raise Refused(f"같은 주제의 민감한 글 K-{main['id']} 가 이미 있어 따로 확정할 수 없습니다. 그 글의 고침으로 옮기거나 거절해 주세요.")
+    if twin and not main["sensitive"]:
+        raise Refused(f"같은 주제로 들어온 제안 K-{twin['id']} 가 있습니다. 그 제안을 먼저 옮기거나 거절해 주세요.")
+    if e["behind"] and e["sensitive"]:
+        raise Refused(f"이 제안은 민감한 글 K-{main['id']} 와 같은 주제입니다. 숨기는 대신 그 글의 고침으로 옮기거나 거절해 주세요.")
 
 
 def can_undo(db: sqlite3.Connection, c: sqlite3.Row) -> bool:
-    return c["after"] is not None and state_of(db, c["kind"], c["target"]) == json.loads(c["after"])
+    if c["after"] is None:
+        return False
+    after = json.loads(c["after"])
+    return state_of(db, c["kind"], c["target"], after) == after
+
+
+def undo_in(db: sqlite3.Connection, who: Actor, c: sqlite3.Row) -> int:
+    return move(db, who, "undo", c["kind"], c["target"], json.loads(c["after"]), json.loads(c["before"]), undo_of=c["seq"])
 
 
 def undo(store: Store, who: Actor, seq: int) -> int:
     """변경 하나를 되돌린다. 그 뒤에 또 바뀌었으면 나중 것부터 되돌리게 한다."""
-    if who.via != "web" or who.member is None:
+    if not who.person:
         raise Refused("되돌리기는 사람이 웹 화면에서만 할 수 있습니다.")
     with store.write() as db:
         c = db.execute("SELECT * FROM changes WHERE seq=?", (seq,)).fetchone()
@@ -185,7 +236,7 @@ def undo(store: Store, who: Actor, seq: int) -> int:
         if not can_undo(db, c):
             last = db.execute("SELECT max(seq) FROM changes WHERE kind=? AND target=? AND after IS NOT NULL", (c["kind"], c["target"])).fetchone()[0]
             raise Refused(f"그 뒤에 또 바뀌었거나 이미 되돌린 변경입니다. 가장 나중 변경은 {last}번입니다.")
-        return move(db, who, "undo", c["kind"], c["target"], json.loads(c["before"]), undo_of=seq)
+        return undo_in(db, who, c)
 
 
 def changes(store: Store, kind: str = "", target: int = 0, before: int = 0, limit: int = 50) -> list[dict[str, Any]]:
