@@ -170,10 +170,9 @@ def turn_on(prj: Project, name: str = "", join: bool = False) -> str:
     if got.get("same_name"):
         raise Refused(f"서버에 이름이 같은 프로젝트 '{got['name']}' 이 있는데 저장소 주소가 다릅니다. 짐작해서 합치지 않습니다.\n"
                       "- 같은 프로젝트면: share-info team on --join\n- 다른 프로젝트면: share-info team on --name 다른이름")
-    if t.get("on") and t.get("url") == s["url"] and t.get("key") == key:
-        since = t["since"]
-    else:
-        since = now()
+    # 같은 서버면 (HTTP 를 HTTPS 로 바꾼 때도) 처음 켠 때부터 그대로. 기다리던 세션이 이어서 나간다
+    same = t.get("on") and t.get("key") == key and urlsplit(str(t.get("url"))).hostname == urlsplit(s["url"]).hostname
+    since = t["since"] if same else now()
     _save(prj, {"on": True, "url": s["url"], "key": key, "name": got["name"], "since": since})
     with contextlib.suppress(Later, Refused):
         _pull(prj)

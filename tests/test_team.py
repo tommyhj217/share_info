@@ -50,6 +50,7 @@ class Fake:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def reply(self, path, body):
+        path = path.removeprefix("/new")
         if self.fail and (path == "/api/sessions" or self.fail[0][0] == 401):
             return self.fail[0] if len(self.fail) == 1 else self.fail.pop(0)
         if path == "/api/hello":
@@ -395,6 +396,23 @@ def test_my_own_sentence_stays_on_this_computer(on, srv):
 
 
 # ---- 켜기와 연결
+def test_waiting_sessions_survive_a_new_address_of_the_same_server(on, srv, home):
+    """HTTP 로 시험하다가 HTTPS 로 바꾼 때."""
+    t = Talk(on)
+    t.say("FAKE 요청")
+    t("SessionEnd")
+    team._keep(home / "server.json", {"url": srv.url.replace("127.0.0.1", "localhost"), "token": TOKEN})
+    team.turn_on(on)
+    assert team.waiting(on) == []                                                          # 이름이 다른 서버에는 지난 것을 보내지 않는다
+    t = Talk(on, "s2")
+    t.say("FAKE 요청 2")
+    t("SessionEnd")
+    team._keep(home / "server.json", {"url": srv.url.replace("127.0.0.1", "localhost") + "/new", "token": TOKEN})
+    assert team.waiting(on) == [] and not team.on(on)
+    team.turn_on(on)
+    assert len(team.waiting(on)) == 1
+
+
 def test_same_name_is_asked_not_guessed(prj, srv):
     team.connect(srv.url, TOKEN)
     srv.same = True
