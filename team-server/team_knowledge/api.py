@@ -192,6 +192,8 @@ def routes(store: Store, base_url: str) -> list[Route]:
             return await anyio.to_thread.run_sync(take, store, who, p)
 
     async def evidence(req: Request, who: Actor, p: EvidenceIn) -> Any:
+        if why := await anyio.to_thread.run_sync(alone_only, store, base_url):
+            raise azure.NotNow(why)
         items = [{**i.model_dump(), "name": " ".join(clean(i.name)[0].split())[:60], "at": _time(i.at or p.at)} for i in p.items]
         cautions = [" ".join(clean(c[:1000])[0].split())[:300] for c in p.cautions]
         return await anyio.to_thread.run_sync(tasks.attach, store, who, p.report, p.project, _time(p.at), p.commit, p.dirty, items, cautions)

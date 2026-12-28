@@ -33,13 +33,14 @@ def _seen(prj: Project, sid: str) -> list[dict[str, Any]]:
     for e in prj.all("SELECT t, kind, data FROM events WHERE session=? AND kind IN ('cmd','edit') ORDER BY n", sid):
         d = json.loads(e["data"])
         if e["kind"] == "edit":
-            if d.get("ok") is not False:
+            if d.get("ok") is not False and any(not f.startswith("(") for f in d.get("files") or []):      # 저장소 밖의 파일은 상관없다
                 for x in got.values():
                     x["same"] = False
-        elif d.get("ran"):                                           # 정말 돌린 것만. 전의 판이 적은 것은 결과를 믿을 수 있는지 몰라 넣지 않는다
-            key = (str(d.get("what") or "명령"), bool(d.get("part")))
-            got.pop(key, None)                                       # 마지막에 돌린 것만
-            got[key] = {"name": key[0], "how": "seen", "part": key[1], "result": d["result"], "at": e["t"], "same": True}
+        for name, part in d.get("ran") or []:                        # 정말 돌린 것만. 전의 판이 적은 것은 결과를 믿을 수 있는지 몰라 넣지 않는다
+            got.pop((name, True), None)                              # 마지막에 돌린 것만. 전부 돌렸으면 앞서 골라 돌린 것도 덮는다
+            if not part:
+                got.pop((name, False), None)
+            got[name, part] = {"name": name, "how": "seen", "part": part, "result": d["result"], "at": e["t"], "same": True}
     return list(got.values())
 
 

@@ -92,7 +92,7 @@ def _judge(v: sqlite3.Row) -> dict[str, Any]:
 
 
 def _proof(db: sqlite3.Connection, rid: int) -> dict[str, Any] | None:
-    v = db.execute("SELECT v.*, s.name AS project FROM evidence v JOIN spaces s ON s.id=v.space WHERE v.report=? ORDER BY v.id DESC LIMIT 1", (rid,)).fetchone()
+    v = db.execute("SELECT v.*, s.name AS project FROM evidence v JOIN spaces s ON s.id=v.space WHERE v.report=? ORDER BY v.at DESC, v.id DESC LIMIT 1", (rid,)).fetchone()
     return _judge(v) if v else None
 
 

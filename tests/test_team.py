@@ -661,15 +661,77 @@ def test_evidence_waits_for_the_server_and_is_not_sent_elsewhere(on, srv, capsys
     assert "/api/evidence" not in [p for p, *_ in srv.got[n:]] and on.one("SELECT count(*) FROM outbox")[0] == 0
 
 
+FULL, PART = [("pytest", False)], [("pytest", True)]
+
+
 @pytest.mark.parametrize(("command", "ok", "want"), [
-    ("pytest -q 2>&1", True, ("pytest", "pass", False)), ("pytest -q", False, ("pytest", "fail", False)), ("pytest -q", None, ("pytest", "unknown", False)),
-    ("pytest -q | tail -3", True, ("pytest", "unknown", False)), ("pytest || true", True, ("pytest", "unknown", False)), ("pytest; echo 끝", True, ("pytest", "unknown", False)),
-    ("cd a && uv run --frozen pytest -q && echo ok", True, ("pytest", "pass", False)), ("make x && pytest", False, ("pytest", "unknown", False)), ("cd a && pytest", False, ("pytest", "fail", False)),
-    ("python -m pytest tests/a.py", True, ("pytest", "pass", True)), ("pytest -k foo", True, ("pytest", "pass", True)), ("ruff check . && pytest", True, ("ruff, pytest", "pass", False)),
-    ("grep pytest a.txt", True, ("", "unknown", False)), ("echo pytest", True, ("", "unknown", False)), ("cat pytest.ini && pytest", True, ("pytest", "pass", False)),
+    ("pytest -q 2>&1", True, (FULL, "pass")), ("pytest -q", False, (FULL, "fail")), ("pytest -q", None, (FULL, "unknown")),
+    ("pytest -q | tail -3", True, (FULL, "unknown")), ("pytest || true", True, (FULL, "unknown")), ("pytest; echo 끝", True, (FULL, "unknown")),
+    ("cd a && uv run --frozen pytest -q && echo ok", True, (FULL, "pass")), ("make x && pytest", False, (FULL, "unknown")), ("cd a && pytest", False, (FULL, "fail")), ("cd a; pytest\n", False, (FULL, "fail")),
+    ("python -m pytest tests/a.py", True, (PART, "pass")), ('pytest -k "a and b"', True, (PART, "pass")), ('"C:/Program Files/py/python.exe" -m pytest', True, (FULL, "pass")),
+    ("npx jest a.test.js", True, ([("jest", True)], "pass")),
+    ("ruff check . && pytest", True, ([("ruff", False), ("pytest", False)], "pass")), ("cat pytest.ini && pytest", True, (FULL, "pass")), ("PYTHONPATH=. timeout 60 pytest -n 4", True, (FULL, "pass")),
+    *((c, True, ([], "unknown")) for c in ("grep pytest a.txt", "echo pytest", "X=pytest", "pytest --version", "pytest --collect-only -q", "python -m unittest --help", 'git commit -m "FAKE 고침\n\npytest 통과"',
+                                           "echo 'a && pytest'", "git commit -F - <<'E'\nFAKE\n\npytest 통과\nE", "git commit -m \"$(cat <<'EOF'\nFAKE\npytest 통과\nEOF\n)\"", "echo \"a\npytest")),
 ])
 def test_success_of_the_shell_is_not_always_success_of_the_check(command, ok, want):
     assert outcome(command, ok) == want
+
+
+def test_reading_a_command_is_quick():
+    t0 = time.monotonic()
+    for c in ("ID=" + "1" * 4000 + " foo pytest", "--" + "ab-" * 2000 + " x pytest", "a " * 5000 + "pytest", "'" * 4001 + "pytest", "<<E " * 2000, "pytest " * 3000, "a=" * 3000 + " pytest"):
+        outcome(c, True)
+    assert time.monotonic() - t0 < 3
+
+
+def test_what_the_agent_ran_itself(on, srv):
+    t = Talk(on)
+    t.say("FAKE")
+    t.run("pytest tests/test_app.py", ok=False)
+    t.edit("app.py")
+    t.run("ruff check . && pytest -q")                                                              # 고친 뒤 전부 돌렸으면 앞의 실패는 지난 일이다
+    t("PostToolUse", tool_name="Write", tool_input={"file_path": str(on.root.parent / "plan.md")}, tool_response={})
+    reported(t, 1)
+    t("PostToolUse", tool_name="Bash", tool_input={"command": "pytest -q", "run_in_background": True}, tool_response={"backgroundTaskId": "b1"})
+    reported(t, 2)
+    a, b = evidence(srv)
+    assert [(x["name"], x["part"], x["result"], x["same"]) for x in a["items"]] == [("ruff", False, "pass", True), ("pytest", False, "pass", True)]
+    assert b["items"][-1]["result"] == "unknown"                                                    # 뒤에서 도는 중이면 통과가 아니다
+
+
+def test_evidence_of_a_session_opened_before_turning_on_stays(on, srv):
+    t = Talk(on)
+    t.say("FAKE")
+    on.db.execute("UPDATE sessions SET started=?", (ago(minutes=5),))
+    reported(t)
+    assert evidence(srv) == []
+
+
+def test_evidence_does_not_wait_for_the_quiet_time(on, srv, monkeypatch):
+    kicks = []
+    monkeypatch.setattr(team, "kick", lambda force=True: kicks.append(force))
+    t = Talk(on)
+    t.say("FAKE", "답")
+    reported(t)
+    t("Stop", last_assistant_message="답", stop_hook_active=True)
+    assert kicks == [False, True, True]                                                              # 보통의 멈춤은 쉬고, 보고가 있으면 바로
+
+
+def test_evidence_made_while_a_session_was_going_out(on, srv):
+    t = Talk(on)
+    t.say("FAKE", "답")
+    t("SessionEnd")
+    t2 = Talk(on, "s2")
+    t2.say("FAKE")
+
+    def reply(path, body):
+        if path == "/api/sessions":
+            hook.run({"session_id": "s2", "cwd": str(on.root), "hook_event_name": "PostToolUse", "tool_name": "mcp__team-knowledge__task_report", "tool_input": {"id": "W-3", "kind": "done"},
+                      "tool_response": '{"data": {"report": "R-5"}}'}, {})
+        return Fake.reply(srv, path, body)
+    srv.reply = reply
+    assert [x["report"] for x in evidence(srv)] == [5]
 
 
 # ---- 켜기와 연결

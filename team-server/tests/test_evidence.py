@@ -1,9 +1,12 @@
 """'다 했다' 는 보고에 붙는 확인 결과: 누가 붙일 수 있나, 무엇이라고 보이나, 상태는 그대로인가. 모두 FAKE."""
 from __future__ import annotations
 
+import re
 import sqlite3
 
+import httpx2 as httpx
 import pytest
+from conftest import PW, Person, Server
 from test_decisions import Pc
 from test_tasks import do, new
 
@@ -88,7 +91,27 @@ def test_sent_twice_is_kept_once_and_cannot_be_changed(two):
                 db.execute(sql)
     assert a.call("task_report", id=f"W-{tid}", kind="done", text="FAKE 다 했습니다")["report"] == f"R-{rid}"          # 같은 보고를 또 해도 그 보고에
     send(pa, rid, {**RUN, "result": "fail"}, at="2026-12-28T13:00:00+00:00")
-    assert "볼 수 없는" in a.call("task_read", id=f"W-{tid}")["reports"][0]["checks"][0]                              # 나중 것이 보인다
+    send(pa, rid, RUN, at="2026-12-28T12:30:00+00:00")                                                                # 늦게 도착한 앞의 것
+    assert "볼 수 없는" in a.call("task_read", id=f"W-{tid}")["reports"][0]["checks"][0]                              # 나중에 확인한 것이 보인다
+
+
+def test_plain_http_is_only_for_one_person(tmp_path):
+    s = Server(tmp_path)
+    s.env["TK_BASE_URL"] = f"http://fake-server.test:{s.port}"
+    s.start()
+    try:
+        s.url, real = "http://fake-server.test:1", s.url                                    # 초대 링크는 그 주소로 나온다
+        link = re.search(r"/join/\S+", s.cmd("add", "FAKE-가"))[0]
+        s.url = real
+        httpx.post(real + link, data={"password": PW, "again": PW})
+        a = Person(s, "FAKE-가")
+        _, rid = done(a)
+        send(Pc(a), rid, RUN)
+        s.cmd("add", "FAKE-나")
+        got = send(Pc(a), rid, RUN, status=503)
+        assert got["later"] and "HTTPS" in got["error"]                                     # PC 가 두었다가 다시 보낸다
+    finally:
+        s.stop()
 
 
 def test_secrets_are_hidden_and_scrubbed(two):

@@ -391,10 +391,16 @@ def _send(prj: Project, sid: str) -> None:
 def attach(prj: Project, sid: str, task: int | None, report: int) -> None:
     """'다 했다' 는 보고에 붙일 확인 결과를 지금 모습대로 적어 둔다. 보내는 것은 따로 뜬 프로그램이 한다."""
     from .evidence import gather
-    t = on(prj)
-    assert t
+    t, s = on(prj), prj.one("SELECT started FROM sessions WHERE id=?", sid)
+    if not t or not s or s["started"] < t["since"]:                # 켜기 전에 연 세션의 것은 나가지 않는다
+        return
     body = {"project": t["key"], "report": report, **gather(prj, sid, task, masker(prj))}
     prj.add("outbox", t=now(), url=t["url"], path="/api/evidence", body=json.dumps(body, ensure_ascii=False))
+
+
+def queued(prj: Project) -> bool:
+    """지금 보낼 확인 결과가 있나. 사람이 보고를 보고 있을 수 있어 쉬는 시간을 두지 않는다."""
+    return bool(on(prj) and prj.one("SELECT 1 FROM outbox WHERE due IS NULL OR due<=?", now()))
 
 
 def _post(prj: Project, all_now: bool) -> list[str]:
@@ -492,6 +498,9 @@ def sync(all_now: bool = False) -> str:
                     if isinstance(ex, Denied):
                         raise
                     out.append(f"{prj.name}: 팀의 결정을 새로 받지 못해 전에 받은 것을 씁니다. {ex}")
+            for prj in _all():                                     # 세션을 보내는 동안 생긴 것. 그때 뜬 프로그램은 자리가 없어 그냥 끝났다
+                if queued(prj):
+                    out += _post(prj, False)
             _state(denied="")
         except Denied as ex:                                       # 끊긴 토큰으로 받아 둔 팀 자료를 계속 보여 주지 않는다
             _state(denied=str(ex))

@@ -252,8 +252,9 @@ def test_real_tools_attach_what_they_ran_to_the_done_report(server, pair, tmp_pa
     title = f"FAKE 진짜 도구로 하는 일 {which}"
     me.post("/w", title=title, owner=re.search(rf'<option value="(\d+)"[^>]*>{me.name}<', me.web("/w"))[1])
     w = re.search(rf'<a href="/w/(\d+)"[^>]*>{title}', me.web("/w"))[1]
-    run = call("Bash" if not which else "powershell" if os.name == "nt" else "bash", command="python -m unittest --help", description="x")
+    run = call("Bash" if not which else "powershell" if os.name == "nt" else "bash", command="python -m unittest test_fake", description="x")
+    (me.root / "test_fake.py").write_text("import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n", encoding="utf-8")
     say = "FAKE 해 줘 " + run + call("mcp__team-knowledge__task_report" if not which else "team-knowledge-task_report", id=f"W-{w}", kind="done", text="FAKE 다 했습니다")
     use([CLAUDE, "-p", say, "--permission-mode", "acceptEdits", "--allowedTools", "Bash mcp__team-knowledge"] if not which else [COPILOT, "-p", say, "--allow-all-tools"])
     page = me.wait(lambda: "확인 결과</span>" in (x := me.web(f"/w/{w}")) and x)
-    assert "unittest: 통과 (에이전트가 돌린 것" in page
+    assert "unittest: 통과 (에이전트가 돌린 것, 일부만 골라서" in page

@@ -104,6 +104,8 @@ def _tool(p: Mapping[str, Any], failed: bool) -> dict[str, Any]:
         out["files"] = list(dict.fromkeys(files))
     elif base in SHELL and args.get("command"):
         out["command"] = str(args["command"])
+        if args.get("run_in_background") or args.get("isBackground") or args.get("mode") == "async" or isinstance(result, dict) and pick(result, "backgroundTaskId", "background_task_id"):
+            out["ok"] = None                             # 뒤에서 도는 중이라 아직 결과가 없다
     elif base in READ:
         out["seen"] = [str(v) for v in [pick(args, *_PATH_KEYS)] if v]
     elif base in ASK:
@@ -224,22 +226,43 @@ def relative(path: str, root: Path, cwd: str) -> str:
     return f"(저장소 밖) {p.name}"
 
 
-_BEFORE = re.compile(r"(?:\s*(?:\w+=\S*|-{1,2}[\w\-]+(?:=\S+)?|\d+[smh]?|[\w.:/\\\-]*python[\d.]*(?:\.exe)?|py|uv|uvx|poetry|pipenv|hatch|pdm|run|npx|bunx|pnpm|yarn|exec|env|time|timeout|nohup|nice|sudo|call|command|coverage|xvfb-run))*\s*")
+_LEAD = re.compile(r"\w+=\S*|--?[\w\-]+(?:=\S+)?|\d+[smh]?|(?:\S*[/\\])?python[\d.]*(?:\.exe)?|py|uv|uvx|poetry|pipenv|hatch|pdm|run|npx|bunx|pnpm|yarn|exec|env|time|timeout|nohup|nice|sudo|call|command|coverage|xvfb-run")      # 확인 앞에 올 수 있는 낱말
 _CALM = re.compile(r"\s*(?:cd|pushd|export|set|source|\.|\w+=\S*)(?:\s|$)")       # 이것이 실패해 멈추는 일은 드물다
+_IDLE = {"--version", "--help", "-h", "--collect-only", "--co", "--fixtures", "--markers", "--setup-plan", "--listTests", "--list-tests", "--list"}      # 아무것도 시험하지 않는다
+_PICK = ("-k", "-m", "--lf", "--last-failed", "--ignore", "--deselect")
 
 
-def outcome(command: str, ok: bool | None) -> tuple[str, str, bool]:
-    """(돌린 확인의 이름, 결과, 골라서 돌렸나). 셸이 준 성공은 명령 전체의 것이라, 확인의 결과라고 할 수 있을 때만 통과나 실패로 적는다.
+def _bare(command: str) -> str:
+    """따옴표 안의 글과 heredoc 을 지운 명령. 커밋 글의 'pytest 통과' 를 돌린 것으로 읽지 않게."""
+    s = re.sub(r"<<-?\s*(['\"]?)(\w+)\1.*?(?:\n[ \t]*\2(?=\s|$)|\Z)", " ", command, flags=re.S)
+
+    def keep(m: re.Match[str]) -> str:
+        x = m[0][1:-1]
+        return "python" if re.search(r"(?:^|[/\\])python[\d.]*(?:\.exe)?$", x) else x if re.fullmatch(r"[\w./\-=]+", x) else "글"
+    return re.sub(r'"(?:\\.|[^"\\])*"|\'[^\']*\'', keep, s)
+
+
+def outcome(command: str, ok: bool | None) -> tuple[list[tuple[str, bool]], str]:
+    """([(돌린 확인, 골라서 돌렸나)], 결과). 셸이 준 성공은 명령 전체의 것이라, 확인의 결과라고 할 수 있을 때만 통과나 실패로 적는다.
     'pytest | tail' 과 'pytest || true' 는 시험이 실패해도 성공으로 끝나고, 'grep pytest 파일' 은 확인이 아니다."""
-    parts = re.split(r"(\|\||&&|[|;&\n])", re.sub(r"&>>?\s*\S+|\d?>>?\s*&?\s*\S+", " ", command))      # 출력을 돌리는 것은 결과를 바꾸지 않는다
+    bare = _bare(command[:20_000])
+    if "'" in bare or '"' in bare:                                 # 어디까지가 글인지 모른다
+        return [], "unknown"
+    parts = re.split(r"(\|\||&&|[|;&\n])", re.sub(r"&>>?\s*\S+|\d?>>?\s*&?\s*\S+", " ", bare))      # 출력을 돌리는 것은 결과를 바꾸지 않는다
     while len(parts) > 2 and not parts[-1].strip() and parts[-2] in ";\n":
         parts = parts[:-2]
-    texts, ops, ran = parts[::2], parts[1::2], []
+    texts, ops = parts[::2], parts[1::2]
+    ran: list[tuple[int, str, bool]] = []
     for n, x in enumerate(texts):
-        if m := next((m for m in CHECK.finditer(x) if _BEFORE.fullmatch(x[: m.start()])), None):
-            ran.append((n, m[0], x[m.end():]))
+        for m in CHECK.finditer(x):
+            lead, rest = x[: m.start()], x[m.end():].split()
+            if lead and not lead[-1].isspace() or not all(map(_LEAD.fullmatch, lead.split())):
+                continue
+            if not _IDLE & set(rest):
+                ran.append((n, m[0], bool(re.search("test|jest", m[0])) and any(w.startswith(_PICK) or not w.startswith("-") and not w.isdigit() and w not in (".", "./...") for w in rest)))
+            break
     if not ran:
-        return "", "unknown", False
+        return [], "unknown"
     first = ran[0][0]
     if ok and "||" not in ops[:first] and all(o == "&&" for o in ops[first:]):
         result = "pass"
@@ -247,9 +270,7 @@ def outcome(command: str, ok: bool | None) -> tuple[str, str, bool]:
         result = "fail"
     else:
         result = "unknown"
-    some = ("-k", "-m", "--lf", "--last-failed", "--ignore", "--deselect")
-    picked = any("test" in name and any(w.startswith(some) or not w.startswith("-") and not w.isdigit() and w not in (".", "./...") for w in rest.split()) for _, name, rest in ran)
-    return ", ".join(dict.fromkeys(name for _, name, _ in ran)), result, picked
+    return list(dict.fromkeys((name, part) for _, name, part in ran)), result
 
 
 def to_log(e: dict[str, Any], root: Path, t: str) -> dict[str, Any] | None:
@@ -265,8 +286,8 @@ def to_log(e: dict[str, Any], root: Path, t: str) -> dict[str, Any] | None:
             files = [f for f in (relative(f, root, e["cwd"]) for f in e["files"]) if f]
             return {"t": t, "e": "edit", "files": files, "ok": e["ok"]} if files else None
         if e.get("command"):
-            ran, result, part = outcome(e["command"], e["ok"])
-            return {"t": t, "e": "cmd", "cmd": clip(e["command"], 300), "ok": e["ok"], "check": bool(m := CHECK.search(e["command"])), **({"what": ran or m[0], "ran": bool(ran), "result": result, "part": part} if m else {})}
+            ran, result = outcome(e["command"], e["ok"])
+            return {"t": t, "e": "cmd", "cmd": clip(e["command"], 300), "ok": e["ok"], "check": bool(m := CHECK.search(e["command"])), **({"what": ", ".join(x for x, _ in ran) or m[0], "ran": ran, "result": result} if m else {})}
         if e.get("asked"):
             return {"t": t, "e": "ask", "asked": [{**q, "q": clip(q["q"], 2000), "options": [clip(o, 400) for o in q["options"][:12]], "a": clip(q["a"], LONG)} for q in e["asked"]]}
         return None                                      # 읽기·검색은 남기지 않는다
