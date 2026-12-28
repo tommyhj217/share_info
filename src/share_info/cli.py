@@ -327,11 +327,18 @@ def _person(prj: Project, desk: Desk, a: argparse.Namespace) -> None:
         checks.propose(prj, a.name, a.command, "person", a.timeout)
         print(f"확인 '{a.name}' 을 정했습니다.")
     elif c == "guard":
-        want = [checks.repo_path(x) for x in a.path]
-        have = [x for x in prj.config()["guard"] if x not in want]
-        prj.configure(guard=have if a.remove else have + want)
+        here = os.path.relpath(Path.cwd(), prj.root)             # 하위 폴더에서 적어도 저장소 기준으로
+        want = [checks.repo_path(os.path.normpath(os.path.join(here, x))) for x in a.path]
+        have = prj.config()["guard"]
+        for x in want:
+            if a.remove and x not in have:
+                print(f"목록에 없습니다: {x}")
+            elif not a.remove and not any(checks.within(f, x) for f in desk.files or {}):
+                print(f"주의: 지금 {x} 에 맞는 파일이 없습니다. 이름을 다시 봐 주세요. 앞으로 생기면 봅니다.")
+        have = [x for x in have if x not in want] + ([] if a.remove else list(dict.fromkeys(want)))
+        prj.configure(guard=have)
         prj.log("guard", {"paths": want, "remove": a.remove, "by": "person"})
-        print("이 파일들이 작업 중에 바뀌면 통과해도 사람이 봅니다:\n" + "\n".join(prj.config()["guard"]) if prj.config()["guard"] else "더 정한 것이 없습니다.")
+        print("이 파일들이 작업 중에 바뀌면 통과해도 사람이 봅니다:\n" + "\n".join(have) if have else "더 정한 것이 없습니다.")
     elif c == "done":
         desk.person_done(task_id(a.task), a.note)
         print("완료로 정했습니다.")

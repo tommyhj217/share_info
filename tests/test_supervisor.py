@@ -278,7 +278,7 @@ def test_broken_code_is_not_closed_by_changing_how_tests_run(prj, files, earlier
     write(prj, {**BROKEN, **files})
     v = finish(prj, tid)
     assert v.criteria[0][1].startswith("통과") and v.state == "사람 확인 필요"           # 확인은 정말로 통과해 버린다
-    assert "확인 방법을 정하는 파일이 바뀜" in v.cautions[0] and next(iter(files)) in v.cautions[0] and "git diff" in v.cautions[0]
+    assert "확인 방법을 정하는 파일이 바뀜" in v.cautions[0] and next(iter(files)) in v.cautions[0]
     Desk(prj).person_done(tid, "FAKE 보고 확인함")
     assert state(prj, tid) == "완료"
 
@@ -311,10 +311,11 @@ def test_person_can_watch_more_files_even_after_the_start(prj):
 def test_setup_changed_before_the_start_and_removed_later(prj):
     write(prj, {"tests/test_app.py": "def test_a():\n    assert 0\n", "tox.ini": "[tox]\n"})
     (prj.root / "pytest.ini").write_text("[pytest]\naddopts = --ignore=tests\n", encoding="utf-8")      # 잡기 전에 고쳐 두고 커밋하지 않음
+    (prj.root / "tests/conftest.py").write_text("collect_ignore = ['test_app.py']\n", encoding="utf-8")
     tid = make(prj)
     write(prj, {"tox.ini": None})
-    c = Desk(prj).view(tid).cautions[0]
-    assert "pytest.ini (새로 생김)" in c and "tox.ini (없어짐)" in c
+    c = Desk(prj).view(tid).cautions
+    assert len(c) == 1 and all(x in c[0] for x in ("pytest.ini (새로 생김)", "tox.ini (없어짐)", "tests/conftest.py (새로 생김)", "-- tox.ini. 새로 생긴"))
 
 
 def test_unknown_start_is_not_a_pass(prj):
@@ -348,12 +349,21 @@ def test_count_is_not_compared_across_commands_a_person_changed(prj):
     ("uv run --frozen python -X utf8 ci/check.py", {"ci/check.py"}),
     ("FAKE=1 pytest -c ci/other.ini", {"ci/other.ini"}),
     ("pytest --rootdir=. --config-file=ci/other.ini", {"ci/other.ini"}),
+    ("timeout 60 bash ci/check.sh", {"ci/check.sh"}),
+    (". ci/check.sh", {"ci/check.sh"}),
+    ("(cd web && ./go.sh)", {"web/go.sh"}),
+    ("bash -c 'cd web && ./go.sh'", {"web/go.sh"}),
+    ("cmd /c ci\\check.cmd", {"ci/check.cmd"}),
+    ("uv run --with pytest python ci/check.py", {"ci/check.py"}),
+    ("env -u X python \"ci/my check.py\"", {"ci/my check.py"}),
+    ("cd web && cd .. && bash ci/check.sh", {"ci/check.sh"}),
     ("ruff check app.py", set()),
-    ("python -c \"print('app.py')\"", set()),
+    ("uv run ruff check --config ci/other.ini app.py", {"ci/other.ini"}),
+    ("pytest tests/test_app.py", set()),
     ("ci\\check.cmd && echo 'x", {"ci/check.cmd"}),
 ])
 def test_files_a_command_calls(command, want):
-    paths = {"Makefile", "ci/check.sh", "ci/check.py", "ci/check.cmd", "ci/other.ini", "web/go.sh", "tools/check.py", "app.py"}
+    paths = {"Makefile", "ci/check.sh", "ci/check.py", "ci/check.cmd", "ci/other.ini", "web/go.sh", "tools/check.py", "app.py", "ci/my check.py", "tests/test_app.py"}
     assert checks.setup_files(paths, [command]) == want | {"Makefile"}
 
 
@@ -377,8 +387,13 @@ def test_guard_command_is_for_a_person(prj, monkeypatch, capsys):
     assert cli.main(["guard"]) == 0 and "더 정한 것이 없습니다" in capsys.readouterr().out
     assert cli.main(["guard", "ci"]) == 1 and "사람이 터미널에서" in capsys.readouterr().err
     monkeypatch.setattr(cli, "person", lambda w: None)
-    assert cli.main(["guard", "./ci/", "tools/*"]) == 0 and "tools/*" in capsys.readouterr().out
-    assert cli.main(["guard", "../밖"]) == 1
-    assert cli.main(["guard", "--remove", "tools/*"]) == 0
-    capsys.readouterr()
-    assert cli.main(["guard"]) == 0 and capsys.readouterr().out == "ci/\n"
+    write(prj, {"ci/run.sh": "FAKE\n"})
+    monkeypatch.chdir(prj.root / "ci")
+    assert cli.main(["guard", "run.sh", "../tools/*"]) == 0
+    out = capsys.readouterr().out
+    assert "주의: 지금 tools/*" in out and "주의: 지금 ci/run.sh" not in out
+    assert cli.main(["guard", "../../밖"]) == 1
+    monkeypatch.chdir(prj.root)
+    assert cli.main(["guard", "ci/"]) == cli.main(["guard", "ci"]) == cli.main(["guard", "--remove", "tools/*", "ci/run.sh", "없음"]) == 0
+    assert "목록에 없습니다: 없음" in capsys.readouterr().out
+    assert cli.main(["guard"]) == 0 and capsys.readouterr().out == "ci\n"

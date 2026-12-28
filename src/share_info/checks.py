@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -40,9 +39,8 @@ _SETUP = re.compile(r"""(?:^|/)(?:
   | cargo\.toml | pom\.xml | (?:build|settings)\.gradle(?:\.kts)? | [^/]+\.runsettings | directory\.build\.(?:props|targets)
   | \.gitlab-ci\.yml | jenkinsfile | azure-pipelines[^/]*\.ya?ml )$
   | ^\.github/(?:workflows|actions)/""", re.I | re.X)
-_RUNNERS = {"python", "python3", "py", "bash", "sh", "zsh", "pwsh", "powershell", "node", "deno", "bun", "tsx", "ts-node", "ruby", "perl", "php"}
-_WRAPPERS = {"uv", "poetry", "pipenv", "hatch", "pdm", "run", "npx", "env", "time", "xvfb-run", "call"}
-_CONF = re.compile(r"-c|-f|-r|--(?:file|makefile|require|import)|--?[\w\-]*(?:config|rcfile|settings|inifile)[\w\-]*", re.I)
+_LINT = {"ruff", "mypy", "pyright", "flake8", "pylint", "black", "isort", "eslint", "tsc", "prettier", "shellcheck"}      # 적힌 파일이 확인할 대상인 도구
+_CONF = re.compile(r"-c|-f|-p|--?[\w\-]*(?:config|rcfile|settings|project)[\w\-]*", re.I)
 
 
 # ---- 코드 지문
@@ -100,7 +98,7 @@ def setup_files(paths: Iterable[str], commands: Iterable[str] = (), guard: Itera
 
 def repo_path(text: str, what: str = "guard") -> str:
     """사람이나 에이전트가 적은 저장소 안의 폴더나 파일."""
-    x = clip(text.strip().replace("\\", "/").removeprefix("./"), 200)
+    x = clip(text.strip().replace("\\", "/").removeprefix("./").rstrip("/") or text.strip()[:1], 200)
     if x in ("", ".") or x.startswith(("/", "..")) or re.match(r"[a-z]:", x, re.I) or "\n" in x:
         raise Refused(f"{what} 는 저장소 안의 폴더나 파일입니다. 예: src/convert, tests/*.py")
     return x
@@ -112,44 +110,23 @@ def within(path: str, area: str) -> bool:
 
 
 def _called(command: str, paths: set[str]) -> set[str]:
-    """`bash scripts/check.sh`, `./run.sh`, `python -m tools.check`, `--config ci.ini` 처럼 명령에 적힌 파일.
-    그 파일이 또 부르는 것까지는 따라가지 않는다. 확인할 대상으로 적은 파일(`ruff check app.py`)은 넣지 않는다."""
+    """확인 명령에 적힌 파일. `timeout 60 bash ci/check.sh`, `(cd web && ./go.sh)`, `python -m tools.check` 처럼 부르는 모양이 많아,
+    부르는 자리를 따지지 않고 저장소에 있는 파일이면 모두 넣는다. 검사 도구에 준 대상(`ruff check app.py`)만 뺀다.
+    그 파일이 또 부르는 것까지는 따라가지 않는다."""
     out: set[str] = set()
-    cwd = ""
-    for part in re.split(r"&&|\|\||[;|&\n]", command):
-        try:
-            words = shlex.split(part.replace("\\", "/"))
-        except ValueError:
-            words = part.replace("\\", "/").split()
-        while words and (re.fullmatch(r"\w+=.*", words[0]) or words[0].lower() in _WRAPPERS or words[0].startswith("-")):
-            words.pop(0)
-        if not words:
-            continue
-        if words[0] in ("cd", "pushd"):
-            cwd = os.path.normpath(os.path.join(cwd, words[-1])).replace("\\", "/") if len(words) > 1 else ""
-            continue
-
-        def find(*names: str) -> set[str]:
-            return {p for n in names if n and (p := os.path.normpath(os.path.join(cwd, n)).replace("\\", "/")) in paths}
-
-        out |= find(words[0])
-        tool, rest = re.sub(r"\.exe$", "", words[0].rsplit("/", 1)[-1].lower()), words[1:]
-        if tool in _RUNNERS or re.fullmatch(r"python3?\.\d+", tool):
-            for i, w in enumerate(rest):
-                if w == "-c":
-                    rest = []
-                    break
-                if w == "-m":
-                    m = "".join(rest[i + 1:i + 2]).replace(".", "/")
-                    out |= find(*(f"{base}{m}{end}" for base in ("", "src/") for end in (".py", "/__main__.py")))
-                    break
-                if not w.startswith("-") and (hit := find(w)):         # 앞의 것은 옵션의 값 (`-X utf8`)
-                    out |= hit
-                    break
-        for w, nxt in zip(rest, rest[1:] + [""]):
-            key, eq, value = w.partition("=")
-            if _CONF.fullmatch(key):
-                out |= find(value if eq else nxt)
+    where = [""]
+    for part in re.split(r"&&|\|\||[;|&\n]", command.replace("\\", "/")):
+        words = [w for w in re.split(r"""[\s'"()`=,]+""", part) if w] + re.findall(r'"([^"]+)"|\'([^\']+)\'', part)
+        words = [w if isinstance(w, str) else "".join(w) for w in words]
+        lint = any(w.rsplit("/", 1)[-1].lower().removesuffix(".exe") in _LINT for w in words)
+        for before, w in zip(["", *words], words):
+            if before in ("cd", "pushd", "/d"):
+                where.append(os.path.join(where[-1], w))
+                continue
+            if lint and not _CONF.fullmatch(before):
+                continue
+            names = [w] if before != "-m" else [f"{d}{w.replace('.', '/')}{end}" for d in ("", "src/") for end in (".py", "/__main__.py")]
+            out |= {p for n in names for d in where if (p := os.path.normpath(os.path.join(d, n)).replace("\\", "/")) in paths and not _TEST.search(p)}
     return out
 
 
