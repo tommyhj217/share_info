@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block main %}<h1>지식 {{ got.total }}건</h1>
+<form class="bar"><input name="q" value="{{ q }}" placeholder="찾을 낱말" aria-label="찾을 낱말"><button>찾기</button></form>{% if got.get('note') %}<p class="dim">{{ got.note }}</p>{% endif %}
+<ul class="rows">{% for i in got['items'] %}<li><a href="/k/{{ i.id[2:] }}">{{ i.topic }}</a> <span class="tag">{{ i.where }}</span> <span class="tag">{{ i.state }}</span><div>{{ i.summary }}</div><div class="dim">{{ i.id }} · {{ i.by }} · {{ i.updated }}</div></li>
+{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>{% if got.get('next_offset') %}<p><a href="/k?q={{ q|urlencode }}&offset={{ got.next_offset }}">더 보기</a></p>{% endif %}{% endblock %}

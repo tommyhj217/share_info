@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% from "history.html" import history %}{% block title %}{{ p.topic }}{% endblock %}{% block main %}
+{% macro facts(r) %}<p>{{ r.summary }}</p><p class="dim">{{ r.n }}판 · {{ r.author }}의 에이전트 ({{ r.client }}) · {{ r.created|when }}{% if r.tags %} · 태그 {{ r.tags }}{% endif %}<br>근거: {{ r.source or '적지 않음' }}</p>{% endmacro %}
+<h1>{{ p.topic }}</h1><p><span class="tag">{{ p.where }}</span> <span class="dim">K-{{ p.id }}</span></p>
+{% if p.proposed %}<h2>확인을 기다리는 {{ '고침' if p.confirmed else '새 글' }}</h2>{{ facts(p.proposed) }}
+{% if p.proposed.masked %}<div class="warn">비밀값이나 개인정보로 보이는 {{ p.proposed.masked }}곳을 가렸습니다. 내용이 맞는지 봐 주세요.</div>{% endif %}
+{% if p.similar %}<div class="warn">이름이 비슷한 주제가 있습니다: {% for s in p.similar %}<a href="/k/{{ s.id[2:] }}">{{ s.topic }}</a> ({{ s.where }}){{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+{% if diff is not none %}<p class="dim">빨간 줄이 빠지고 초록 줄이 들어갑니다.</p><pre>{% for k, line in diff %}<span class="{{ k }}">{{ {'add':'+ ','del':'- '}.get(k,'  ') }}{{ line }}</span>{% endfor %}</pre>{% else %}<pre>{{ p.proposed.body }}</pre>{% endif %}
+<p class="dim">자동으로 가리지 못하는 사람 이름과 회사 기밀이 없는지, 사실이 맞는지 보고 정해 주세요.</p>
+<form class="bar" method="post" action="/k/{{ p.id }}/decide"><input type="hidden" name="csrf" value="{{ me.csrf }}"><input type="hidden" name="revision" value="{{ p.proposed.n }}">
+<button class="go" name="do" value="approve">승인</button><input name="reason" maxlength="300" placeholder="이유 (거절할 때 적어 두면 에이전트가 봅니다)" aria-label="이유" size="42"><button name="do" value="reject">거절</button></form>{% endif %}
+{% if p.confirmed %}<h2>확정된 글</h2>{{ facts(p.confirmed) }}<pre>{{ p.confirmed.body }}</pre>{% elif not p.proposed %}<p class="dim">지금은 확정된 글도, 기다리는 제안도 없습니다.</p>{% endif %}
+<h2>지난 판</h2>{% for r in p.revs if r.n not in (r.confirmed, r.proposed) %}<details><summary>{{ r.n }}판 · {{ r.author }} · {{ r.created|when }}</summary>{{ facts(r) }}<pre>{{ r.body }}</pre></details>{% else %}<p class="dim">없습니다.</p>{% endfor %}
+<h2>변경 기록</h2>{{ history(log, me) }}{% endblock %}

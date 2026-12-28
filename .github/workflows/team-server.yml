@@ -1,0 +1,43 @@
+name: team-server
+on:
+  push:
+    branches: [main]
+    paths: ["team-server/**", ".github/workflows/team-server.yml"]
+  pull_request:
+    paths: ["team-server/**", ".github/workflows/team-server.yml"]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: team-server
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install uv==0.11.32
+      - run: uv sync --frozen
+      - run: uv run --frozen pytest -q -n 4
+      - name: requirements.txt 가 uv.lock 과 같은지
+        run: uv export -q --frozen --no-dev --no-emit-project -o requirements.txt && git diff --exit-code requirements.txt
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: README 의 순서대로 켜고, 백업하고, 되돌려 넣기
+        run: |
+          echo 'TK_BASE_URL=http://127.0.0.1:8080' > .env
+          docker compose up -d --build --wait
+          T="docker compose exec -T team-knowledge python -m team_knowledge"
+          $T add FAKE | grep -q /join/
+          $T backup /data/b.sqlite && docker compose cp team-knowledge:/data/b.sqlite ./b.sqlite
+          $T add FAKE2
+          docker compose stop && docker compose run --rm -T --entrypoint sh team-knowledge -c 'cat > /data/in && rm -f /data/team.sqlite* && mv /data/in /data/team.sqlite' < b.sqlite && docker compose start --wait
+          $T people | tee people.txt
+          grep -q FAKE people.txt && ! grep -q FAKE2 people.txt
+          test "$(docker compose exec -T team-knowledge python -V)" = "Python 3.13.18"
