@@ -1,4 +1,6 @@
-{% extends "base.html" %}{% block main %}<h1>지식 {{ got.total }}건</h1>
+{% extends "base.html" %}{% from "why.html" import fact %}{% block main %}<h1>지식 {{ got.total }}건</h1>
 <form class="bar"><input name="q" value="{{ q }}" placeholder="찾을 낱말" aria-label="찾을 낱말"><button>찾기</button></form>{% if got.get('note') %}<p class="dim">{{ got.note }}</p>{% endif %}
+{% if facts %}<h2>대화에서 모은 내 지식 {{ facts|length }}건</h2><p class="dim">내가 대화에서 말한 것입니다. 나와 내 에이전트만 봅니다. 열어서 '팀 지식으로 올리기' 를 누르면 팀의 제안이 됩니다.</p>
+<ul class="rows">{% for d in facts %}<li>{{ fact(d) }}</li>{% endfor %}</ul><h2>팀 지식</h2>{% endif %}
 <ul class="rows">{% for i in got['items'] %}<li><a href="/k/{{ i.id[2:] }}">{{ i.topic }}</a> <span class="tag">{{ i.where }}</span> <span class="tag">{{ i.state }}</span>{% if i.get('sensitive') %} <span class="tag hid">민감</span>{% endif %}<div>{{ i.summary }}</div><div class="dim">{{ i.id }} · {{ i.by }} · {{ i.updated }}</div></li>
 {% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>{% if got.get('next_offset') %}<p><a href="/k?q={{ q|urlencode }}&offset={{ got.next_offset }}">더 보기</a></p>{% endif %}{% endblock %}

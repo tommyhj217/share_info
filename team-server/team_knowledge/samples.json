@@ -31,5 +31,20 @@
   {"name": "이 도구: 인계와 담당자는 함께", "sessions": [{"lines": [["A", "인계를 가져가면 할 일의 담당자도 함께 바꿀까요?\n- 담당자도 함께 바꾸기\n- 담당자는 그대로 두기"], ["P", "담당자도 함께 바꾸기"]]}], "expect": {"decisions": [{"what": ["담당자", "함께"], "by": "동의함", "why": [], "why_by": "이유 미확인"}]}},
   {"name": "이 도구: 메모는 나만 보기", "sessions": [{"lines": [["U", "빠른 메모는 나만 보게 하자"]]}], "expect": {"decisions": [{"what": ["메모", "나만"], "by": "말한 것", "why": [], "why_by": "이유 미확인"}]}},
   {"name": "이 도구: 이력은 90일 그대로", "sessions": [{"lines": [["A", "작업 이력은 90일이 지나면 지워집니다. 더 오래 둘까요?"], ["U", "작업 이력은 90일 그대로 두자"]]}], "expect": {"decisions": [{"what": ["90일"], "by": "말한 것", "why": [], "why_by": "이유 미확인"}]}},
-  {"name": "이 도구: 결정 반영 방식을 바꿈", "sessions": [{"lines": [["U", "바뀐 결정은 사람이 골라서 반영하자. 이유는 잘못 묶으면 이유가 가려져서"]]}, {"lines": [["U", "바뀐 결정은 사람이 고르지 말고 내가 말한 낱말로 확인된 것만 자동으로 반영하자"]]}], "expect": {"decisions": [{"what": ["자동으로 반영"], "by": "말한 것", "why": [], "why_by": "이유 미확인", "changed": 1, "before": ["사람이 골라서", "가려져서"]}]}}
+  {"name": "이 도구: 결정 반영 방식을 바꿈", "sessions": [{"lines": [["U", "바뀐 결정은 사람이 골라서 반영하자. 이유는 잘못 묶으면 이유가 가려져서"]]}, {"lines": [["U", "바뀐 결정은 사람이 고르지 말고 내가 말한 낱말로 확인된 것만 자동으로 반영하자"]]}], "expect": {"decisions": [{"what": ["자동으로 반영"], "by": "말한 것", "why": [], "why_by": "이유 미확인", "changed": 1, "before": ["사람이 골라서", "가려져서"]}]}},
+  {"name": "지식: 사실을 말함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나와"], ["A", "네, 알겠습니다."]]}], "expect": {"decisions": [], "knowledge": [{"text": ["표", "월요일"]}]}},
+  {"name": "지식: 규칙을 말함", "sessions": [{"lines": [["U", "시험 자료에는 항상 FAKE 라고 적혀 있어야 해"]]}], "expect": {"decisions": [], "knowledge": [{"text": ["항상", "FAKE"]}]}},
+  {"name": "지식: 쓰는 법을 말함", "sessions": [{"lines": [["U", "로그를 보려면 logs 폴더의 최근 파일을 열면 돼"]]}], "expect": {"decisions": [], "knowledge": [{"text": ["logs", "최근 파일"]}]}},
+  {"name": "지식: 이 도구의 규칙", "sessions": [{"lines": [["U", "팀 지식은 사람이 웹에서 승인해야 확정돼"]]}], "expect": {"decisions": [], "knowledge": [{"text": ["사람", "승인"]}]}},
+  {"name": "지식: 결정과 함께 말함", "sessions": [{"lines": [["U", "저장은 json으로 하자. 설정 파일은 홈 폴더에 있어"]]}], "expect": {"decisions": [{"what": ["json"], "by": "말한 것", "why": [], "why_by": "이유 미확인"}], "knowledge": [{"text": ["설정 파일", "홈 폴더"]}]}},
+  {"name": "지식: 다른 세션에서 고쳐 말함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나와"]]}, {"lines": [["U", "이 표는 월요일이 아니라 화요일에 새로 나와"]]}], "expect": {"decisions": [], "knowledge": [{"text": ["화요일"], "changed": 1, "before": ["월요일"]}]}},
+  {"name": "지식: 같은 세션에서 고쳐 말함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나와"], ["A", "네, 월요일로 적겠습니다."], ["U", "정정할게. 이 표는 매주 화요일에 새로 나와"]]}], "expect": {"decisions": [], "knowledge": [{"text": ["화요일"], "changed": 1, "before": ["월요일"]}]}},
+  {"name": "지식: 같은 말을 또 함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나와"]]}, {"lines": [["U", "이 표는 매주 월요일에 새로 나와"]]}], "expect": {"decisions": [], "knowledge": [{"text": ["월요일"]}]}},
+  {"name": "지식: 쌓지 않기: 한 번의 지시", "sessions": [{"lines": [["U", "logs 폴더를 열어서 최근 파일을 보여 줘"], ["A", "열었습니다."]]}], "expect": {"decisions": [], "knowledge": []}},
+  {"name": "지식: 쌓지 않기: 지금만의 상태", "sessions": [{"lines": [["U", "지금은 시험용 화면이 꺼져 있어"], ["A", "네, 켜진 뒤에 보겠습니다."]]}], "expect": {"decisions": [], "knowledge": []}},
+  {"name": "지식: 쌓지 않기: AI 만 말함", "sessions": [{"lines": [["U", "로그가 어디 있어?"], ["A", "로그는 logs 폴더에 있습니다."]]}], "expect": {"decisions": [], "knowledge": []}},
+  {"name": "지식: 쌓지 않기: 동의만 함", "sessions": [{"lines": [["A", "로그는 logs 폴더에 있는 것이 맞나요?"], ["U", "응"]]}], "expect": {"decisions": [], "knowledge": []}},
+  {"name": "지식: 쌓지 않기: 묻기만 함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나오지?"], ["A", "기록에서는 확인하지 못했습니다."]]}], "expect": {"decisions": [], "knowledge": []}},
+  {"name": "지식: 쌓지 않기: 짐작함", "sessions": [{"lines": [["U", "이 표는 월요일에 새로 나오는 것 같아"], ["A", "확인해 보겠습니다."]]}], "expect": {"decisions": [], "knowledge": []}},
+  {"name": "지식: 고쳐지지 않기: AI 가 다르게 말함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나와"]]}, {"lines": [["U", "표를 확인해 줘"], ["A", "이 표는 매주 화요일에 새로 나옵니다."]]}], "expect": {"decisions": [], "knowledge": [{"text": ["월요일"]}]}}
 ]}

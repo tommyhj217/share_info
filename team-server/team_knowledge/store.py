@@ -21,7 +21,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 5
+VERSION = 6
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -90,6 +90,9 @@ CREATE INDEX wordings_decision ON wordings(decision);
 ALTER TABLE decisions ADD COLUMN wording INTEGER REFERENCES wordings;
 ALTER TABLE reasons ADD COLUMN record INTEGER REFERENCES records;
 ALTER TABLE records ADD COLUMN unplaced TEXT NOT NULL DEFAULT '[]';
+""", 6: """
+ALTER TABLE decisions ADD COLUMN kind TEXT NOT NULL DEFAULT 'decision' CHECK(kind IN ('decision','fact'));
+ALTER TABLE decisions ADD COLUMN entry INTEGER REFERENCES entries;
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",

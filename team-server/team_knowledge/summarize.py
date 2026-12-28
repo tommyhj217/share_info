@@ -40,7 +40,12 @@ PROMPT = """코딩 작업 세션의 기록을 한국어로 정리한다. 아래 
   - why_quote: 그 이유가 적힌 말을 기록에서 글자 그대로. 이유가 적힌 곳이 없으면 why 와 why_quote 모두 빈 글. 그럴듯한 이유를 지어내지 않는다.
   - 보기: '[1] 사용자: 시험은 밤에 돌리자. 이유는 낮에는 느려서' 는 결정 하나다. what '시험은 밤에 돌리자', said_quote '시험은 밤에 돌리자', why '낮에는 느려서', why_quote '낮에는 느려서'. '낮에는 느려서' 를 결정으로 또 만들지 않는다.
   - alternatives: 고르지 않은 대안과 버린 이유. 기록에 나온 것만.
-  - files: 그 결정과 관련된, 기록에 고쳤다고 나온 파일 경로."""
+  - files: 그 결정과 관련된, 기록에 고쳤다고 나온 파일 경로.
+- facts: 다음 작업에도 계속 맞을 지식. 사용자가 말한 사실, 규칙, 쓰는 법만 적는다.
+  - 넣지 않는 것: AI 만 말한 것, 이번 한 번의 지시, 지금만의 상태, 묻거나 짐작한 말, 사사로운 말, decisions 에 적은 결정과 그 이유.
+  - topic: 무엇에 관한 지식인지 짧은 이름. text: 그 지식을 말한 낱말 그대로 한 줄로 짧게. 한 줄에 하나씩, 길면 여러 개로 나눈다. said_quote: 그 지식을 말한 글을 '사용자' 줄에서 글자 그대로.
+  - of: 처음 말한 것이면 빈 글. 이미 있는 지식을 사용자가 고쳐 말했으면 '이미 있는 지식' 목록의 번호('D-7')나 이 답의 facts 가운데 앞에 적은 것의 순서('#1'). 목록의 지식을 되풀이해 적지 않는다.
+  - 보기: '[1] 사용자: 이 표는 매주 월요일에 새로 나와. 표 좀 열어 줘' 는 지식 하나다. topic '표', text '이 표는 매주 월요일에 새로 나와'. '표 좀 열어 줘' 는 한 번의 지시라 적지 않는다."""
 
 
 def _obj(**props: Any) -> dict[str, Any]:
@@ -51,7 +56,8 @@ _S, _LINES = {"type": "string"}, {"type": "array", "items": {"type": "integer"}}
 _ITEM = _obj(text=_S, lines=_LINES)
 SCHEMA = _obj(goal=_ITEM, done={"type": "array", "items": _ITEM}, failed={"type": "array", "items": _ITEM}, remaining={"type": "array", "items": _ITEM},
               decisions={"type": "array", "items": _obj(topic=_S, what=_S, lines=_LINES, said_quote=_S, agreed_line={"type": "integer"}, of=_S, why=_S, why_quote=_S,
-                                                        alternatives={"type": "array", "items": _obj(what=_S, why=_S, why_quote=_S)}, files={"type": "array", "items": _S})})
+                                                        alternatives={"type": "array", "items": _obj(what=_S, why=_S, why_quote=_S)}, files={"type": "array", "items": _S})},
+              facts={"type": "array", "items": _obj(topic=_S, text=_S, said_quote=_S, of=_S)})
 DIGEST = _obj(lines={"type": "array", "items": _ITEM})
 DIGEST_PROMPT = PROMPT.split("\n- lines")[0] + "\n여섯 줄 이내, 한 줄에 한 가지. 실패했거나 모르는 것은 그렇다고 쓴다. lines 에 근거 줄 번호를 넣는다."
 
@@ -88,6 +94,12 @@ _BECAUSE = re.compile(rf"^(?:{_MARK})|(?:때문에?|(?<=[{_SO}])(?<!안내)서|(
 _DECIDE = re.compile(r"(?:(?<!사용)(?<!글)(?<!숫)(?<!문)(?<!개발)(?<!관리)(?<!담당)(?<!혼)자|한다|된다|[할쓸둘갈뺄]게요?|기로|[하가쓰두빼]죠|시다|세요|줘|해라|정했다|바꿔요?|바꿨어|변경해?|할래|쓸래)[.,!~]*$")      # 정하는 말로 끝나는 낱말
 _CHANGE = re.compile(r"바꾸|바꿔|바꿀|바꿨|바꿈|변경|말고|대신|취소|되돌리|이제는|이제부터|않기로|없애|아니라")
 _HOLD = re.compile(r"[으하되꾸쓰]면(?![가-힣])|수도\s?있|[까ㄹ]\s?(?:봐|생각|싶|고민)|고민|싶은데|나중에|혹시|어떨|아직|지\s?말(?!고)|지\s?마")       # 정한 말이 아니다
+_FIX = re.compile(r"정정|틀렸|잘못|바뀌었|바뀐다|이제")               # 지식을 고쳐 말하는 말 (_CHANGE 와 함께)
+_MAYBE = re.compile(r"같(?:아|은데|네|습니다)|것\s?같|[은는을일]\s?듯|아마|수도\s?있|혹시|모르겠|고민|싶(?:어|은|다|네)")       # 지식으로 삼기에는 모르는 말
+_ONCE = re.compile(r"오늘[은만]|이번(?:만|에|엔|\s?한)|지금[은만]|일단|잠깐|임시|방금|아까")
+_ORDER = re.compile(r"(?:줘|주세요|줄래|봐|봐요|보자|하자|해라)\s*[.!~]*$")
+_ALWAYS = re.compile(r"항상|늘\s|언제나|앞으로|매번|때마다|때[는엔]|반드시|꼭\s|절대|매일|매주|매달|(?<![화측반도장])(?<=[가-힣])면\s")
+_NOT_THIS = re.compile(r"\S+(?:이|가)\s*(?:아니라|아니고)\s+")      # 'A 가 아니라 B' 에서 말한 것은 B 다
 _SWAP = re.compile(r"아니라|아니고|말고|정정|잘못")                 # 앞의 이유를 거두는 말. 없으면 이유를 더한 것으로 본다
 _END = re.compile(r"[.!?\n]+(?![0-9a-z])")
 _JOSA = re.compile(r"(?<=[가-힣]{2})(?:으로|에서|은|는|이|가|을|를|로|에|의|도|만)$")
@@ -124,6 +136,12 @@ def _heads(text: str) -> set[str]:
 def _subject(text: str) -> str:
     m = re.match(r"\s*(.+?)(?:은|는)\s", text)
     return key(m[1]) if m else ""
+
+
+def _one_word(old: str, new: str) -> bool:
+    """같은 것을 두고 한 낱말만 달라졌나. '배포는 화요일에 해' → '배포는 수요일에 해'."""
+    a, b = set(old.casefold().split()), set(new.casefold().split())
+    return bool(_subject(old)) and _subject(old) == _subject(new) and len(a - b) <= 1 and len(b - a) <= 1
 
 
 def digits(s: str) -> set[str]:
@@ -311,6 +329,40 @@ class Check:
             reason(why, at, quote)
         return new, changes, unplaced
 
+    def facts(self, ds: list[dict[str, Any]], known: list[Known], used: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """(새 지식, 기존 지식에 넣을 것). 본인이 친 글에서 찾은 것만. used 는 결정과 이유로 쓴 말이라 지식으로 또 만들지 않는다."""
+        have, new, changes = list(known), [], []
+        for n, d in enumerate(ds, 1):
+            topic, text, quote = _put(d.get("topic"), 80), _put(d.get("text"), 300), str(d.get("said_quote") or "")
+            i, k = self._find(quote, "U", 4), key(quote)
+            if not topic or not text or not i or any(k in u or u in k for u in used):
+                self.dropped += not i
+                continue
+            near, tail = self._around(i, quote)
+            said = near[0].strip()
+            if _NOT.search(tail) and not _NOT.search(text) or _ASK.search(said) or _MAYBE.search(said) or _ONCE.search(said) or _ORDER.search(said) and not _ALWAYS.search(said):
+                self.dropped += 1
+                continue
+            if not self._backed(text, quote, SAID):                # AI 가 낱말을 바꿔 적었으면 본인이 한 말 쪽을 쓴다. 문장의 토막이면 뜻이 달라질 수 있어 버린다
+                if len(k) * 5 < len(key(said)) * 4:
+                    self.dropped += 1
+                    continue
+                text = _put(quote, 300)
+            me, text = self.lines[i - 1], self._short(text)
+            if any(key(text) == key(x.what) for x in have):
+                continue
+            x = {"name": f"#{n}", "topic": topic, "what": text, "what_by": "said", "why": "", "why_by": "none", "alternatives": [], "files": [], "t": me.t, "k": me.k, "line": i, "said_line": i, "why_line": 0}
+            of = str(d.get("of") or "").strip().upper()
+            fixed = bool(_CHANGE.search(said) or _FIX.search(said))
+            old = next((o for o in have if o.name == of), None) or next((o for o in have if fixed and key(o.topic) == key(topic)), None)
+            if old and self.place(i, quote, have) == [old] and (fixed or _one_word(old.what, text)):
+                changes.append(self._changed(old, x))
+                have = [o if o is not old else Known(o.name, o.topic, text, "", "said", me.t) for o in have]
+            else:
+                new.append(x)
+                have.append(Known(x["name"], topic, text, "", "said", me.t))
+        return new, changes
+
     @staticmethod
     def _changed(old: Known, x: dict[str, Any]) -> dict[str, Any]:
         """본인 말로 바뀐 것. 새 내용의 이유도 본인이 말한 것만 붙인다."""
@@ -318,6 +370,8 @@ class Check:
         return {**x, "of": old.name, "why": x["why"] if said else "", "why_by": "said" if said else "none", "swap": True}
 
     def _backed(self, text: str, quote: str, least: float) -> bool:
+        if not _NOT.search(text):
+            quote = _NOT_THIS.sub("", quote)
         *off, on = _RATHER.split(text)
         *not_this, this = _RATHER.split(quote)
         return (cover(on, this) >= least and (not off or cover(" ".join(off), " ".join(not_this)) >= least) and digits(text) <= digits(quote)
@@ -379,18 +433,22 @@ class Check:
                 "t": self.lines[at - 1].t, "k": self.lines[at - 1].k, "line": at, "said_line": said, "why_line": why_line if why_by == "said" else 0}
 
 
-def _text(lines: list[Line], files: list[str], known: list[Known] | None = None) -> str:
-    have = "이미 있는 결정:\n" + "\n".join(f"{k.name} ({k.topic}) {k.what}" + (f" / 이유: {k.why}" if k.why else "") for k in known) + "\n\n기록:\n" if known else ""
+def _text(lines: list[Line], files: list[str], known: list[Known] | None = None, facts: list[Known] | None = None) -> str:
+    have = "".join(f"이미 있는 {what}:\n" + "\n".join(f"{k.name} ({k.topic}) {k.what}" + (f" / 이유: {k.why}" if k.why else "") for k in ks) + "\n\n" for what, ks in (("결정", known), ("지식", facts)) if ks)
+    have += "기록:\n" if have else ""
     return have + "\n".join(f"[{i}] {MARKS[x.who]}: {x.text}" for i, x in enumerate(lines, 1)) + ("\n\n고친 파일: " + ", ".join(files) if files else "")
 
 
-def session(lines: list[Line], files: list[str], known: list[Known] | None = None) -> dict[str, Any]:
+def session(lines: list[Line], files: list[str], known: list[Known] | None = None, facts: list[Known] | None = None) -> dict[str, Any]:
     c = Check(lines, files)
-    got = azure.ask(PROMPT, _text(lines, files, known), SCHEMA, "session")
+    got = azure.ask(PROMPT, _text(lines, files, known, facts), SCHEMA, "session")
     try:
-        new, changes, unplaced = c.decisions((got.get("decisions") or [])[:30], known)
+        found = (got.get("decisions") or [])[:30]
+        new, changes, unplaced = c.decisions(found, known)
+        used = [k for d in found for q in (d.get("said_quote"), d.get("why_quote")) if len(k := key(str(q or ""))) >= 4]
+        learned, fixed = c.facts((got.get("facts") or [])[:30], facts or [], used)
         out = {"goal": c.item(got.get("goal") or {}), "done": c.items(got.get("done")), "failed": c.items(got.get("failed")), "remaining": c.items(got.get("remaining")),
-               "decisions": new, "changes": changes, "unplaced": unplaced}
+               "decisions": new, "changes": changes, "unplaced": unplaced, "facts": learned, "fact_changes": fixed}
     except (AttributeError, TypeError):
         raise azure.NotNow("Azure 의 답이 정한 모양이 아닙니다.") from None
     return {**out, "dropped": c.dropped}
