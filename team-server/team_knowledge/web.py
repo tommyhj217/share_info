@@ -1,0 +1,178 @@
+"""사람이 쓰는 웹 화면. 승인 · 거절 · 되돌리기 · 토큰 만들기는 여기에만 있다.
+
+로그인은 비밀번호로 만든 세션 쿠키만 본다. Authorization 머리말(MCP 토큰)은 읽지 않는다.
+글은 모두 글자 그대로 보여 준다(자동 이스케이프, 마크다운·HTML 해석 없음).
+"""
+from __future__ import annotations
+
+import difflib
+import hmac
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.routing import Route
+
+from . import handover, knowledge, members, store as st
+from .store import Actor, Refused, Store
+
+KST = timezone(timedelta(hours=9))
+COOKIE = "tk_session"
+ACTIONS = {"propose": "제안 올림", "approve": "승인", "reject": "거절", "undo": "되돌림", "post": "인계 올림", "claim": "인계 가져감", "member_add": "사람 추가", "member_invite": "초대 링크 만듦",
+           "member_on": "사람 켬", "member_off": "사람 끔", "password_set": "비밀번호 정함", "token_issue": "토큰 만듦", "token_revoke": "토큰 끊음", "scrub": "남은 값 가림"}
+env = Environment(loader=FileSystemLoader(Path(__file__).with_name("templates")), autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
+env.filters["when"] = lambda s: datetime.fromisoformat(s).astimezone(KST).strftime("%Y-%m-%d %H:%M") if s else ""
+env.globals.update(ACTIONS=ACTIONS, FIELDS=handover.FIELDS, STATUS=handover.STATUS)
+
+
+def _text(r: dict[str, Any]) -> list[str]:
+    return [f"요약: {r['summary']}", f"근거: {r['source'] or '적지 않음'}", f"태그: {r['tags']}", "", *r["body"].split("\n")]
+
+
+def diff(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
+    a, b = _text(old), _text(new)
+    out: list[tuple[str, str]] = []
+    for op, i, j, k, m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            out += [("same", x) for x in a[i:j]]
+        else:
+            out += [("del", x) for x in a[i:j]] + [("add", x) for x in b[k:m]]
+    return out
+
+
+def routes(store: Store, base_url: str) -> list[Route]:
+    secure = base_url.startswith("https://")
+    View = Callable[[Request, members.Session, dict[str, str]], Response]
+
+    def show(page: str, /, me: members.Session | None = None, status: int = 200, **data: Any) -> Response:
+        return HTMLResponse(env.get_template(page).render(me=me, error=data.pop("error", ""), base_url=base_url, **data), status)
+
+    def same_origin(req: Request) -> bool:
+        origin = req.headers.get("origin")
+        return origin is None or origin == f"{req.url.scheme}://{req.headers.get('host')}" or origin == base_url
+
+    def person(view: View) -> Callable[[Request], Awaitable[Response]]:
+        """로그인한 사람만. POST 는 화면에 심은 확인값(csrf)까지 맞아야 한다."""
+        async def run(req: Request) -> Response:
+            me = await run_in_threadpool(members.session, store, req.cookies.get(COOKIE, ""))
+            if not me:
+                back = quote(req.url.path, safe="/") if req.method == "GET" else "/"
+                return RedirectResponse(f"/login?next={back}", 303) if req.method == "GET" else PlainTextResponse("로그인이 필요합니다.", 401)
+            form = {k: v for k, v in (await req.form()).items() if isinstance(v, str)} if req.method == "POST" else {}
+            if req.method == "POST" and not (same_origin(req) and hmac.compare_digest(form.get("csrf", "").encode(), me.csrf.encode())):
+                return PlainTextResponse("이 화면에서 보낸 요청이 아닙니다. 새로 고친 뒤 다시 해 주세요.", 403)
+            try:
+                return await run_in_threadpool(view, req, me, form)
+            except Refused as e:
+                return show("message.html", me, 409, text=str(e))
+        return run
+
+    def web(me: members.Session) -> Actor:
+        return Actor(me.member, "web")
+
+    # ---- 로그인
+    async def login(req: Request) -> Response:
+        nxt = req.query_params.get("next", "/")
+        nxt = nxt if nxt.startswith("/") and not nxt.startswith(("//", "/\\")) else "/"
+        if req.method == "GET":
+            return show("login.html", next=nxt)
+        if not same_origin(req):
+            return PlainTextResponse("이 화면에서 보낸 요청이 아닙니다.", 403)
+        form = await req.form()
+        try:
+            cookie = await run_in_threadpool(members.login, store, str(form.get("name", "")), str(form.get("password", "")), req.client.host if req.client else "")
+        except Refused as e:
+            return show("login.html", status=401, next=nxt, error=str(e))
+        out = RedirectResponse(nxt, 303)
+        out.set_cookie(COOKIE, cookie, max_age=members.SESSION_HOURS * 3600, httponly=True, samesite="lax", secure=secure)
+        return out
+
+    async def join(req: Request) -> Response:
+        secret = req.path_params["secret"]
+        name = await run_in_threadpool(members.invited, store, secret)
+        if not name:
+            return show("message.html", status=410, text="초대 링크가 이미 쓰였거나 24시간이 지났습니다. 관리자에게 새 링크를 받으세요.")
+        if req.method == "GET":
+            return show("join.html", name=name)
+        if not same_origin(req):
+            return PlainTextResponse("이 화면에서 보낸 요청이 아닙니다.", 403)
+        form = await req.form()
+        try:
+            if form.get("password") != form.get("again"):
+                raise Refused("두 비밀번호가 서로 다릅니다.")
+            await run_in_threadpool(members.join, store, secret, str(form.get("password", "")))
+        except Refused as e:
+            return show("join.html", status=400, name=name, error=str(e))
+        return RedirectResponse("/login?next=/me", 303)
+
+    def logout(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        members.logout(store, req.cookies.get(COOKIE, ""))
+        out = RedirectResponse("/login", 303)
+        out.delete_cookie(COOKIE)
+        return out
+
+    # ---- 지식
+    def home(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        return show("home.html", me, items=knowledge.waiting(store), handovers=handover.listing(store)["items"])
+
+    def k_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        q, off = req.query_params.get("q", "")[:300], req.query_params.get("offset", "0")
+        got = knowledge.search(store, q, include_proposals=True, limit=50, offset=int(off) if off.isdigit() and len(off) < 9 else 0)
+        return show("knowledge.html", me, q=q, got=got)
+
+    def k_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        p = knowledge.page(store, req.path_params["id"])
+        changed = diff(p["confirmed"], p["proposed"]) if p["confirmed"] and p["proposed"] else None
+        return show("entry.html", me, p=p, diff=changed, log=st.changes(store, "entry", p["id"]))
+
+    def k_decide(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        eid, do = req.path_params["id"], form.get("do", "")
+        if do not in ("approve", "reject") or not form.get("revision", "").isdigit():
+            raise Refused("승인인지 거절인지 알 수 없습니다.")
+        knowledge.decide(store, web(me), eid, int(form["revision"]), do == "approve", form.get("reason", ""))
+        return RedirectResponse(f"/k/{eid}", 303)
+
+    # ---- 인계
+    def h_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        return show("handovers.html", me, items=handover.listing(store, "all", limit=50)["items"])
+
+    def h_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        hid = req.path_params["id"]
+        return show("handover.html", me, h=handover.read(store, hid), log=st.changes(store, "handover", hid))
+
+    # ---- 변경 기록 · 내 연결
+    def changes(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        b = req.query_params.get("before", "0")
+        return show("changes.html", me, log=st.changes(store, before=int(b) if b.isdigit() and len(b) < 12 else 0))
+
+    def undo(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        st.undo(store, web(me), req.path_params["seq"])
+        return RedirectResponse("/changes", 303)
+
+    def mine(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        new, label = "", ""
+        if req.method == "POST":
+            if form.get("revoke", "").isdigit():
+                members.revoke(store, me.member, int(form["revoke"]))
+                return RedirectResponse("/me", 303)
+            label = form.get("label", "")
+            new = members.issue(store, me.member, label, int(form["days"]) if form.get("days", "").isdigit() else 90)
+        return show("me.html", me, new=new, tokens=members.tokens(store, me.member))
+
+    def health(req: Request) -> Response:
+        with store.read() as db:
+            db.execute("SELECT 1 FROM members LIMIT 1").fetchone()
+        return PlainTextResponse("ok")
+
+    return [
+        Route("/healthz", health), Route("/login", login, methods=["GET", "POST"]), Route("/join/{secret}", join, methods=["GET", "POST"]),
+        Route("/logout", person(logout), methods=["POST"]), Route("/", person(home)), Route("/k", person(k_list)), Route("/k/{id:int}", person(k_page)),
+        Route("/k/{id:int}/decide", person(k_decide), methods=["POST"]), Route("/h", person(h_list)), Route("/h/{id:int}", person(h_page)),
+        Route("/changes", person(changes)), Route("/changes/{seq:int}/undo", person(undo), methods=["POST"]), Route("/me", person(mine), methods=["GET", "POST"]),
+    ]

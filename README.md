@@ -7,6 +7,8 @@ Claude Code 와 GitHub Copilot 이 한 작업을 기록해 두고, 다른 에이
 - 기록·이어받기·완료 판정은 AI 를 부르지 않습니다. 긴 이력 요약(`digest`) 하나만 Azure OpenAI 를 쓰고, 안 써도 됩니다.
 - 이력은 이 컴퓨터의 `~/.share-info/` 에만 남습니다. **이 저장소에는 도구 코드만 있고, 작업 이력은 올리지 않습니다.**
 
+팀이 함께 쓰는 지식·작업 인계 서버는 [team-server](team-server/README.md) 에 따로 있습니다. 아래는 내 컴퓨터에서 혼자 쓰는 도구입니다.
+
 ## 시작하기
 
 ```bash

@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% from "history.html" import history %}{% block main %}<h1>{{ h.summary }}</h1><p><span class="tag">{{ h.status }}{% if h.get('claimed_by') %}: {{ h.claimed_by }}{% endif %}</span> <span class="dim">{{ h.id }}{% if h.project %} · {{ h.project }}{% endif %} · {{ h.by }} · {{ h.posted }}{% if h.masked %} · 가린 곳 {{ h.masked }}{% endif %}</span></p>
+{% for k, label in FIELDS.items() %}<h2>{{ label }}</h2><pre>{{ h[k] }}</pre>{% endfor %}<h2>변경 기록</h2><p class="dim">잘못 가져갔으면 '인계 가져감' 을 되돌리면 다시 목록에 나옵니다.</p>{{ history(log, me) }}{% endblock %}

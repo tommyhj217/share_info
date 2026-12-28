@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}팀 지식{% endblock %}</title>
+<style>
+:root{color-scheme:light dark;--line:light-dark(#d9dce1,#3a3f47);--soft:light-dark(#f4f5f7,#22262c);--dim:light-dark(#5b6470,#a3acb8);--go:light-dark(#14653b,#6fd39b);--no:light-dark(#a1261c,#ff9d92);--link:light-dark(#1f56b0,#8db8ff)}
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,"Malgun Gothic","Noto Sans KR",sans-serif;background:light-dark(#fff,#181b20);color:light-dark(#1b1f24,#e8ebef)}
+header{border-bottom:1px solid var(--line)}nav,main{max-width:960px;margin:auto;padding:12px 16px}nav{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}nav form{margin-left:auto}
+a{color:var(--link)}h1{font-size:1.4rem;margin:.6em 0 .4em;overflow-wrap:anywhere}h2{font-size:1.1rem;margin:1.6em 0 .4em}
+ul.rows{list-style:none;padding:0;margin:0}ul.rows li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:.9rem}.err{color:var(--no)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:12px;margin:8px 0;font:14px/1.6 ui-monospace,Consolas,"Noto Sans Mono CJK KR",monospace}
+pre span{display:block;min-height:1.6em}.add{background:light-dark(#dcf5e5,#173d28)}.del{background:light-dark(#fbe2df,#4b211d)}
+input,select,button{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:light-dark(#fff,#22262c);color:inherit;max-width:100%}button{cursor:pointer}
+button.go{background:light-dark(#14653b,#1c7a48);border-color:transparent;color:#fff}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}.undo{display:inline;margin-left:10px}label{display:block;margin:10px 0}label input{display:block;width:100%;max-width:360px}
+.tag{border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-size:.85rem}.warn{border-left:4px solid light-dark(#b26a00,#e0a040);padding:6px 12px;background:var(--soft);margin:12px 0}
+</style></head><body>
+{% if me %}<header><nav><a href="/">확인할 것</a><a href="/k">지식</a><a href="/h">인계</a><a href="/changes">변경 기록</a><a href="/me">내 연결</a>
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ me.csrf }}"><span class="dim">{{ me.name }}</span> <button>나가기</button></form></nav></header>{% endif %}
+<main>{% block main %}{% endblock %}</main></body></html>

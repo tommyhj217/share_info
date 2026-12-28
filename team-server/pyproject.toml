@@ -1,0 +1,26 @@
+[project]
+name = "team-knowledge-local"
+version = "0.1.0"
+description = "10명 이하 팀이 Claude Code 와 GitHub Copilot 으로 지식과 작업 인계를 나누는 MCP 서버"
+requires-python = "==3.13.*"
+# 직접 쓰는 것만 적고 판을 못박는다. 딸려 오는 것까지의 판과 해시는 uv.lock 과 requirements.txt 에 있다.
+dependencies = [
+    "jinja2==3.1.6",             # 웹 화면 틀과 자동 이스케이프
+    "mcp==2.4.1",                # MCP 공식 SDK. /mcp 의 Streamable HTTP
+    "python-multipart==0.0.37",  # 화면에서 보낸 폼 읽기
+    "starlette==1.11.2",         # 주소 나누기와 요청·응답
+    "uvicorn==0.58.0",           # HTTP 서버
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+    "pytest-xdist==3.8.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

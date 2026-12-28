@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% from "history.html" import history %}{% block main %}<h1>변경 기록</h1><p class="dim">누가 무엇을 바꿨는지 모두 남습니다. 되돌려도 기록은 지워지지 않습니다.</p>{{ history(log, me) }}{% if log|length == 50 %}<p><a href="/changes?before={{ log[-1].seq }}">더 보기</a></p>{% endif %}{% endblock %}

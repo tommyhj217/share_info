@@ -1,0 +1,15 @@
+services:
+  team-knowledge:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    environment:
+      TK_BASE_URL: ${TK_BASE_URL:?.env 에 TK_BASE_URL=http://서버주소:8080 을 적어 주세요}
+    volumes: ["data:/data"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  data:
