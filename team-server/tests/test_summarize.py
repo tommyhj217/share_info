@@ -1,14 +1,9 @@
 """AI 가 뽑은 것을 코드가 근거와 맞춰 보는 규칙. AI 의 답은 시험이 정한다. 모두 FAKE.
 
-프롬프트를 바꿔 실제 모델이 더 잘 뽑는지는 여기서 알 수 없다. 그것은 tests/real_azure.py 로 본다.
+프롬프트를 바꿔 실제 모델이 더 잘 뽑는지는 여기서 알 수 없다. 그것은 `python -m team_knowledge samples` 로 본다.
 """
-import subprocess
-import sys
-
 import pytest
-from conftest import ROOT
-from fake_azure import decision, rows
-from real_azure import CASES, wrong
+from fake_azure import decision
 
 from team_knowledge.summarize import PROMPT, Check, Line
 
@@ -109,7 +104,7 @@ ONE = [("U", f"{Q}.이유는 {R}")]
 
 
 def many(lines, *ds):
-    return Check([Line(w, t, "", i) for i, (w, t) in enumerate(lines, 1)], []).decisions([decision(**{"topic": "FAKE", "lines": [1], **d}) for d in ds])
+    return Check([Line(w, t, "", i) for i, (w, t) in enumerate(lines, 1)], []).decisions([decision(**{"topic": "FAKE", "lines": [1], **d}) for d in ds])[0]
 
 
 def test_a_reason_cut_off_as_its_own_decision_goes_back():
@@ -138,7 +133,8 @@ def test_a_real_decision_is_never_taken_for_a_reason():
     for other in ("속도 때문에 캐시로 가죠", "형식은 보고서", "실행은 서버에서", "캐시는 빼주세요"):
         assert len(many([("U", f"{Q}. {other}")], {"what": Q, "said_quote": Q}, {"what": other, "said_quote": other})) == 2
     assert len(many(say, {"what": Q, "said_quote": Q}, {"what": "사용자가 많아서", "said_quote": "사용자가 많아서"})) == 1
-    assert len(many([("U", "사용자가 많아서")], {"what": "사용자가 많아서", "said_quote": "사용자가 많아서"})) == 1      # 붙일 결정이 없으면 버리지 않는다
+    got = Check([Line("U", "사용자가 많아서")], []).decisions([decision(topic="FAKE", what="사용자가 많아서", lines=[1], said_quote="사용자가 많아서")])
+    assert got == ([], [], [{"why": "사용자가 많아서", "near": []}])                              # 붙일 결정이 없으면 결정으로 만들지도 버리지도 않는다
 
 
 @pytest.mark.parametrize("say,why,quote,want,by", [
@@ -152,28 +148,6 @@ def test_a_real_decision_is_never_taken_for_a_reason():
 def test_a_spoken_reason_keeps_the_spoken_words(say, why, quote, want, by):
     got, = many([("U", f"{Q}.이유는 {say}")], {"what": Q, "said_quote": Q, "why": why, "why_quote": quote})
     assert (got["why"], got["why_by"]) == (want, by)
-
-
-def golden(text):
-    """사례마다 바르게 뽑은 답. 프롬프트가 아니라 답을 받은 뒤의 처리를 본다."""
-    talk = [(n, w, b) for n, w, b in rows(text)]
-    want = next(w for _, t, w in CASES if [b for _, b in t] == [b for _, _, b in talk])
-    out = []
-    for word, by, why, _ in want:
-        n, _, body = next(x for x in talk if word in x[2])
-        what = next(p for p in body.replace("?", ".").split(".") if word in p).strip()
-        what = what.removeprefix("사람이 열어 보기 쉬우니까 ")
-        out.append(decision(topic="FAKE", what=what, lines=[n], said_quote=what if by == "said" else "", agreed_line=2 if by == "agreed" else 0, why=why, why_quote=why))
-    return {"goal": {"text": "", "lines": []}, "done": [], "failed": [], "remaining": [], "decisions": out}
-
-
-def test_the_cases_pass_when_the_model_answers_well(fake):
-    fake.reply = golden
-    r = subprocess.run([sys.executable, "-"], input=(ROOT / "tests/real_azure.py").read_text(encoding="utf-8"), capture_output=True, text=True, cwd=ROOT, env={**fake.env, "PATH": "", "PYTHONUTF8": "1"}, timeout=60)
-    assert r.returncode == 0 and "9개 가운데 9개 맞음" in r.stdout, r.stdout + r.stderr
-    assert len(fake.seen) == len(CASES) and all(x["instructions"] == PROMPT for x in fake.seen)
-    fake.reply = lambda text: {**golden(text), "decisions": []}
-    assert wrong([], CASES[0][2]) and subprocess.run([sys.executable, "-"], input=(ROOT / "tests/real_azure.py").read_text(encoding="utf-8"), capture_output=True, text=True, cwd=ROOT, env={**fake.env, "PATH": "", "PYTHONUTF8": "1"}, timeout=60).returncode == 1
 
 
 def test_the_prompt_says_what_was_asked():

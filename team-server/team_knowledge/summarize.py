@@ -6,6 +6,8 @@
 왜 (why_by)             said 본인 말에서 찾음 · inferred AI 의 글에서 찾음 · none 이유 미확인
 
 맞춰 보다 어긋나면 약한 쪽으로 내린다 (말한 것 → AI 추정 → 이유 미확인).
+나중에 한 말로 바뀐 결정과 이유는 기존 결정에 넣는다(changes). 본인 말에서 찾았고, 어느 결정인지 하나로 가려질 때만이다. 가려지지 않으면 덮어쓰지 않고
+새 결정이나 '붙일 곳을 못 찾은 이유'(unplaced)로 남겨 사람이 고른다.
 이유만은 본인이 한 말을 기록에서 글자 그대로 찾았을 때 그 말을 쓴다. AI 가 낱말을 바꿔 적거나 따로 결정으로 떼어 놓아도 본인이 댄 이유가 빠지지 않게.
 """
 from __future__ import annotations
@@ -28,6 +30,8 @@ PROMPT = """코딩 작업 세션의 기록을 한국어로 정리한다. 아래 
 - goal: 이 세션의 목표 한 줄. done: 한 일. failed: 해 봤는데 안 된 것과 까닭. remaining: 남은 일. 각각 짧은 한 줄씩.
 - decisions: 앞으로의 작업에 영향을 주는 선택만. 단순한 작업 지시나 한 일은 넣지 않는다.
   - 이유는 결정이 아니다. 사용자가 말한 이유('이유는 …', '…해서', '…니까', '… 때문에')는 따로 결정으로 만들지 말고, 그 이유로 정한 결정의 why 에 넣는다. 다음 말에서 나중에 댄 이유도 그 결정의 why 에 넣는다.
+  - of: 처음 정한 것이면 빈 글. 사용자가 이미 있는 결정을 바꾸거나 그 이유를 말했으면 그 결정의 번호. '이미 있는 결정' 목록의 것은 'D-3' 처럼, 이 답의 decisions 가운데 앞에 적은 것은 '#1'(첫째) 처럼 적는다.
+    이유만 말했으면 what 에 그 결정의 what 을 그대로 옮기고 said_quote 는 비운다. 어느 결정인지 확실하지 않거나, 사용자가 묻기만 했거나, AI 만 말한 것이면 번호를 적지 않는다. 목록의 결정을 되풀이해 적지 않는다.
   - what 과 why 는 말한 낱말을 그대로 쓴다. 비슷한 말, 한자말, 영어로 바꾸거나 뜻을 풀어 쓰지 않는다. 길면 군더더기만 빼고 남긴 낱말은 바꾸지 않는다.
   - topic: 무엇에 관한 결정인지 짧은 이름. what: 무엇으로 정했는지.
   - said_quote: 사용자가 그렇게 정한 말을 '사용자' 줄에서 글자 그대로. 이유는 빼고 정한 말만. 없으면 빈 글.
@@ -46,7 +50,7 @@ def _obj(**props: Any) -> dict[str, Any]:
 _S, _LINES = {"type": "string"}, {"type": "array", "items": {"type": "integer"}}
 _ITEM = _obj(text=_S, lines=_LINES)
 SCHEMA = _obj(goal=_ITEM, done={"type": "array", "items": _ITEM}, failed={"type": "array", "items": _ITEM}, remaining={"type": "array", "items": _ITEM},
-              decisions={"type": "array", "items": _obj(topic=_S, what=_S, lines=_LINES, said_quote=_S, agreed_line={"type": "integer"}, why=_S, why_quote=_S,
+              decisions={"type": "array", "items": _obj(topic=_S, what=_S, lines=_LINES, said_quote=_S, agreed_line={"type": "integer"}, of=_S, why=_S, why_quote=_S,
                                                         alternatives={"type": "array", "items": _obj(what=_S, why=_S, why_quote=_S)}, files={"type": "array", "items": _S})})
 DIGEST = _obj(lines={"type": "array", "items": _ITEM})
 DIGEST_PROMPT = PROMPT.split("\n- lines")[0] + "\n여섯 줄 이내, 한 줄에 한 가지. 실패했거나 모르는 것은 그렇다고 쓴다. lines 에 근거 줄 번호를 넣는다."
@@ -60,6 +64,18 @@ class Line:
     k: int = 0                   # 그 세션의 몇 번째 요청인가 (U, P)
 
 
+@dataclass(frozen=True)
+class Known:
+    """바꿀 수 있는 결정: 본인이 정했고 지금 살아 있는 것. here 는 같은 세션의 앞 부분에서 나온 것인가."""
+    name: str                    # D-3, 이번 답에서 나온 것은 #1
+    topic: str
+    what: str
+    why: str = ""
+    what_by: str = "said"
+    t: str = ""
+    here: bool = False
+
+
 # ---- 글 견주기
 _WORD = re.compile(r"[0-9a-z_./\-]+|[가-힣]+")
 _RATHER = re.compile(r"\s*(?:말고|빼고|대신에?)\s*")             # 'A 말고 B' 에서 정한 것은 B 다
@@ -69,7 +85,13 @@ _HAN = [(chr(0xAC00 + i), i // 28 % 21, i % 28) for i in range(11172)]          
 _BNIDA = "".join(c for c, _, end in _HAN if end == 17)            # '합니까' 는 묻는 말, '쉬우니까' 는 이유
 _SO = "".join(c for c, v, end in _HAN if not end and v in (0, 1, 4, 6, 9, 10, 14))      # '쉬워서' '빨라서' 의 '서' 앞. '문서' '보고서' '서버에서' 는 아님
 _BECAUSE = re.compile(rf"^(?:{_MARK})|(?:때문에?|(?<=[{_SO}])(?<!안내)서|(?<![{_BNIDA}])니까|므로)(?:요|야|다|이다|이야|입니다|이에요)?[.!~]*$")
-_DECIDE = re.compile(r"(?:(?<!사용)(?<!글)(?<!숫)(?<!문)(?<!개발)(?<!관리)(?<!담당)(?<!혼)자|한다|된다|[할쓸둘갈뺄]게요?|기로|[하가쓰두빼]죠|시다|세요|줘|해라|정했다)[.,!~]*$")      # 정하는 말로 끝나는 낱말
+_DECIDE = re.compile(r"(?:(?<!사용)(?<!글)(?<!숫)(?<!문)(?<!개발)(?<!관리)(?<!담당)(?<!혼)자|한다|된다|[할쓸둘갈뺄]게요?|기로|[하가쓰두빼]죠|시다|세요|줘|해라|정했다|바꿔요?|바꿨어|변경해?|할래|쓸래)[.,!~]*$")      # 정하는 말로 끝나는 낱말
+_CHANGE = re.compile(r"바꾸|바꿔|바꿀|바꿨|바꿈|변경|말고|대신|취소|되돌리|이제는|이제부터|않기로|없애|아니라")
+_HOLD = re.compile(r"[으하되꾸쓰]면(?![가-힣])|수도\s?있|[까ㄹ]\s?(?:봐|생각|싶|고민)|고민|싶은데|나중에|혹시|어떨|아직|지\s?말(?!고)|지\s?마")       # 정한 말이 아니다
+_SWAP = re.compile(r"아니라|아니고|말고|정정|잘못")                 # 앞의 이유를 거두는 말. 없으면 이유를 더한 것으로 본다
+_END = re.compile(r"[.!?\n]+(?![0-9a-z])")
+_JOSA = re.compile(r"(?<=[가-힣]{2})(?:으로|에서|은|는|이|가|을|를|로|에|의|도|만)$")
+_PLAIN = {"으로", "로", "하자", "한다", "하고", "쓰자", "가자", "은", "는", "이", "가", "을", "를", "에", "의", "도", "것", "결정", "이유", "말고", "대신", "방법", "방식"}
 _LEAD = re.compile(r"^\s*(?:(?:이유|까닭)\s*(?:는|은)?\s*[:=]?|왜냐하면|왜냐면)\s*")
 _ASK = re.compile(rf"(?:\?|(?<!니)까요?|[{_BNIDA}]니까|나요|은지|는지|을지|ㄹ지|건가요?|인가요?)\s*[?.!]*\s*$")
 _YES = re.compile(r"(?i)\s*(?:응+|네+|넵|넹|예|웅|ㅇㅇ|ㅇㅋ|그래|좋아|좋습니다|좋네|오케이|오키|맞아|맞습니다|그렇게|그걸로|그대로|추천|진행|동의|승인|ok(?:ay)?|yes|yep|sure|go|lgtm|\d\s?번?)(?![A-Za-z0-9])")
@@ -91,6 +113,17 @@ def cover(text: str, body: str) -> float:
             return re.search(rf"(?<![0-9a-z_]){re.escape(w)}(?![0-9a-z_])", body) is not None
         return w in body or len(w) > 2 and w[:-1] in body or len(w) > 3 and w[:-2] in body
     return sum(map(hit, words)) / len(words)
+
+
+def _heads(text: str) -> set[str]:
+    """어느 결정 이야기인지 가리는 낱말들. 조사는 뗀다."""
+    words = {_JOSA.sub("", w.strip("./-")) for w in _WORD.findall(unicodedata.normalize("NFKC", text).casefold())}
+    return {w for w in words if w and w not in _PLAIN and (len(w) > 1 or w < "가")}
+
+
+def _subject(text: str) -> str:
+    m = re.match(r"\s*(.+?)(?:은|는)\s", text)
+    return key(m[1]) if m else ""
 
 
 def digits(s: str) -> set[str]:
@@ -158,29 +191,131 @@ class Check:
         """이유만 적힌 말인가. 정하는 말이 섞여 있으면 아니라고 본다 (결정을 잃지 않는 쪽)."""
         return bool(_BECAUSE.search(key(quote))) and not any(_DECIDE.search(w) for w in quote.split())
 
-    def decisions(self, ds: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """AI 가 이유를 따로 결정으로 떼어 놓았으면 그 이유로 정한 결정에 되돌려 붙인다. 사용자가 한 줄에서 함께 말한 것만."""
-        real, reasons = [], []
-        for d in ds:
+    def _around(self, line: int, quote: str) -> tuple[list[str], str]:
+        """([그 말이 든 문장, 가까운 앞 문장들, 뒤 문장들], 문장에서 그 말 뒤에 이어지는 글)."""
+        text = unicodedata.normalize("NFKC", self.lines[line - 1].text).casefold()
+        m = re.search(r"[\s\"'`“”‘’]*".join(map(re.escape, key(quote)[:400])), text)
+        if not m:
+            return [text], ""
+        cuts = [0, *(x.end() for x in _END.finditer(text)), len(text)]
+        start = max(c for c in cuts if c <= m.start())
+        end = min(c for c in cuts if c >= m.end())
+        parts = [text[x:y] for x, y in zip(cuts, cuts[1:], strict=False) if x < y]
+        spots = [x for x, y in zip(cuts, cuts[1:], strict=False) if x < y]
+        return [text[start:end], *(p for p, x in reversed(list(zip(parts, spots, strict=True))) if x < start), *(p for p, x in zip(parts, spots, strict=True) if x >= end)], text[m.end():end]
+
+    def _settled(self, line: int, quote: str) -> bool:
+        """그 말이 든 문장이 정말 정한 말인가. 묻거나 미루거나 가정한 말이면 아니다."""
+        said = self._around(line, quote)[0][0].strip()
+        return not _ASK.search(said) and not _HOLD.search(said) and any(_DECIDE.search(w) for w in said.split())
+
+    def place(self, line: int, quote: str, known: list[Known]) -> list[Known]:
+        """그 말이 어느 결정 이야기인지. 하나로 가려지면 하나만, 아니면 남은 후보들을 준다.
+        그 문장에서 시작해 같은 줄의 다른 문장, 앞의 대화로 넓혀 가며 결정의 낱말이 가장 많이 나온 것만 남긴다."""
+        me = self.lines[line - 1]
+        old = [k for k in known if not (k.t and me.t and k.t > me.t)]          # 늦게 도착한 옛말로 새 결정을 바꾸지 않는다
+        back = [x for x in reversed(self.lines[: line - 1]) if x.who != "E"][:4]
+
+        def walk(texts: list[str]) -> list[Known]:
+            left = old
+            for text in texts:
+                hits = [(sum(cover(w, text) == 1 for w in _heads(f"{k.topic} {k.what}")), k) for k in left]
+                if top := max((n for n, _ in hits), default=0):
+                    left = [k for n, k in hits if n == top]
+                    if len(left) == 1:
+                        return left
+            return left if left is not old else []
+        here = self._around(line, quote)[0]
+        got, mine = walk([*here, *(x.text for x in back)]), walk([*here, *(x.text for x in back if x.who in "UP")])
+        if len(got) == len(mine) == 1 and got != mine:             # AI 의 말로 가린 것과 본인 말로 가린 것이 다르면 가리지 못한 것이다
+            return [*got, *mine]
+        got = got or [k for k in old if k.here]
+        return got
+
+    def decisions(self, ds: list[dict[str, Any]], known: list[Known] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """(새 결정, 기존 결정에 넣을 것, 붙일 결정을 못 찾은 이유).
+
+        AI 가 이유를 따로 결정으로 떼어 놓았으면 그 이유로 정한 결정에 되돌려 붙인다. 이번 답의 새 결정은 '#순서' 로 부른다."""
+        all_known = list(known or [])
+        real: list[tuple[dict[str, Any], str, int, int]] = []
+        reasons, later, changes, unplaced = [], [], [], []
+
+        def reason(why: str, line: int, quote: str, of: str = "") -> None:
+            """본인이 나중에 말한 이유."""
+            if _ASK.search(self._around(line, quote)[0][0].strip()):
+                return
+            to, me = self.place(line, quote, all_known), self.lines[line - 1]
+            if len(to) == 1 and of in ("", to[0].name):
+                changes.append({"of": to[0].name, "what": "", "why": why, "why_by": "said", "swap": bool(_SWAP.search(self._around(line, quote)[0][0])), "t": me.t, "k": me.k, "line": line, "said_line": 0, "why_line": line})
+            else:
+                unplaced.append({"why": why, "near": [k.name for k in to][:5]})
+
+        for n, d in enumerate(ds, 1):
+            if str(d.get("of") or "").strip():
+                later.append(d)
+                continue
             if not (x := self.decision(d)):
                 continue
+            x["name"] = f"#{n}"
             quote, body = str(d.get("said_quote") or ""), key(self.lines[x["said_line"] - 1].text) if x["said_line"] else ""
             at = body.find(key(quote))
             marked = re.search(rf"(?:{_MARK})$", body[:at]) and not any(_DECIDE.search(w) for w in quote.split())
             nth = len(re.findall(r"[.!?](?![0-9a-z])", body[:at]))                    # 몇 번째 문장인가
             (reasons if body and (marked or self._is_reason(quote)) else real).append((x, quote, at, nth))
+        loose = []
         for x, quote, at, nth in reasons:
+            why = self._short(_put(_LEAD.sub("", quote), 500))
             near = [r for r in real if r[0]["said_line"] == x["said_line"] and r[2] >= 0]
-            if not near:                                           # 붙일 결정이 없으면 버리지 않고 그대로 둔다
-                real.append((x, "", -1, 0))
+            if not near:                                           # 다른 말에서 따로 댄 이유
+                loose.append((why, x["said_line"], quote))
                 continue
             to = max(near, key=lambda r: (r[3] == nth, r[2] < at, r[2] if r[2] < at else -r[2]))[0]      # 같은 문장, 없으면 바로 앞에서 정한 것
-            why = self._short(_put(_LEAD.sub("", quote), 500))
             if to["why_by"] != "said":
                 to |= {"why": why, "why_by": "said", "why_line": x["said_line"]}
             elif key(why) not in key(to["why"]) and key(to["why"]) not in key(why):
                 to["why"] = _put(f"{to['why']}, {why}", 500)
-        return [r[0] for r in real]
+        new = []
+        for x, quote, _, _ in real:                                # 번호를 적지 않았어도, 본인이 같은 주제를 '바꾸자' 고 했으면 바꾼 것이다
+            to = self.place(x["said_line"], quote, all_known) if x["said_line"] and all_known else []
+            if len(to) == 1 and key(to[0].topic) == key(x["topic"]) and _CHANGE.search(self._around(x["said_line"], quote)[0][0]) and self._settled(x["said_line"], quote):
+                changes.append(self._changed(to[0], x))
+            else:
+                new.append(x)
+        all_known += [Known(x["name"], x["topic"], x["what"], x["why"], x["what_by"], x["t"]) for x in new]
+        names = {k.name: k for k in all_known}
+        for d in later:
+            of, quote = str(d["of"]).strip().upper(), str(d.get("said_quote") or "")
+            old = names.get(of)
+            what = str(d.get("what") or "")
+            line = self._find(quote, "U", 2)
+            if old and (not what.strip() or key(what) == key(old.what) or line and self._is_reason(quote)):
+                why, by, at = self.why(d.get("why"), d.get("why_quote"))
+                if by != "said" and line and self._is_reason(quote):
+                    why, by, at, d = self._short(_put(_LEAD.sub("", quote), 500)), "said", line, {**d, "why_quote": quote}
+                if by == "said":
+                    reason(why, at, str(d.get("why_quote") or ""), of)
+                continue                                           # AI 가 댄 이유로는 기존 결정을 건드리지 않는다
+            if line and not self._settled(line, quote):            # 묻거나 미룬 말
+                self.dropped += 1
+                continue
+            if not (x := self.decision(d)):
+                continue
+            if old and x["said_line"]:
+                to = self.place(x["said_line"], quote, all_known)
+                same = _subject(old.what) and _subject(old.what) == _subject(x["what"])
+                if to == [old] and (same or _CHANGE.search(self._around(x["said_line"], quote)[0][0])):
+                    changes.append(self._changed(old, x))
+                    continue
+            new.append({**x, "name": ""} | ({"topic": old.topic} if old else {}))          # 덮어쓰지 않고 새 결정으로. 주제를 맞춰 두면 '비슷한 결정' 에서 사람이 고를 수 있다
+        for why, at, quote in loose:
+            reason(why, at, quote)
+        return new, changes, unplaced
+
+    @staticmethod
+    def _changed(old: Known, x: dict[str, Any]) -> dict[str, Any]:
+        """본인 말로 바뀐 것. 새 내용의 이유도 본인이 말한 것만 붙인다."""
+        said = x["why_by"] == "said"
+        return {**x, "of": old.name, "why": x["why"] if said else "", "why_by": "said" if said else "none", "swap": True}
 
     def _backed(self, text: str, quote: str, least: float) -> bool:
         *off, on = _RATHER.split(text)
@@ -244,16 +379,18 @@ class Check:
                 "t": self.lines[at - 1].t, "k": self.lines[at - 1].k, "line": at, "said_line": said, "why_line": why_line if why_by == "said" else 0}
 
 
-def _text(lines: list[Line], files: list[str]) -> str:
-    return "\n".join(f"[{i}] {MARKS[x.who]}: {x.text}" for i, x in enumerate(lines, 1)) + ("\n\n고친 파일: " + ", ".join(files) if files else "")
+def _text(lines: list[Line], files: list[str], known: list[Known] | None = None) -> str:
+    have = "이미 있는 결정:\n" + "\n".join(f"{k.name} ({k.topic}) {k.what}" + (f" / 이유: {k.why}" if k.why else "") for k in known) + "\n\n기록:\n" if known else ""
+    return have + "\n".join(f"[{i}] {MARKS[x.who]}: {x.text}" for i, x in enumerate(lines, 1)) + ("\n\n고친 파일: " + ", ".join(files) if files else "")
 
 
-def session(lines: list[Line], files: list[str]) -> dict[str, Any]:
+def session(lines: list[Line], files: list[str], known: list[Known] | None = None) -> dict[str, Any]:
     c = Check(lines, files)
-    got = azure.ask(PROMPT, _text(lines, files), SCHEMA, "session")
+    got = azure.ask(PROMPT, _text(lines, files, known), SCHEMA, "session")
     try:
+        new, changes, unplaced = c.decisions((got.get("decisions") or [])[:30], known)
         out = {"goal": c.item(got.get("goal") or {}), "done": c.items(got.get("done")), "failed": c.items(got.get("failed")), "remaining": c.items(got.get("remaining")),
-               "decisions": c.decisions((got.get("decisions") or [])[:30])}
+               "decisions": new, "changes": changes, "unplaced": unplaced}
     except (AttributeError, TypeError):
         raise azure.NotNow("Azure 의 답이 정한 모양이 아닙니다.") from None
     return {**out, "dropped": c.dropped}

@@ -1,4 +1,4 @@
-"""서버 관리 명령: python -m team_knowledge serve | add | invite | disable | enable | people | backup | scrub"""
+"""서버 관리 명령: python -m team_knowledge serve | add | invite | disable | enable | people | backup | scrub | samples"""
 from __future__ import annotations
 
 import argparse
@@ -31,7 +31,7 @@ def _scrub(db: sqlite3.Connection, value: str) -> int:
     triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
     for name, _ in triggers:
         db.execute(f"DROP TRIGGER {name}")
-    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports", "records", "decisions", "reasons", "task_texts", "reports", "memos"):
+    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports", "records", "decisions", "wordings", "reasons", "task_texts", "reports", "memos"):
         for _, c, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
             if kind != "TEXT" or c in ("hash", "kind", "status", "scope", "before", "after", "session", "what_by", "why_by", "state"):
                 continue
@@ -84,10 +84,14 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("backup", help="백업 파일 만들기").add_argument("file", type=Path)
     sub.add_parser("backups", help="자동 백업 목록과 마지막으로 만든 때")
     sub.add_parser("scrub", help="가리지 못하고 저장된 값을 기록과 자동 백업까지 모두 지우기 (값은 물어봄)")
+    sub.add_parser("samples", help="정해 둔 FAKE 대화를 실제 모델에 보내 기대한 결정이 나오는지 보기 (저장하지 않음)").add_argument("words", nargs="*", help="이름에 이 낱말이 든 것만")
     a = p.parse_args(argv)
     if sys.version_info[:2] != (3, 13):
         print("파이썬 3.13 으로 실행해 주세요.", file=sys.stderr)
         return 1
+    if a.cmd == "samples":
+        from . import samples
+        return samples.main(a.words)
     host, port = os.environ.get("TK_HOST", "127.0.0.1"), int(os.environ.get("TK_PORT", "8080"))
     base = os.environ.get("TK_BASE_URL", f"http://127.0.0.1:{port}").rstrip("/")
     keep = os.environ.get("TK_BACKUP_KEEP", "7")

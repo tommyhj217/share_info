@@ -132,7 +132,7 @@ def test_missing_reason_is_filled_only_by_the_person(team):
     a.post("/r/do", do="share", pick=f"d{did}")
     assert b.post(f"/d/{did}/do", do="why", why="FAKE 남이 지어낸 이유").status_code == 409
     assert a.post(f"/d/{did}/do", do="why", why="서버가 하나라서").status_code == 303
-    assert b.call("decision_read", id=f"D-{did}")["why"] == "[말한 것] 서버가 하나라서" and "이유의 이력" in b.web.get(f"/d/{did}").text
+    assert b.call("decision_read", id=f"D-{did}")["why"] == "[말한 것] 서버가 하나라서" and "내용과 이유의 이력" in b.web.get(f"/d/{did}").text
 
 
 def test_search_by_project_field_and_file(team):

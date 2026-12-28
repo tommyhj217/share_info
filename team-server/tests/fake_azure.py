@@ -29,7 +29,7 @@ def files(text: str) -> list[str]:
 
 
 def decision(**kw: Any) -> dict[str, Any]:
-    return {"topic": "FAKE 주제", "what": "", "lines": [], "said_quote": "", "agreed_line": 0, "why": "", "why_quote": "", "alternatives": [], "files": [], **kw}
+    return {"topic": "FAKE 주제", "what": "", "lines": [], "said_quote": "", "agreed_line": 0, "of": "", "why": "", "why_quote": "", "alternatives": [], "files": [], **kw}
 
 
 def auto(text: str) -> dict[str, Any]:

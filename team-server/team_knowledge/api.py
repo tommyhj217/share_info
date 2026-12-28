@@ -20,7 +20,7 @@ from starlette.routing import Route
 
 from . import azure, decisions, members, summarize
 from .mask import clean
-from .store import Actor, Refused, Store, stamp, text_field
+from .store import Actor, Refused, Store, name_key, stamp, text_field
 
 log = logging.getLogger("team_knowledge")
 MOST_BYTES = 4 * 1024 * 1024
@@ -100,21 +100,26 @@ def take(store: Store, who: Actor, p: SessionIn) -> dict[str, Any]:
         decisions.space_of(db, p.project)                          # 모르는 프로젝트면 모델을 부르기 전에 멈춘다
     if p.upto <= p.after or sum(len(x.text) for x in p.lines) > MOST_CHARS:
         raise Refused("보낸 범위가 맞지 않거나 너무 큽니다.")
-    lines = [summarize.Line(x.who, clean(x.text)[0], x.t, x.k) for x in p.lines]      # PC 가 가렸어도 Azure 로 보내기 전에 한 번 더
+    lines = [summarize.Line(x.who, clean(x.text)[0], _time(x.t or p.ended), x.k) for x in p.lines]      # PC 가 가렸어도 Azure 로 보내기 전에 한 번 더
     files = [f for f in dict.fromkeys(clean(x)[0] for x in p.files) if len(f) <= 300 and not re.match(r"[/\\~]|[A-Za-z]:", f) and ".." not in f.split("/")]
-    got: dict[str, Any] = {"goal": "", "done": [], "failed": [], "remaining": [], "decisions": [], "dropped": 0}
+    got: dict[str, Any] = {"goal": "", "done": [], "failed": [], "remaining": [], "decisions": [], "changes": [], "unplaced": [], "dropped": 0}
+    have = decisions.own(store, who, p.project, p.session)
     if any(x.who in "UPA" for x in lines):
-        got = summarize.session(lines, files)
+        got = summarize.session(lines, files, decisions.nearest(have, " ".join(x.text for x in lines if x.who in "UPA")))
     direct = []
     for x in p.said:
         topic, what = text_field("주제", x.topic, 80, one_line=True)[0], " ".join(clean(x.what)[0].split())[:300]
         why = " ".join(clean(x.why)[0].split())[:500]
         if what:
-            direct.append({"topic": topic, "what": what, "what_by": "said", "why": why, "why_by": "said" if why else "none", "alternatives": [], "files": [], "t": x.t, "k": x.k})
+            direct.append({"topic": topic, "what": what, "what_by": "said", "why": why, "why_by": "said" if why else "none", "alternatives": [], "files": [], "t": _time(x.t or p.ended), "k": x.k})
     known = {summarize.key(d["what"]) for d in direct}
+    got["changes"] = [d for d in got["changes"] if not d["what"] or summarize.key(d["what"]) not in known]
+    for d in list(direct):                                         # 주제까지 직접 적었으니, 같은 주제의 내 결정이 하나면 그것을 바꾸거나 이유를 더한 것이다
+        old = [k for k in have if name_key(k.topic) == name_key(d["topic"]) and k.t <= d["t"]]
+        if len(old) == 1 and (summarize.key(old[0].what) != summarize.key(d["what"]) or d["why"]):
+            direct.remove(d)
+            got["changes"].append({**d, "of": old[0].name, "swap": True})
     got["decisions"] = [*direct, *(d for d in got["decisions"] if summarize.key(d["what"]) not in known)]
-    for d in got["decisions"]:
-        d["t"] = _time(d["t"]) if d["t"] else ""
     head = p.model_dump(exclude={"lines", "files", "said"}) | {"started": _time(p.started), "ended": _time(p.ended), "tool": clean(p.tool)[0][:40]}
     return decisions.collect(store, who, head, got)
 

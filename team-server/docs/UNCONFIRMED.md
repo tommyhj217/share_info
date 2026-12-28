@@ -19,7 +19,7 @@
 | 11 | 자동 백업이 며칠 이어서 도는지, 디스크가 찼을 때 | 날짜와 실패를 시험에서 꾸며 봄. 실제로 며칠 켜 두지는 못함 | 이틀 뒤 첫 화면의 '마지막 자동 백업' 확인 |
 | 12 | 백업을 다른 디스크나 네트워크 폴더에 두기 | 같은 디스크로만 해 봄 | `compose.yaml` 의 주석을 켜고 `backups` 명령으로 확인 |
 | 13 | **Azure 의 악용 감시용 보관이 꺼져 있는지** | 구독 설정을 볼 수 없음. 요청마다 `store: false` 를 보내지만, 이것은 악용 감시와 별개임. 켜져 있으면 걸린 글을 Azure 가 보관하고 사람이 볼 수 있음 | Azure 관리자에게 'modified abuse monitoring' 승인을 받은 구독인지 묻기 ([문서](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/data-privacy)). 새 모델에는 이 승인이 안 될 수 있으니 배포한 모델 이름으로 확인 |
-| 14 | 실제 모델이 결정을 알맞게 뽑는지. 말한 이유가 그 결정에 붙고, AI 가 댄 이유도 남는지 | 가짜 모델은 정해 둔 답만 함. 받은 답을 처리하는 것까지만 보았고, 프롬프트의 효과는 모름 | `docker compose exec -T team-knowledge python - < tests/real_azure.py` 로 FAKE 대화 9개를 실제 모델에 보내 보기 (저장하지 않음). 그다음 세션 10개쯤 모아 '내 기록' 에서 빠진 결정과 엉뚱한 결정을 세어 보기 |
+| 14 | 실제 모델이 결정을 알맞게 뽑는지. 말한 이유가 그 결정에 붙고, 나중에 말한 이유와 바뀐 결정을 기존 결정의 번호로 답하는지 | 가짜 모델은 정해 둔 답만 함. 받은 답을 처리하고 저장하는 것까지만 보았고, 프롬프트의 효과는 모름 | `docker compose exec -T team-knowledge python -m team_knowledge samples` 로 FAKE 대화 32개를 실제 모델에 보내 보기 (저장하지 않음). '다름' 으로 나온 것은 나온 결정을 함께 보여 줌. 그다음 세션 10개쯤 모아 '내 기록' 에서 빠진 결정과 엉뚱한 결정을 세어 보기 |
 | 15 | 세션 하나를 요약하는 비용과 시간 | 실제 배포로 재지 못함 | Azure 의 사용량에서 하루치 보기 |
 | 16 | 배포가 Responses API 와 정해진 JSON 꼴(strict)을 받는지 | 가짜 Azure 로 요청 모양만 맞춰 봄 | '내 기록' 에 첫 요약이 나오는지. 안 되면 `share-info team status` 에 까닭이 나옴 |
 | 17 | VS Code 의 Copilot 에서 자동 기록 | VS Code 가 없었음. 문서로는 새 방식은 되고, 예전 Local 방식은 끝났다는 신호가 없음 | 짧은 대화 뒤 `share-info doctor` 의 '마지막 기록' |

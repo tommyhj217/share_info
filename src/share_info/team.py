@@ -322,6 +322,12 @@ def _pull(prj: Project) -> None:
         db.executemany("INSERT OR REPLACE INTO team(id,pos,data) VALUES(?,?,?)", [(str(d["id"]), i, json.dumps(d, ensure_ascii=False)) for i, d in enumerate(items) if isinstance(d, dict) and d.get("id")])
 
 
+def _quote(prj: Project, did: str, part: str, t: str, text: str) -> None:
+    """내가 한 말. 나중 말로 결정이 바뀌어도 전에 한 말을 지우지 않는다."""
+    had = prj.one("SELECT text FROM quotes WHERE decision=? AND part=?", did, part)
+    prj.db.execute("INSERT OR REPLACE INTO quotes(decision,part,t,text) VALUES(?,?,?,?)", (did, part if not had or had["text"] == text else f"{part} {t}", t, text))
+
+
 def _send(prj: Project, sid: str) -> None:
     """세션 하나. 길면 여러 번에 나눠 보낸다. 서버가 저장했다고 답한 뒤에만 보낸 것으로 적는다."""
     while True:
@@ -336,7 +342,7 @@ def _send(prj: Project, sid: str) -> None:
                 for d in got.get("decisions") or []:               # 내가 한 말은 이 컴퓨터에서만 다시 볼 수 있다
                     for part, n in (("what", d.get("said_line")), ("why", d.get("why_line"))):
                         if n and 1 <= n <= len(lines):
-                            prj.db.execute("INSERT OR REPLACE INTO quotes(decision,part,t,text) VALUES(?,?,?,?)", (f"D-{d['id']}", part, lines[n - 1]["t"], lines[n - 1]["raw"][:4000]))
+                            _quote(prj, f"D-{d['id']}", part, lines[n - 1]["t"], lines[n - 1]["raw"][:4000])
         prj.db.execute("UPDATE sessions SET sent=?, tries=0, due=NULL, problem=NULL WHERE id=?", (max(upto, s["sent"]), sid))
         if not body or not body["partial"]:
             return
@@ -511,7 +517,7 @@ def decisions(prj: Project, words: str) -> str:
         if not d:
             raise Refused(f"D-{m[1]} 를 찾지 못했습니다. 새로 받으려면 `share-info sync`.")
         out = [line(d)[2:]] + [f"같은 결정: {x}" for x in d.get("also") or []]
-        out += [f"내가 한 말 ({'정한 것' if q['part'] == 'what' else '이유'}, {short_time(q['t'])}): {q['text']}" for q in prj.all("SELECT * FROM quotes WHERE decision=? ORDER BY part", d["id"])]
+        out += [f"내가 한 말 ({'정한 것' if q['part'].startswith('what') else '이유'}, {short_time(q['t'])}): {q['text']}" for q in prj.all("SELECT * FROM quotes WHERE decision=? ORDER BY t, part", d["id"])]
         return "\n".join(out)
     ws = [w for w in words.casefold().split() if w]
     got = [d for d in ds if all(w in json.dumps(d, ensure_ascii=False).casefold() for w in ws)]
