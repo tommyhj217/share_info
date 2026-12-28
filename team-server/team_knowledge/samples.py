@@ -100,6 +100,6 @@ def main(words: list[str]) -> int:
                 print(f"      나온 것: [{d['what_by']}] {d['what']} / 이유 [{d['why_by']}] {d['why']}" + "".join(f" / 전에는 {p['what']} ({p['why'] or '이유 미확인'})" for p in d["past"]))
             for d in facts if no else []:
                 print(f"      나온 지식: {d['what']}" + "".join(f" / 전에는 {p['what']}" for p in d["past"]))
-        print("쓴 토큰 (팀의 사용량에는 넣지 않음): " + usage.text(store).split("\n")[-1].partition("\t")[2])
+        print("쓴 토큰 (팀의 사용량에는 넣지 않음): " + usage.total(store))
     print(f"{len(cases)}개 가운데 {len(cases) - bad}개 맞음")
     return int(bool(bad))

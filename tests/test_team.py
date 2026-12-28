@@ -288,29 +288,76 @@ def test_when_the_server_is_away(on, srv, home):
     assert s["sent"] > 0 and s["tries"] == 0 and s["problem"] is None
 
 
+STUCK = (503, {"error": "FAKE Azure 가 거절했습니다 (HTTP 400 content_filter).", "later": True, "stuck": True})
+
+
+def only_bad(srv, word="FAKE 안 되는 글"):
+    """그 낱말이 든 세션만 거절한다."""
+    old = srv.reply
+    srv.reply = lambda path, body: STUCK if path == "/api/sessions" and any(word in x["text"] for x in body["lines"]) else old(path, body)
+
+
+def push(on, all_now=False):
+    on.db.execute("UPDATE sessions SET due=NULL")
+    return team.sync(all_now=all_now)
+
+
 def test_a_session_that_can_never_be_summarized_is_let_go(on, srv):
-    """같은 글은 몇 번을 보내도 거절된다. 돈만 드니 다섯 번에서 그만두고, 다른 세션은 막지 않는다."""
-    t = Talk(on)
-    t.say("FAKE 요청")
+    """다른 세션은 되는데 이 글만 거절된다. 돈만 드니 다섯 번에서 그만둔다."""
+    only_bad(srv)
+    t = Talk(on, "bad")
+    t.say("FAKE 안 되는 글")
     t("SessionEnd")
-    srv.fail = [(503, {"error": "FAKE Azure 가 거절했습니다 (HTTP 400 content_filter).", "later": True, "stuck": True})]
-    for n in range(1, 8):
-        on.db.execute("UPDATE sessions SET due=NULL")
-        out = team.sync()
-        assert len(srv.sent()) == min(n, 5)
-        assert ("저절로 더 보내지 않습니다" in out) is (n == 5)
-    assert any("저절로는 더 보내지 않는 세션 1개" in x and "content_filter" in x for ok, x in team.status(on) if not ok)
-    assert any("기다리는 세션 0개" in x for ok, x in team.status(on) if ok)
-    team.sync(all_now=True)                                                               # 사람이 시키면 한 번 더
-    assert len(srv.sent()) == 6
+    tried = lambda: sum("안 되는" in x["text"] for b in srv.sent() for x in b["lines"])  # noqa: E731
+    push(on)
+    ok = Talk(on, "ok")
+    ok.say("FAKE 되는 글")
+    ok("SessionEnd")
+    for n in range(2, 8):
+        out = push(on)
+        assert tried() == min(n, 5) and ("저절로 더 보내지 않습니다" in out) is (n == 5)
+    assert any("저절로는 더 보내지 않는 세션 1개" in x and "content_filter" in x for good, x in team.status(on) if not good)
+    assert any("기다리는 세션 0개" in x for good, x in team.status(on) if good)
+    push(on, all_now=True)                                                                # 사람이 시키면 한 번 더
+    assert tried() == 6
     t.say("FAKE 이어서")                                                                    # 글이 달라졌으니 처음부터 다시 센다
     t("SessionEnd")
-    on.db.execute("UPDATE sessions SET due=NULL")
-    team.sync()
-    s = on.one("SELECT * FROM sessions")
-    assert len(srv.sent()) == 7 and s["stuck"] == 1 and s["sent"] == 0                    # 보낸 것으로 치지 않아 글은 남아 있다
+    push(on)
+    s = on.one("SELECT * FROM sessions WHERE id LIKE '%bad%'")
+    assert tried() == 7 and s["stuck"] == 1 and s["sent"] == 0                            # 보낸 것으로 치지 않아 글은 남아 있다
+
+
+def test_nothing_is_let_go_while_every_session_fails(on, srv):
+    """배포를 잘못 바꾸면 모든 세션이 똑같이 안 된다. 고친 뒤 저절로 이어져야 하고, 그동안 줄줄이 두드리지 않는다."""
+    for i in range(4):
+        t = Talk(on, f"s{i}")
+        t.say(f"FAKE 요청 {i}")
+        t("SessionEnd")
+    srv.fail = [STUCK]
+    for n in range(1, 16):
+        assert "더 보내지 않습니다" not in push(on) and len(srv.sent()) == n * 2
+    assert on.one("SELECT max(stuck) FROM sessions")[0] > 5
     srv.fail = []
-    assert "1개를 보내고" in team.sync(all_now=True) and on.one("SELECT stuck FROM sessions")[0] == 0
+    assert "4개를 보내고" in push(on) and on.one("SELECT max(stuck) FROM sessions")[0] == 0
+
+
+def test_only_the_part_that_failed_is_counted(on, srv, monkeypatch):
+    """긴 세션의 앞 조각이 네 번 만에 나간 뒤 다음 조각이 한 번 안 됐다고 그만두지 않는다. 앞 조각이 그대로면 뒤에 더 적어도 다시 세지 않는다."""
+    monkeypatch.setattr(team, "MOST_CHARS", 30)
+    t = Talk(on, "long")
+    t.say("FAKE 첫째 " + "가" * 20)
+    t.say("FAKE 둘째 " + "나" * 20)
+    t("SessionEnd")
+    srv.fail = [STUCK]
+    for n in range(1, 5):
+        push(on)
+        assert on.one("SELECT stuck FROM sessions")[0] == n
+    t.say("FAKE 셋째 " + "다" * 20)
+    t("SessionEnd")
+    srv.fail = [(200, {"record": 1, "upto": 0, "decisions": []}), STUCK]
+    push(on)
+    s = on.one("SELECT * FROM sessions")
+    assert s["sent"] > 0 and s["stuck"] == 1 and s["tries"] == 1 and not team.given_up(on, s)
 
 
 def test_waits_until_the_time_the_server_says(on, srv):
@@ -318,14 +365,17 @@ def test_waits_until_the_time_the_server_says(on, srv):
         t = Talk(on, sid)
         t.say("FAKE 요청")
         t("SessionEnd")
-    until = (ago(hours=-5))[:19] + "+00:00"
+    until = ago(minutes=-20)[:19] + "+00:00"
     srv.fail = [(503, {"error": "오늘 쓴 AI 토큰이 하루 한도에 닿아", "later": True, "until": until})]
     assert "하루 한도" in team.sync() and len(srv.sent()) == 1                              # 나머지는 두드리지 않는다
     s = on.one("SELECT * FROM sessions WHERE problem IS NOT NULL")
     assert s["due"] == until and s["tries"] == 0 and s["stuck"] == 0
-    srv.fail = [(503, {"error": "x", "later": True, "until": "9999-01-01T00:00:00+00:00"})]      # 믿을 수 없는 시각은 쓰지 않는다
-    team.sync()
-    assert on.one("SELECT max(due) FROM sessions")[0] < ago(days=-1)
+    srv.fail[0][1]["until"] = ago(hours=-9)[:19] + "+00:00"                                # 관리자가 한도를 올릴 수 있으니 한 시간 뒤에는 물어본다
+    push(on)
+    assert ago(minutes=-59) < on.one("SELECT max(due) FROM sessions")[0] < ago(minutes=-61)
+    srv.fail[0][1]["until"] = "9999-01-01T00:00:00+00:00"                                 # 믿을 수 없는 시각은 쓰지 않는다
+    push(on)
+    assert on.one("SELECT max(tries) FROM sessions")[0] == 1
     srv.fail = []
     assert "3개를 보내고" in team.sync(all_now=True)
 

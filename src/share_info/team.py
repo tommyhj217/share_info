@@ -320,12 +320,8 @@ def waiting(prj: Project) -> list[Any]:
 
 
 def given_up(prj: Project, s: Any) -> bool:
-    """여러 번 해도 요약할 수 없던 세션. 그 뒤에 이어서 한 것이 있으면 글이 달라졌으니 다시 보낸다."""
-    return s["stuck"] >= MOST_STUCK and _last(prj, s["id"]) <= s["stuck_at"]
-
-
-def _last(prj: Project, sid: str) -> int:
-    return prj.one("SELECT COALESCE(max(n), 0) FROM events WHERE session=?", sid)[0]            # type: ignore[index]
+    """이 글로는 안 되는 것으로 정한 세션 (_failed). 보낼 글이 달라졌으면 다시 보낸다."""
+    return bool(s["gave_up"]) and compose(prj, s)[2] == s["stuck_at"]
 
 
 def _pull(prj: Project) -> None:
@@ -344,6 +340,28 @@ def _quote(prj: Project, did: str, part: str, t: str, text: str) -> None:
     prj.db.execute("INSERT OR REPLACE INTO quotes(decision,part,t,text) VALUES(?,?,?,?)", (did, part if not had or had["text"] == text else f"{part} {t}", t, text))
 
 
+def _failed(prj: Project, sid: str, ex: Exception) -> str:
+    """못 보낸 것을 적고, 사용자에게 할 말을 준다."""
+    s = prj.one("SELECT * FROM sessions WHERE id=?", sid)          # 앞 조각이 나갔으면 센 것이 0 으로 돌아가 있다
+    assert s
+    late, why = ex if isinstance(ex, Later) else Later(""), clip(str(ex), 400)
+    if late.until:                                                 # 서버가 받지 않는 때라 실패로 세지 않는다. 한도를 올릴 수도 있으니 한 시간마다 한 번은 물어본다
+        prj.db.execute("UPDATE sessions SET due=?, problem=? WHERE id=?", (min(late.until, ago(hours=-1)), why, sid))
+        return f"나중에 다시 보냅니다. {why}"
+    n = s["tries"] + 1
+    prj.db.execute("UPDATE sessions SET tries=?, due=?, problem=? WHERE id=?", (n, ago(minutes=-WAIT[min(n, len(WAIT)) - 1]), why, sid))
+    if late.stuck:
+        upto = compose(prj, s)[2]
+        again = s["stuck"] > 0 and upto == s["stuck_at"]           # 같은 글로 또 안 됐다
+        stuck, since = (s["stuck"] + 1, s["stuck_since"]) if again else (1, now())
+        # 그새 다른 세션이 하나도 요약되지 않았으면 글이 아니라 배포 탓일 수 있어 그만두지 않는다
+        over = stuck >= MOST_STUCK and str(_state().get("ok") or "") > str(since)
+        prj.db.execute("UPDATE sessions SET stuck=?, stuck_at=?, stuck_since=?, gave_up=? WHERE id=?", (stuck, upto, since, int(over), sid))
+        if over:
+            return f"{stuck}번 해도 요약하지 못해 이 세션은 저절로 더 보내지 않습니다. {why}"
+    return f"나중에 다시 보냅니다. {why}"
+
+
 def _send(prj: Project, sid: str) -> None:
     """세션 하나. 길면 여러 번에 나눠 보낸다. 서버가 저장했다고 답한 뒤에만 보낸 것으로 적는다."""
     while True:
@@ -359,7 +377,9 @@ def _send(prj: Project, sid: str) -> None:
                     for part, n in (("what", d.get("said_line")), ("why", d.get("why_line"))):
                         if n and 1 <= n <= len(lines):
                             _quote(prj, f"D-{d['id']}", part, lines[n - 1]["t"], lines[n - 1]["raw"][:4000])
-        prj.db.execute("UPDATE sessions SET sent=?, tries=0, due=NULL, problem=NULL, stuck=0 WHERE id=?", (max(upto, s["sent"]), sid))
+            if body["lines"]:
+                _state(ok=now())                                   # 서버가 요약을 하고 있다
+        prj.db.execute("UPDATE sessions SET sent=?, tries=0, due=NULL, problem=NULL, stuck=0, gave_up=0 WHERE id=?", (max(upto, s["sent"]), sid))
         if not body or not body["partial"]:
             return
 
@@ -426,18 +446,8 @@ def sync(all_now: bool = False) -> str:
                     except Denied:
                         raise
                     except (Later, Refused) as ex:
-                        late = ex if isinstance(ex, Later) else Later("")
-                        if late.until:                             # 서버가 말한 때까지는 무엇을 보내도 안 된다. 실패로 세지 않는다
-                            bad = 2
-                            prj.db.execute("UPDATE sessions SET due=?, problem=? WHERE id=?", (late.until, clip(str(ex), 400), s["id"]))
-                            out.append(f"{prj.name}: 나중에 다시 보냅니다. {ex}")
-                            continue
-                        bad += isinstance(ex, Later) and not late.stuck
-                        n, last = s["tries"] + 1, _last(prj, s["id"])
-                        stuck = 0 if not late.stuck else s["stuck"] + 1 if last <= s["stuck_at"] else 1
-                        prj.db.execute("UPDATE sessions SET tries=?, due=?, problem=?, stuck=?, stuck_at=? WHERE id=?",
-                                       (n, ago(minutes=-WAIT[min(n, len(WAIT)) - 1]), clip(str(ex), 400), stuck or s["stuck"], last if stuck else s["stuck_at"], s["id"]))
-                        out.append(f"{prj.name}: " + (f"{stuck}번 해도 요약하지 못해 이 세션은 저절로 더 보내지 않습니다. {ex}" if stuck >= MOST_STUCK else f"나중에 다시 보냅니다. {ex}"))
+                        bad = 2 if isinstance(ex, Later) and ex.until else bad + isinstance(ex, Later)
+                        out.append(f"{prj.name}: {_failed(prj, s['id'], ex)}")
                 try:
                     _pull(prj)
                 except (Later, Refused) as ex:

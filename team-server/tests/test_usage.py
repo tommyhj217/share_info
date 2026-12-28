@@ -51,6 +51,9 @@ def test_every_call_is_counted_and_words_are_not_kept(team, fake):
     ((200, {"status": "failed", "output": []}), "cut", 1, False),
     ("모양이 아닌 글", "odd", 0, True),
     ((200, []), "odd", 1, True),
+    ((200, {"status": "completed", "usage": {"input_tokens": 7, "output_tokens": 3}, "output": ["x"]}), "odd", 0, True),
+    ((504, {"error": {"code": "GatewayTimeout"}}), "lost", 1, False),
+    ((500, {}), "lost", 1, False),
 ])
 def test_failed_calls_are_counted_too(team, fake, reply, outcome, guessed, stuck):
     server, a, _ = team
@@ -72,10 +75,14 @@ def test_lost_answer_is_guessed_and_unreachable_is_not(tmp_path, monkeypatch, fa
     lines = [summarize.Line("U", "FAKE" * 100, stamp(), 1)]
     monkeypatch.setattr(azure, "WAIT", 0.2)
     import time
+    monkeypatch.setattr(azure, "PER_SEC", 5000)
     fake.reply = lambda t: time.sleep(0.6) or auto(t)
     with pytest.raises(azure.NotNow, match="연결하지 못했습니다") as e:
         summarize.session(m, lines, [])
-    assert not e.value.stuck and usage.today(s) > 200
+    assert not e.value.stuck
+    with s.read() as db:
+        r = db.execute("SELECT * FROM ai_calls").fetchone()
+    assert r["outcome"] == "lost" and r["input"] > 200 and r["output"] >= 1000            # 기다린 만큼 만들었다고 친다
     before = usage.today(s)
     fake.close()
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "http://127.0.0.1:9")
@@ -118,7 +125,24 @@ def test_no_call_after_the_limit_until_midnight(tmp_path, fake):
         s.stop()
 
 
-@pytest.mark.parametrize("key,value", [("TK_AI_DAILY_TOKENS", "많이"), ("TK_AI_DAILY_TOKENS", "-1"), ("TK_AI_DAILY_TOKENS", "1.5"), ("TK_AI_PRICE_IN", "nan"), ("TK_AI_PRICE_OUT", "inf")])
+@pytest.mark.parametrize("key,value", [("TK_AI_DAILY_TOKENS", "많이"), ("TK_AI_DAILY_TOKENS", "-1"), ("TK_AI_DAILY_TOKENS", "1.5"), ("TK_AI_PRICE_IN", "nan"), ("TK_AI_PRICE_OUT", "inf"), ("TK_AI_PRICE_OUT", "3")])
 def test_bad_settings_stop_the_start(tmp_path, key, value):
     s = Server(tmp_path, **{key: value})
     assert key in s.cmd("people", ok=False)
+
+
+def test_answer_cut_in_the_middle_is_counted(tmp_path, monkeypatch, fake):
+    """받다가 끊긴 답도 장부에 남는다."""
+    import http.client
+    s = Store(tmp_path / "d")
+    members.add(s, "FAKE")
+    for k, v in fake.env.items():
+        monkeypatch.setenv(k, v)
+
+    def broken(self, n=None):
+        raise http.client.IncompleteRead(b"x")
+    monkeypatch.setattr(http.client.HTTPResponse, "read", broken)
+    with pytest.raises(azure.NotNow, match="IncompleteRead"):
+        summarize.session(usage.Meter(s, Actor(1, "mcp"), "session"), [summarize.Line("U", "FAKE", stamp(), 1)], [])
+    monkeypatch.undo()
+    assert usage.days(s)[0]["guessed"] == 1 and usage.total(s).startswith("호출 1번")

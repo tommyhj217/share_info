@@ -1,7 +1,7 @@
 """AI 를 얼마나 썼나. 부를 때마다 토큰 수만 적고, 하루 한도에 닿으면 다음 날까지 부르지 않는다.
 
 - 보낸 글과 받은 글은 적지 않는다. 언제, 누구의 무엇(세션 요약·digest), 배포 이름, 토큰 수, 어떻게 끝났는지만.
-- 답을 못 받았거나 사용량이 안 온 호출은 '어림' 이다. 보낸 글 두 글자를 한 토큰으로 친다. 모르는 것을 0 으로 치면 한도가 새기 때문이다.
+- 답을 못 받았거나 사용량이 안 온 호출은 '어림' 이다. 보낸 글은 두 글자를 한 토큰으로, 만든 글은 기다린 시간으로 친다. 모르는 것을 0 으로 치면 한도가 새기 때문이다.
 - 하루는 한국 시각 자정에 바뀐다 ('오늘' 화면과 같다).
 """
 from __future__ import annotations
@@ -40,7 +40,11 @@ def limit() -> int:
 def prices() -> tuple[float, float, float] | None:
     """토큰 백만 개의 값 (입력, 캐시된 입력, 출력). 관리자가 적었을 때만 돈으로 보여 준다."""
     a, b, c = (_number(f"TK_AI_PRICE_{k}") for k in ("IN", "CACHED", "OUT"))
-    return None if a is None or c is None else (a, a if b is None else b, c)
+    if a is None or c is None:
+        if (a, b, c) != (None, None, None):
+            raise ValueError("돈으로 보려면 TK_AI_PRICE_IN 과 TK_AI_PRICE_OUT 을 함께 적어 주세요. 안 볼 거면 둘 다 비웁니다.")
+        return None
+    return a, a if b is None else b, c
 
 
 def setting_problem() -> str:
@@ -91,6 +95,11 @@ def days(store: Store, who: Actor | None = None, most: int = 30) -> list[dict[st
                           "sum(CASE WHEN member=? THEN input+output ELSE 0 END) AS mine FROM ai_calls WHERE at>=? GROUP BY day ORDER BY day DESC", (who.member if who else None, _midnight(1 - most))).fetchall()
     p = prices()
     return [{**dict(r), "total": r["input"] + r["output"], "cost": None if not p else ((r["input"] - r["cached"]) * p[0] + r["cached"] * p[1] + r["output"] * p[2]) / 1e6} for r in rows]
+
+
+def total(store: Store) -> str:
+    ds = days(store)
+    return f"호출 {sum(d['calls'] for d in ds)}번, 입력 {sum(d['input'] for d in ds):,}, 출력 {sum(d['output'] for d in ds):,}"
 
 
 def page(store: Store, who: Actor | None = None) -> dict[str, Any]:

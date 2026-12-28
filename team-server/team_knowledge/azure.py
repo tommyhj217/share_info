@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -20,6 +21,7 @@ WAIT = 240
 
 
 MOST_OUT = 25_000
+PER_SEC = 100                    # 사용량을 못 받은 호출의 출력을 어림할 때, 1초에 만들었다고 치는 토큰
 # 설정이나 서버 탓이 아니라 보낸 글 때문에 거절된 것. 같은 글은 다시 보내도 또 거절된다
 OF_TEXT = {"content_filter", "ResponsibleAIPolicyViolation", "content_policy_violation", "context_length_exceeded", "string_above_max_length", "invalid_prompt"}
 
@@ -97,7 +99,8 @@ def ask(instructions: str, text: str, schema: dict[str, Any], name: str, meter: 
     spent, t0 = Spent(str(body["model"]), input=(len(instructions) + len(text) + 1) // 2, guessed=True), time.monotonic()
 
     def done(s: Spent, outcome: str) -> None:
-        meter.after(replace(s, outcome=outcome, secs=time.monotonic() - t0))
+        secs = time.monotonic() - t0
+        meter.after(replace(s, outcome=outcome, secs=secs, output=min(MOST_OUT, int(secs * PER_SEC)) if s.guessed else s.output))
 
     try:
         with urllib.request.build_opener(_Stay).open(req, timeout=WAIT) as r:
@@ -108,9 +111,10 @@ def ask(instructions: str, text: str, schema: dict[str, Any], name: str, meter: 
             code = str(json.loads(e.read(1 << 16))["error"]["code"])
         except (ValueError, KeyError, TypeError, OSError):
             pass
-        done(Spent(spent.deployment), "refused")
+        # 시간이 넘었거나 서버 쪽 오류면 Azure 는 이미 읽고 만들었을 수 있다. 0 으로 치면 한도가 샌다
+        done(*((spent, "lost") if e.code == 408 or e.code >= 500 else (Spent(spent.deployment), "refused")))
         raise NotNow(f"Azure 가 거절했습니다 (HTTP {e.code}{' ' + code if re.fullmatch(r'[A-Za-z_]{1,40}', code) else ''}).", stuck=e.code in (400, 413) and (e.code == 413 or code in OF_TEXT)) from None
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         if not isinstance(e, urllib.error.URLError):              # 보낸 뒤에 끊겼다. Azure 는 이미 읽었을 수 있다
             done(spent, "lost")
         raise NotNow(f"Azure 에 연결하지 못했습니다 ({type(e).__name__}).") from None
@@ -120,10 +124,9 @@ def ask(instructions: str, text: str, schema: dict[str, Any], name: str, meter: 
     if status not in ("", "completed"):
         done(spent, "cut")
         raise NotNow(f"Azure 의 답이 끝나지 않았습니다 (상태 {status if re.fullmatch(r'[a-z_]{1,30}', status) else '모름'}).", stuck=status == "incomplete")
-    out = "".join(str(c.get("text") or "") for o in d.get("output") or [] if o.get("type") == "message" for c in o.get("content") or [] if c.get("type") == "output_text")
     try:
-        got = json.loads(out)
-    except ValueError:
+        got = json.loads("".join(str(c.get("text") or "") for o in d.get("output") or [] if o.get("type") == "message" for c in o.get("content") or [] if c.get("type") == "output_text"))
+    except (ValueError, AttributeError, TypeError):
         got = None
     done(spent, "ok" if isinstance(got, dict) else "odd")
     if not isinstance(got, dict):
