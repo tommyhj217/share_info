@@ -17,5 +17,6 @@
 | SI-11 | `share-info team preview` 를 진짜 대화로 보기 | 이름, 키, 회사 기밀이 가려져 있음. 덜 가려진 낱말은 `~/.share-info/mask.txt` 에 |
 | SI-12 | 회사 인증서를 쓰는 HTTPS 서버에 붙이기 | `connect` 가 됨. 윈도우 인증서 저장소를 그대로 씀. 안 되면 `SSL_CERT_FILE` 에 회사 인증서 파일 |
 | SI-13 | 파이썬 폴더 이름에 띄어쓰기가 있는 PC 에서 `share-info init` | 짧은 이름으로 들어가거나, 안 된다고 알려 줌 |
+| SI-14 | 이 저장소를 Claude Code 로 열고 `/memory`, Copilot 으로 열고 "이 저장소에서 지킬 결정을 말해 줘" | `AGENTS.md` 가 나오고 답이 그 내용과 같음. Claude Code 에서 안 나오면 2.1.277 이상인지, 위 폴더에 `CLAUDE.md` 가 있는지 보기 |
 
 정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)

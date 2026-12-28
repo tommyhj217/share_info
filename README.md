@@ -141,7 +141,7 @@ share-info backup -o 기록.zip            # 모든 기록을 파일 하나로. 
 - 대화에 붙여 넣은 남의 글도 내가 친 글로 셉니다. 그 안의 문장이 '말한 것' 이 될 수 있으니, 확정하기 전에 봐 주세요.
 - 완료는 '정한 기준이 통과했다' 는 뜻입니다. 기준이 허술하면 완료도 허술합니다.
 
-설계와 비교한 도구: [docs/DESIGN.md](docs/DESIGN.md) · 회사망에서 확인할 것: [docs/CHECKLIST.md](docs/CHECKLIST.md)
+이 저장소를 고칠 에이전트가 저절로 읽는 안내: [AGENTS.md](AGENTS.md) · 설계와 비교한 도구: [docs/DESIGN.md](docs/DESIGN.md) · 회사망에서 확인할 것: [docs/CHECKLIST.md](docs/CHECKLIST.md)
 
 ## 시험
 
