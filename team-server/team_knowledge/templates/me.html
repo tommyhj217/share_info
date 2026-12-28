@@ -13,7 +13,7 @@
     }
   }
 }</pre><pre>{{ new }}</pre>{% endif %}
-<h2>토큰 만들기</h2><form class="bar" method="post"><input type="hidden" name="csrf" value="{{ me.csrf }}"><input name="label" maxlength="40" required placeholder="예: Claude Code 노트북" aria-label="토큰 이름"><select name="days" aria-label="기간"><option value="90">90일</option><option value="30">30일</option><option value="365">365일</option></select><button class="go">만들기</button></form>
-<p class="dim">도구나 컴퓨터마다 하나씩 만들면 누가 무엇으로 올렸는지 남고, 하나만 끊을 수 있습니다.</p>
-<h2>내 토큰</h2><ul class="rows">{% for t in tokens %}<li>{{ t.label }} <span class="tag">{{ '쓰는 중' if t.live else '끊음' if t.revoked else '기간 끝남' }}</span><div class="dim">{{ t.created|when }} 만듦 · {{ t.expires|when }} 까지 · 마지막으로 쓴 때 {{ t.last_used|when or '없음' }}</div>
+<h2>토큰 만들기</h2><form class="bar" method="post"><input type="hidden" name="csrf" value="{{ me.csrf }}"><input name="label" maxlength="40" required placeholder="예: Claude Code 노트북" aria-label="토큰 이름"><select name="days" aria-label="기간"><option value="90">90일</option><option value="30">30일</option><option value="365">365일</option></select><select name="scope" aria-label="권한"><option value="write">읽고 올리기</option><option value="read">읽기만</option></select><button class="go">만들기</button></form>
+<p class="dim">도구나 컴퓨터마다 하나씩 만들면 누가 무엇으로 올렸는지 남고, 하나만 끊을 수 있습니다. <b>읽기만</b> 토큰은 찾고 읽기만 하고, 제안·인계 올리기와 가져가기는 못 합니다.</p>
+<h2>내 토큰</h2><ul class="rows">{% for t in tokens %}<li>{{ t.label }} <span class="tag">{{ '쓰는 중' if t.live else '끊음' if t.revoked else '기간 끝남' }}</span> <span class="tag">{{ SCOPES[t.scope] }}</span><div class="dim">{{ t.created|when }} 만듦 · {{ t.expires|when }} 까지 · 마지막으로 쓴 때 {{ t.last_used|when or '없음' }}</div>
 {% if t.live %}<form method="post"><input type="hidden" name="csrf" value="{{ me.csrf }}"><input type="hidden" name="revoke" value="{{ t.id }}"><button>끊기</button></form>{% endif %}</li>{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>{% endblock %}

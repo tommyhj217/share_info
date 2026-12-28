@@ -57,19 +57,19 @@ class Server:
 
     def person(self, name: str) -> "Person":
         link = re.search(r"http\S+/join/\S+", self.cmd("add", name))[0]
-        c = httpx.Client(base_url=self.url)
+        c = httpx.Client(timeout=30, base_url=self.url)
         assert c.post(link, data={"password": PW, "again": PW}).status_code == 303
         return Person(self, name)
 
     def stored(self) -> bytes:
         """저장 파일들에 든 것 전부 (WAL 포함)와 서버 로그."""
-        return b"".join(p.read_bytes() for p in (self.folder / "data").iterdir()) + self.log.read_bytes()
+        return b"".join(p.read_bytes() for p in (self.folder / "data").rglob("*") if p.is_file()) + self.log.read_bytes()
 
 
 class Person:
     def __init__(self, server: Server, name: str) -> None:
         self.server, self.name = server, name
-        self.web = httpx.Client(base_url=server.url)
+        self.web = httpx.Client(timeout=30, base_url=server.url)
         r = self.web.post("/login", data={"name": name, "password": PW})
         assert r.status_code == 303, r.text
         self.token = self.new_token("fake-cli")

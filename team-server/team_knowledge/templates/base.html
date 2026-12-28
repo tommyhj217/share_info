@@ -10,8 +10,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border:1p
 pre span{display:block;min-height:1.6em}.add{background:light-dark(#dcf5e5,#173d28)}.del{background:light-dark(#fbe2df,#4b211d)}
 input,select,button{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:light-dark(#fff,#22262c);color:inherit;max-width:100%}button{cursor:pointer}
 button.go{background:light-dark(#14653b,#1c7a48);border-color:transparent;color:#fff}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}.undo{display:inline;margin-left:10px}label{display:block;margin:10px 0}label input{display:block;width:100%;max-width:360px}
-.tag{border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-size:.85rem}.warn{border-left:4px solid light-dark(#b26a00,#e0a040);padding:6px 12px;background:var(--soft);margin:12px 0}
+.tag{border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-size:.85rem}.hid{border-color:var(--no);color:var(--no)}textarea{width:100%}.warn{border-left:4px solid light-dark(#b26a00,#e0a040);padding:6px 12px;background:var(--soft);margin:12px 0}
 </style></head><body>
-{% if me %}<header><nav><a href="/">확인할 것</a><a href="/k">지식</a><a href="/h">인계</a><a href="/changes">변경 기록</a><a href="/me">내 연결</a>
+{% if me %}<header><nav><a href="/">확인할 것</a><a href="/k">지식</a><a href="/h">인계</a><a href="/import">문서 가져오기</a><a href="/changes">변경 기록</a><a href="/me">내 연결</a>
 <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ me.csrf }}"><span class="dim">{{ me.name }}</span> <button>나가기</button></form></nav></header>{% endif %}
-<main>{% block main %}{% endblock %}</main></body></html>
+<main>{% if backup and backup.problem %}<div class="warn err">자동 백업이 안 되고 있습니다: {{ backup.problem }}. 마지막 성공은 {{ backup.last|when or '없음' }} 입니다. 서버 관리자에게 알려 주세요.</div>{% endif %}
+{% block main %}{% endblock %}</main></body></html>

@@ -16,6 +16,8 @@ def brief(r: sqlite3.Row) -> dict[str, Any]:
     out = {"id": f"H-{r['id']}", "project": r["project"], "summary": r["summary"], "status": STATUS[r["status"]], "by": r["author"], "posted": r["created"][:10]}
     if r["taker"]:
         out["claimed_by"] = r["taker"]
+    if r["sensitive"]:                                         # 사람에게만 나가는 줄. 에이전트에게는 이 인계가 아예 없다
+        out["sensitive"] = True
     return out
 
 
@@ -23,8 +25,8 @@ def whole(r: sqlite3.Row) -> dict[str, Any]:
     return {**brief(r), **{k: r[k] for k in FIELDS}, "masked": r["masked"]}
 
 
-def _row(db: sqlite3.Connection, hid: int) -> sqlite3.Row:
-    r = db.execute(_ROW + "WHERE h.id=?", (hid,)).fetchone()
+def _row(db: sqlite3.Connection, who: Actor, hid: int) -> sqlite3.Row:
+    r = db.execute(_ROW + "WHERE h.id=? AND (? OR h.sensitive=0)", (hid, who.person)).fetchone()
     if not r:
         raise Refused(f"H-{hid} 가 없습니다.")
     return r  # type: ignore[no-any-return]
@@ -47,16 +49,16 @@ def post(store: Store, who: Actor, summary: str, project: str = "", **parts: str
         hid = db.execute(f"INSERT INTO handovers({','.join(cols)},member,client,created,masked,status) VALUES({','.join('?' * len(cols))},?,?,?,?,'withdrawn')",
                          (*vals, who.member, who.client, stamp(), hits)).lastrowid
         assert hid
-        move(db, who, "post", "handover", hid, {"status": "open"}, before=EMPTY)
+        move(db, who, "post", "handover", hid, EMPTY, {"status": "open"})
         return {"id": f"H-{hid}", "changed": True, "masked": hits, "message": "인계를 올렸습니다. 한 사람만 가져갈 수 있습니다."
                 + (f" 비밀값이나 개인정보로 보이는 {hits}곳을 가리고 저장했습니다." if hits else "")}
 
 
-def listing(store: Store, status: str = "open", project: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
+def listing(store: Store, who: Actor, status: str = "open", project: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
     if status not in ("open", "claimed", "all"):
         raise Refused("status 는 open, claimed, all 중 하나입니다.")
     with store.read() as db:
-        rows = db.execute(_ROW + "WHERE h.status<>'withdrawn' AND (?='all' OR h.status=?) ORDER BY h.id DESC", (status, status)).fetchall()
+        rows = db.execute(_ROW + "WHERE h.status<>'withdrawn' AND (? OR h.sensitive=0) AND (?='all' OR h.status=?) ORDER BY h.id DESC", (who.person, status, status)).fetchall()
     rows = [r for r in rows if not project.strip() or name_key(r["project"]) == name_key(project)]
     limit, offset = max(1, min(limit, 50)), max(0, offset)
     out: dict[str, Any] = {"total": len(rows), "items": [brief(r) for r in rows[offset:offset + limit]]}
@@ -65,21 +67,30 @@ def listing(store: Store, status: str = "open", project: str = "", limit: int = 
     return out
 
 
-def read(store: Store, hid: int) -> dict[str, Any]:
+def read(store: Store, who: Actor, hid: int) -> dict[str, Any]:
     with store.read() as db:
-        return whole(_row(db, hid))
+        return whole(_row(db, who, hid))
+
+
+def alerts(store: Store) -> dict[int, list[dict[str, Any]]]:
+    """보이는 인계 가운데 민감한 글의 이름이 든 것. 사람이 보고 숨길지 정한다."""
+    from .knowledge import mentions
+    with store.read() as db:
+        rows = db.execute("SELECT * FROM handovers WHERE status<>'withdrawn' AND sensitive=0").fetchall()
+        got = {r["id"]: mentions(db, " ".join([r["project"], r["summary"], *(r[k] for k in FIELDS)])) for r in rows}
+    return {k: v for k, v in got.items() if v}
 
 
 def claim(store: Store, who: Actor, hid: int) -> dict[str, Any]:
     """먼저 온 한 사람만 가져간다. 같은 사람이 다시 부르면 같은 내용을 준다."""
     assert who.member
     with store.write() as db:
-        r = _row(db, hid)
+        r = _row(db, who, hid)
         if r["status"] == "withdrawn":
             raise Refused(f"H-{hid} 는 올린 것을 거둔 인계라 가져갈 수 없습니다.")
         if r["status"] == "claimed" and r["claimed_by"] != who.member:
             raise Refused(f"H-{hid} 는 이미 {r['taker']} 님이 가져갔습니다. 다른 인계를 고르거나 {r['taker']} 님과 이야기하세요.")
         if r["status"] == "open":
-            move(db, who, "claim", "handover", hid, {"status": "claimed", "claimed_by": who.member, "claimed_client": who.client, "claimed_at": stamp()})
-            return {**whole(_row(db, hid)), "message": "가져왔습니다. 이제 이 일은 이 사용자의 것입니다."}
+            move(db, who, "claim", "handover", hid, {k: r[k] for k in EMPTY}, {"status": "claimed", "claimed_by": who.member, "claimed_client": who.client, "claimed_at": stamp()})
+            return {**whole(_row(db, who, hid)), "message": "가져왔습니다. 이제 이 일은 이 사용자의 것입니다."}
         return {**whole(r), "message": "이미 이 사용자가 가져간 인계입니다."}

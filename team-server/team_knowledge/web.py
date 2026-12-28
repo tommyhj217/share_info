@@ -1,4 +1,4 @@
-"""사람이 쓰는 웹 화면. 승인 · 거절 · 되돌리기 · 토큰 만들기는 여기에만 있다.
+"""사람이 쓰는 웹 화면. 승인 · 거절 · 되돌리기 · 민감 표시 · 문서 가져오기 · 토큰 만들기는 여기에만 있다.
 
 로그인은 비밀번호로 만든 세션 쿠키만 본다. Authorization 머리말(MCP 토큰)은 읽지 않는다.
 글은 모두 글자 그대로 보여 준다(자동 이스케이프, 마크다운·HTML 해석 없음).
@@ -8,27 +8,32 @@ from __future__ import annotations
 import difflib
 import hmac
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException
+from starlette.formparsers import MultiPartParser
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import handover, knowledge, members, store as st
+from . import handover, importer, knowledge, members, store as st
+from .backup import KST, Daily
 from .store import Actor, Refused, Store
 
-KST = timezone(timedelta(hours=9))
 COOKIE = "tk_session"
 ACTIONS = {"propose": "제안 올림", "approve": "승인", "reject": "거절", "undo": "되돌림", "post": "인계 올림", "claim": "인계 가져감", "member_add": "사람 추가", "member_invite": "초대 링크 만듦",
-           "member_on": "사람 켬", "member_off": "사람 끔", "password_set": "비밀번호 정함", "token_issue": "토큰 만듦", "token_revoke": "토큰 끊음", "scrub": "남은 값 가림"}
+           "member_on": "사람 켬", "member_off": "사람 끔", "password_set": "비밀번호 정함", "token_issue": "토큰 만듦", "token_revoke": "토큰 끊음", "scrub": "남은 값 가림",
+           "hide": "에이전트에게 숨김", "unhide": "에이전트에게 다시 보임", "merge": "민감한 글로 옮김", "import": "문서 가져옴"}
+MultiPartParser.spool_max_size = importer.MOST_BYTES * 2       # 받은 파일이 가리기 전에 임시 파일로 디스크에 닿지 않게 메모리에만 둔다
 env = Environment(loader=FileSystemLoader(Path(__file__).with_name("templates")), autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
 env.filters["when"] = lambda s: datetime.fromisoformat(s).astimezone(KST).strftime("%Y-%m-%d %H:%M") if s else ""
-env.globals.update(ACTIONS=ACTIONS, FIELDS=handover.FIELDS, STATUS=handover.STATUS)
+env.globals.update(ACTIONS=ACTIONS, FIELDS=handover.FIELDS, STATUS=handover.STATUS, SCOPES=members.SCOPES, leftovers=importer.leftovers, CLIENT=importer.CLIENT)
 
 
 def _text(r: dict[str, Any]) -> list[str]:
@@ -46,12 +51,12 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, str]]:
     return out
 
 
-def routes(store: Store, base_url: str) -> list[Route]:
+def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     secure = base_url.startswith("https://")
     View = Callable[[Request, members.Session, dict[str, str]], Response]
 
     def show(page: str, /, me: members.Session | None = None, status: int = 200, **data: Any) -> Response:
-        return HTMLResponse(env.get_template(page).render(me=me, error=data.pop("error", ""), base_url=base_url, **data), status)
+        return HTMLResponse(env.get_template(page).render(me=me, error=data.pop("error", ""), base_url=base_url, backup=daily.status() if me else None, **data), status)
 
     def same_origin(req: Request) -> bool:
         origin = req.headers.get("origin")
@@ -64,7 +69,16 @@ def routes(store: Store, base_url: str) -> list[Route]:
             if not me:
                 back = quote(req.url.path, safe="/") if req.method == "GET" else "/"
                 return RedirectResponse(f"/login?next={back}", 303) if req.method == "GET" else PlainTextResponse("로그인이 필요합니다.", 401)
-            form = {k: v for k, v in (await req.form()).items() if isinstance(v, str)} if req.method == "POST" else {}
+            form, files = {}, []
+            if req.method == "POST":
+                try:
+                    got = await req.form(max_files=importer.MOST_FILES if req.url.path == "/import" else 0, max_fields=importer.MOST_FILES + 20)
+                except HTTPException:
+                    return show("message.html", me, 413, text=f"한 번에 {importer.MOST_FILES}개까지 가져올 수 있습니다. 폴더를 나눠서 다시 골라 주세요.")
+                form = {k: v for k, v in got.items() if isinstance(v, str)}
+                form["picked"] = ",".join(str(v) for v in got.getlist("pick"))
+                files = [(f.filename or "", await f.read()) for f in got.getlist("files") if isinstance(f, UploadFile) and f.filename]
+            req.state.files = files
             if req.method == "POST" and not (same_origin(req) and hmac.compare_digest(form.get("csrf", "").encode(), me.csrf.encode())):
                 return PlainTextResponse("이 화면에서 보낸 요청이 아닙니다. 새로 고친 뒤 다시 해 주세요.", 403)
             try:
@@ -119,32 +133,60 @@ def routes(store: Store, base_url: str) -> list[Route]:
 
     # ---- 지식
     def home(req: Request, me: members.Session, form: dict[str, str]) -> Response:
-        return show("home.html", me, items=knowledge.waiting(store), handovers=handover.listing(store)["items"])
+        return show("home.html", me, items=knowledge.waiting(store), handovers=handover.listing(store, st.Actor(me.member, "web"))["items"], alerts=handover.alerts(store))
 
     def k_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         q, off = req.query_params.get("q", "")[:300], req.query_params.get("offset", "0")
-        got = knowledge.search(store, q, include_proposals=True, limit=50, offset=int(off) if off.isdigit() and len(off) < 9 else 0)
+        got = knowledge.search(store, web(me), q, include_proposals=True, limit=50, offset=int(off) if off.isdigit() and len(off) < 9 else 0)
         return show("knowledge.html", me, q=q, got=got)
 
     def k_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
-        p = knowledge.page(store, req.path_params["id"])
+        p = knowledge.page(store, web(me), req.path_params["id"])
         changed = diff(p["confirmed"], p["proposed"]) if p["confirmed"] and p["proposed"] else None
         return show("entry.html", me, p=p, diff=changed, log=st.changes(store, "entry", p["id"]))
 
     def k_decide(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         eid, do = req.path_params["id"], form.get("do", "")
-        if do not in ("approve", "reject") or not form.get("revision", "").isdigit():
+        if do in ("hide", "unhide"):
+            knowledge.hide(store, web(me), "entry", eid, do == "hide")
+            return RedirectResponse(f"/k/{eid}", 303)
+        if do not in ("approve", "reject", "merge") or not form.get("revision", "").isdigit():
             raise Refused("승인인지 거절인지 알 수 없습니다.")
+        if do == "merge":
+            return RedirectResponse(f"/k/{knowledge.merge(store, web(me), eid, int(form['revision']))}", 303)
         knowledge.decide(store, web(me), eid, int(form["revision"]), do == "approve", form.get("reason", ""))
         return RedirectResponse(f"/k/{eid}", 303)
 
     # ---- 인계
     def h_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
-        return show("handovers.html", me, items=handover.listing(store, "all", limit=50)["items"])
+        return show("handovers.html", me, items=handover.listing(store, web(me), "all", limit=50)["items"], alerts=handover.alerts(store))
 
     def h_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         hid = req.path_params["id"]
-        return show("handover.html", me, h=handover.read(store, hid), log=st.changes(store, "handover", hid))
+        return show("handover.html", me, h=handover.read(store, web(me), hid), hid=hid, mentions=handover.alerts(store).get(hid, []), log=st.changes(store, "handover", hid))
+
+    def h_mark(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        hid = req.path_params["id"]
+        knowledge.hide(store, web(me), "handover", hid, form.get("do") == "hide")
+        return RedirectResponse(f"/h/{hid}", 303)
+
+    # ---- 문서 가져오기
+    def bring(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        if req.method == "GET":
+            return show("import.html", me, past=importer.past(store))
+        key, plan = importer.preview(store, web(me), form.get("scope", ""), form.get("name", ""), req.state.files)
+        return show("preview.html", me, key=key, plan=plan, GO=importer.GO)
+
+    def bring_go(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        picked = {int(x) for x in form["picked"].split(",") if x.isdigit()}
+        return RedirectResponse(f"/import/{importer.apply(store, web(me), form.get('key', ''), picked)}", 303)
+
+    def bring_one(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        said = ""
+        if req.method == "POST":
+            done, left = importer.undo(store, web(me), req.path_params["id"])
+            said = f"{done}건을 되돌렸습니다." + (f" 이미 처리했거나 그 뒤에 바뀐 {left}건은 그대로 두었습니다. 필요하면 글마다 되돌려 주세요." if left else "")
+        return show("imported.html", me, i=importer.one(store, req.path_params["id"]), said=said)
 
     # ---- 변경 기록 · 내 연결
     def changes(req: Request, me: members.Session, form: dict[str, str]) -> Response:
@@ -162,7 +204,7 @@ def routes(store: Store, base_url: str) -> list[Route]:
                 members.revoke(store, me.member, int(form["revoke"]))
                 return RedirectResponse("/me", 303)
             label = form.get("label", "")
-            new = members.issue(store, me.member, label, int(form["days"]) if form.get("days", "").isdigit() else 90)
+            new = members.issue(store, me.member, label, int(form["days"]) if form.get("days", "").isdigit() else 90, form.get("scope", "write"))
         return show("me.html", me, new=new, tokens=members.tokens(store, me.member))
 
     def health(req: Request) -> Response:
@@ -174,5 +216,7 @@ def routes(store: Store, base_url: str) -> list[Route]:
         Route("/healthz", health), Route("/login", login, methods=["GET", "POST"]), Route("/join/{secret}", join, methods=["GET", "POST"]),
         Route("/logout", person(logout), methods=["POST"]), Route("/", person(home)), Route("/k", person(k_list)), Route("/k/{id:int}", person(k_page)),
         Route("/k/{id:int}/decide", person(k_decide), methods=["POST"]), Route("/h", person(h_list)), Route("/h/{id:int}", person(h_page)),
+        Route("/h/{id:int}/mark", person(h_mark), methods=["POST"]),
+        Route("/import", person(bring), methods=["GET", "POST"]), Route("/import/go", person(bring_go), methods=["POST"]), Route("/import/{id:int}", person(bring_one), methods=["GET", "POST"]),
         Route("/changes", person(changes)), Route("/changes/{seq:int}/undo", person(undo), methods=["POST"]), Route("/me", person(mine), methods=["GET", "POST"]),
     ]

@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block main %}<h1>가져온 문서 {{ i.rows|length }}건</h1>{% if said %}<div class="warn">{{ said }}</div>{% endif %}
+<p class="dim">{{ i.created|when }} · {{ i.who }} · {{ i.place }}</p>
+<ul class="rows">{% for r in i.rows %}<li><a href="/k/{{ r.id }}">{{ r.topic }}</a> <span class="tag">{{ '확인 기다림' if r.n == r.proposed else '확정' if r.n == r.confirmed else '지금은 쓰지 않음' }}</span><div>{{ r.summary }}</div><div class="dim">{{ r.source }}</div></li>{% endfor %}</ul>
+{% if i.undoable %}<form class="bar" method="post"><input type="hidden" name="csrf" value="{{ me.csrf }}"><button>아직 확인 안 한 {{ i.undoable }}건 되돌리기</button><span class="dim">이미 승인하거나 거절한 글은 그대로 둡니다.</span></form>{% endif %}{% endblock %}
