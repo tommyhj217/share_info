@@ -456,6 +456,8 @@ def known(prj: Project) -> list[dict[str, Any]]:
 
 def line(d: dict[str, Any]) -> str:
     files = d.get("files") or []
+    if d.get("kind") == "fact":
+        return f"- {d['id']} (나만 보임) {d['topic']}: {clip(d['decision'], 300)} ({d['decided']})"
     out = f"- {d['id']} ({d['state']}{', 나만 보임' if d.get('scope') else ''}) {d['topic']}: {clip(d['decision'], 200)}. 이유 {clip(d['why'], 260)}"
     if d.get("rejected"):
         out += ". 고르지 않은 것: " + "; ".join(clip(x, 140) for x in d["rejected"][:3])
@@ -471,9 +473,12 @@ def _shown(prj: Project, sid: str) -> set[str]:
 
 
 def at_start(prj: Project, sid: str, most: int = 8, room: int = 2400) -> str:
-    ds = known(prj)
+    ds, facts = [d for d in known(prj) if d.get("kind") != "fact"], [d for d in known(prj) if d.get("kind") == "fact"]
+    told = "\n## 이 프로젝트에 대해 사용자가 전에 말한 지식 [팀 서버]\n" + HEAD + "\n" + "\n".join(map(line, facts[:6])) + (f"\n- 그 밖에 {len(facts) - 6}개. 찾기: `{cli_name()} decisions 낱말`" if len(facts) > 6 else "") + "\n" if facts else ""
     if not ds:
-        return ""
+        if facts:
+            prj.log("shown", {"ids": [d["id"] for d in facts[:6]]}, session=sid)
+        return told
     recent: set[str] = set()
     for e in prj.all("SELECT data FROM events WHERE kind='edit' ORDER BY n DESC LIMIT 60"):
         recent.update(f.casefold() for f in json.loads(e["data"]).get("files") or [])
@@ -489,7 +494,7 @@ def at_start(prj: Project, sid: str, most: int = 8, room: int = 2400) -> str:
         ids.append(ds[i]["id"])
     prj.log("shown", {"ids": ids}, session=sid)
     more = f"\n- 그 밖에 {len(ds) - len(ids)}개. 찾기: `{cli_name()} decisions 낱말`" if len(ds) > len(ids) else ""
-    return f"\n## 이 프로젝트에서 전에 정한 것 [팀 서버]\n{HEAD} [말한 것]=사람이 직접 한 말, [동의함]=AI 의 제안에 사람이 동의함, [AI 추정]=사람이 확인하지 않은 추정.\n" + "\n".join(out) + more + "\n"
+    return f"\n## 이 프로젝트에서 전에 정한 것 [팀 서버]\n{HEAD} [말한 것]=사람이 직접 한 말, [동의함]=AI 의 제안에 사람이 동의함, [AI 추정]=사람이 확인하지 않은 추정.\n" + "\n".join(out) + more + "\n" + told
 
 
 def for_files(prj: Project, sid: str, files: list[str], each: int = 3, most: int = 15) -> str:

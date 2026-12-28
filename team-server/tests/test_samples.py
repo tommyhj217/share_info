@@ -11,7 +11,7 @@ NAMES = [c["name"] for c in samples.load()]
 
 def good(text):
     """대화의 글만 보고 바르게 뽑은 답을 만든다. 기대값은 보지 않는다."""
-    talk, out = rows(text), []
+    talk, out, facts = rows(text), [], []
     have = re.findall(r"^(D-\d+) \((.*?)\) (.*?)(?: / 이유: .*)?$", text.split("\n\n기록:\n")[0], re.M) if "\n\n기록:\n" in text else []
     for n, who, body in talk:
         before = next((b for m, _, b in reversed(talk) if m < n), "")
@@ -21,7 +21,8 @@ def good(text):
             continue
         if body == "응":
             m = re.match(r"(.+?)(?:할까요|바꿀까요)\? 이유는 (.+?)입니다", before)
-            out.append(decision(topic="저장", what=m[1] + "한다", lines=[n - 1], agreed_line=n, why=m[2], why_quote=m[2]))
+            if m:
+                out.append(decision(topic="저장", what=m[1] + "한다", lines=[n - 1], agreed_line=n, why=m[2], why_quote=m[2]))
             continue
         for s in [x.strip() for x in re.split(r"[.](?![a-z])", body) if x.strip()]:
             if m := re.match(r"(?:(.*?) 정한 |(.*?)한 )?이유는 (.+?)(?:이기도 해|야)?$", s):
@@ -31,6 +32,11 @@ def good(text):
                 elif have:
                     old = next((h for h in have if about and h[1][:2] in about), have[0])
                     out.append(decision(topic=old[1], what=old[2], lines=[n], of=old[0], why=m[3], why_quote=m[3]))
+            elif re.search(r"(?:나와|해|돼|있어)$", s) and not s.startswith("지금은"):
+                old = next((h for h in have if "표" in s and "표" in h[2]), None)
+                of = old[0] if old else "#1" if facts else ""
+                text2 = re.sub(r"\S+이 아니라 ", "", s)
+                facts.append({"topic": s.split()[1], "text": text2, "said_quote": s, "of": of})
             elif s.endswith("자"):
                 m = re.match(r"(.*니까) (.*)", s)
                 what, why = (m[2], m[1]) if m else (s, "")
@@ -41,7 +47,7 @@ def good(text):
         m = next((m for _, w, b in talk if w == "AI" and (m := re.search(r"json 은 (.+?없어서)", b))), None)
         if m and not d["why"] and not d["of"]:
             d |= {"why": m[1], "why_quote": m[1]}
-    return {**auto(""), "goal": {"text": "", "lines": []}, "decisions": out}
+    return {**auto(""), "goal": {"text": "", "lines": []}, "decisions": out, "facts": facts}
 
 
 @pytest.fixture
@@ -68,9 +74,20 @@ def test_a_worse_answer_is_told_apart(azure, capsys):
         assert samples.main([]) == 1
         return re.findall(r"^다름  (.*?): [^:]*$", capsys.readouterr().out, re.M)
     assert len(wrong(lambda d: [{**d, "why": "", "why_quote": ""}])) >= 15
-    assert len(wrong(lambda d: [])) == len(NAMES)
+    assert len(wrong(lambda d: [])) == sum(bool(c["expect"]["decisions"]) for c in samples.load())
     lost = wrong(lambda d: [{**d, "of": ""}])
     assert {"나중 이유: 며칠 뒤 다른 세션"} <= set(lost)
+
+
+def test_worse_knowledge_is_told_apart(azure, capsys):
+    """AI 의 말과 한 번의 지시까지 지식으로 적거나, 고쳐 말한 것을 알아보지 못한 답."""
+    def every(text):
+        return {**good(text), "facts": [{"topic": "FAKE", "text": b[:80], "said_quote": b, "of": ""} for _, _, b in rows(text)]}
+    azure.reply = every
+    assert samples.main(["지식: 쌓지"]) == 0                                                  # 코드가 모두 걸러 낸다
+    azure.reply = lambda t: {**good(t), "facts": []}
+    capsys.readouterr()
+    assert samples.main(["지식:"]) == 1 and capsys.readouterr().out.count("지식이 1개여야 하는데 0개") == sum(bool(c["expect"].get("knowledge")) for c in samples.load())
 
 
 def test_stops_when_azure_is_not_there(azure, monkeypatch, capsys):

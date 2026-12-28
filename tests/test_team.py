@@ -408,6 +408,17 @@ def test_what_i_said_before_stays_when_the_decision_changes(on, srv):
     assert got.index("JSON 으로 하자") < got.index("YAML 로 바꾸자") and got.count("정한 것") == 2
 
 
+def test_what_i_told_is_shown_at_start(on, srv):
+    srv.items = [{"id": "D-9", "kind": "fact", "topic": "표", "decision": "[말한 것] 이 표는 월요일에 새로 나와", "why": "", "state": "확인 전", "files": [], "decided": "2026-12-28", "scope": "나만 보임"}]
+    team.sync()
+    got = given(Talk(on)("SessionStart"))
+    assert "사용자가 전에 말한 지식" in got and "월요일에 새로 나와" in got and "이유" not in got.split("전에 말한 지식")[1]
+    srv.items.append(item(7))
+    team.sync()
+    got = given(Talk(on, "s2")("SessionStart"))
+    assert "전에 정한 것" in got and "D-7" in got and "월요일에 새로 나와" in got and "월요일" in team.decisions(on, "표")
+
+
 # ---- 켜기와 연결
 def test_waiting_sessions_survive_a_new_address_of_the_same_server(on, srv, home):
     """HTTP 로 시험하다가 HTTPS 로 바꾼 때."""

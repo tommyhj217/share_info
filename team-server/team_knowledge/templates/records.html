@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "why.html" import row %}{% block title %}내 기록{% endblock %}{% block main %}<h1>{{ '내 기록' if mine else '팀에 공유된 세션 요약' }}</h1>
+{% extends "base.html" %}{% from "why.html" import row, fact %}{% block title %}내 기록{% endblock %}{% block main %}<h1>{{ '내 기록' if mine else '팀에 공유된 세션 요약' }}</h1>
 <p class="dim">{% if mine %}내 PC 에서 자동으로 모인 것입니다. 공유하기 전에는 나만 봅니다. 대화와 명령은 PC 에만 있습니다. · <a href="/r?team=1">팀에 공유된 요약 보기</a>{% else %}<a href="/r">내 기록 보기</a>{% endif %}</p>
 {% set csrf %}<input type="hidden" name="csrf" value="{{ me.csrf }}">{% endset %}
 {% if mine and http_alone %}<div class="warn">서버 주소가 HTTP 라 PC 에서 서버까지 암호화되지 않습니다. 혼자 시험할 때만 쓰고, 두 번째 사람을 넣기 전에 HTTPS 로 바꿔 주세요. 둘 이상이면 세션을 받지 않습니다.</div>{% endif %}
@@ -14,5 +14,6 @@
 <div class="dim">{{ r.author }} · {{ r.tool }} · {{ r.started|when }}{% if r.cut %} · 갑자기 끊긴 세션{% endif %}{% if r.partial %} · 길어서 일부만 요약함{% endif %}{% if r.dropped %} · 근거를 못 찾아 뺀 것 {{ r.dropped }}건{% endif %}</div>
 {% for name, xs in (('한 일', r.done), ('실패', r.failed), ('남은 일', r.remaining)) %}{% if xs %}<div>{{ name }}</div><ul>{% for x in xs %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}{% endfor %}{% else %}<span class="dim">요약을 지운 세션 · {{ r.started|when }}</span>{% endif %}
 {% if r.decisions %}<ul class="rows">{% for d in r.decisions %}<li>{% if mine %}<input type="checkbox" name="pick" value="d{{ d.did }}" aria-label="{{ d.id }} 고르기">{% endif %}{{ row(d) }}</li>{% endfor %}</ul>{% endif %}
-{% if r.changed %}<div>이 세션에서 바꾸거나 이유를 더한 결정</div><ul class="rows">{% for d in r.changed %}<li>{{ row(d) }}</li>{% endfor %}</ul>{% endif %}</li>{% else %}<li class="dim">아직 없습니다.</li>{% endfor %}</ul>{% if mine %}</form>{% endif %}
+{% if r.changed %}<div>이 세션에서 바꾸거나 이유를 더한 것</div><ul class="rows">{% for d in r.changed %}<li>{{ fact(d) if d.kind == 'fact' else row(d) }}</li>{% endfor %}</ul>{% endif %}
+{% if r.facts %}<div>이 세션에서 말한 지식</div><ul class="rows">{% for d in r.facts %}<li>{{ fact(d) }}</li>{% endfor %}</ul>{% endif %}</li>{% else %}<li class="dim">아직 없습니다.</li>{% endfor %}</ul>{% if mine %}</form>{% endif %}
 {% if items|length == 50 %}<p><a href="/r?before={{ items[-1].id }}{{ '' if mine else '&team=1' }}">더 보기</a></p>{% endif %}{% endblock %}

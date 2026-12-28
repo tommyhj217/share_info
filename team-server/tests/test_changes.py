@@ -46,7 +46,7 @@ def test_a_later_change_goes_into_the_same_decision(team, fake):
     assert [(d["id"], d["changed"]) for d in got["decisions"]] == [(did, True)] and a.call("decision_search")["total"] == 1
     assert look(a, did) == (f"[말한 것] {Y}", "[말한 것] 설명을 적을 수 있어서", "확인 전", [(f"[말한 것] {J}", f"[말한 것] {WHY}")])
     page = a.web.get(f"/d/{did}").text
-    assert "내용과 이유의 이력" in page and J in page and "내 말로 바꿈" in page and "바꾸거나 이유를 더한 결정" in a.web.get("/r").text
+    assert "내용과 이유의 이력" in page and J in page and "내 말로 바꿈" in page and "바꾸거나 이유를 더한 것" in a.web.get("/r").text
     say(fake, a, Y, what=Y, said_quote=Y, of=f"D-{did}")                                        # 같은 말을 또 해도 이력이 늘지 않고 이유도 남는다
     assert look(a, did)[1] == "[말한 것] 설명을 적을 수 있어서" and len(look(a, did)[3]) == 1
     seq = re.search(r"/changes/(\d+)/undo", a.web.get("/changes").text)[1]

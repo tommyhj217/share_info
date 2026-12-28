@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% from "history.html" import history %}{% block title %}{{ p.topic }}{% endblock %}{% block main %}
-{% macro facts(r) %}<p>{{ r.summary }}</p><p class="dim">{{ r.n }}판 · {{ r.author }}{{ '의 문서 가져오기' if r.import else '의 에이전트 (' ~ r.client ~ ')' }} · {{ r.created|when }}{% if r.tags %} · 태그 {{ r.tags }}{% endif %}<br>근거: {{ r.source or '적지 않음' }}</p>{% endmacro %}
+{% macro facts(r) %}<p>{{ r.summary }}</p><p class="dim">{{ r.n }}판 · {{ r.author }}{{ '의 문서 가져오기' if r.import else '의 에이전트 (' ~ r.client ~ ')' if r.client else ' (웹에서 올림)' }} · {{ r.created|when }}{% if r.tags %} · 태그 {{ r.tags }}{% endif %}<br>근거: {{ r.source or '적지 않음' }}</p>{% endmacro %}
 <h1>{{ p.topic }}</h1><p><span class="tag">{{ p.where }}</span> <span class="dim">K-{{ p.id }}</span>{% if p.sensitive %} <span class="tag hid">민감: 에이전트에게 없는 글로 보임</span>{% endif %}</p>
 {% if p.proposed %}<h2>확인을 기다리는 {{ '고침' if p.confirmed else '새 글' }}</h2>{{ facts(p.proposed) }}
 {% if p.proposed.masked %}<div class="warn">비밀값이나 개인정보로 보이는 {{ p.proposed.masked }}곳을 가렸습니다. 내용이 맞는지 봐 주세요.</div>{% endif %}

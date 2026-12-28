@@ -102,10 +102,11 @@ def take(store: Store, who: Actor, p: SessionIn) -> dict[str, Any]:
         raise Refused("보낸 범위가 맞지 않거나 너무 큽니다.")
     lines = [summarize.Line(x.who, clean(x.text)[0], _time(x.t or p.ended), x.k) for x in p.lines]      # PC 가 가렸어도 Azure 로 보내기 전에 한 번 더
     files = [f for f in dict.fromkeys(clean(x)[0] for x in p.files) if len(f) <= 300 and not re.match(r"[/\\~]|[A-Za-z]:", f) and ".." not in f.split("/")]
-    got: dict[str, Any] = {"goal": "", "done": [], "failed": [], "remaining": [], "decisions": [], "changes": [], "unplaced": [], "dropped": 0}
+    got: dict[str, Any] = {"goal": "", "done": [], "failed": [], "remaining": [], "decisions": [], "changes": [], "unplaced": [], "facts": [], "fact_changes": [], "dropped": 0}
     have = decisions.own(store, who, p.project, p.session)
     if any(x.who in "UPA" for x in lines):
-        got = summarize.session(lines, files, decisions.nearest(have, " ".join(x.text for x in lines if x.who in "UPA")))
+        said = " ".join(x.text for x in lines if x.who in "UPA")
+        got = summarize.session(lines, files, decisions.nearest(have, said), decisions.nearest(decisions.own(store, who, p.project, p.session, "fact"), said))
     direct = []
     for x in p.said:
         topic, what = text_field("주제", x.topic, 80, one_line=True)[0], " ".join(clean(x.what)[0].split())[:300]

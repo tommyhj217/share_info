@@ -31,7 +31,7 @@ ACTIONS = {"propose": "제안 올림", "approve": "승인", "reject": "거절", 
            "member_on": "사람 켬", "member_off": "사람 끔", "password_set": "비밀번호 정함", "token_issue": "토큰 만듦", "token_revoke": "토큰 끊음", "scrub": "남은 값 가림",
            "hide": "에이전트에게 숨김", "unhide": "에이전트에게 다시 보임", "merge": "민감한 글로 옮김", "import": "문서 가져옴",
            "collect": "자동으로 모음", "share": "팀에 공유", "unshare": "공유 거둠", "discard": "글을 지움", "confirm": "결정을 확정", "wrong": "틀린 결정으로 표시", "reopen": "확인 전으로 돌림",
-           "why": "이유를 적음", "revise": "내 말로 바꿈", "why_said": "내 말로 이유를 더함", "replace": "결정이 바뀜", "pair_same": "같은 결정으로 묶음", "pair_different": "다른 결정으로 둠", "auto_share": "자동 공유 바꿈", "repo_add": "프로젝트 등록", "field_set": "분야 정함",
+           "why": "이유를 적음", "revise": "내 말로 바꿈", "why_said": "내 말로 이유를 더함", "lift": "팀 지식으로 올림", "replace": "결정이 바뀜", "pair_same": "같은 결정으로 묶음", "pair_different": "다른 결정으로 둠", "auto_share": "자동 공유 바꿈", "repo_add": "프로젝트 등록", "field_set": "분야 정함",
            "task_propose": "할 일 제안", "task_add": "할 일 만듦", "task_edit": "할 일 고침", "task_accept": "제안을 받아들임", "task_refuse": "제안을 받지 않음", "task_state": "상태 바꿈", "assign": "담당자 바꿈", "offer": "맡김",
            "accept": "맡은 일을 받음", "give_back": "맡은 일을 돌려줌", "take": "담당자가 바뀜", "report": "보고", "link": "할 일과 이음", "memo_add": "메모 적음", "memo_drop": "메모 지움", "memo_task": "메모를 할 일로 옮김"}
 MultiPartParser.spool_max_size = importer.MOST_BYTES * 2       # 받은 파일이 가리기 전에 임시 파일로 디스크에 닿지 않게 메모리에만 둔다
@@ -201,7 +201,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     def k_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         q, off = req.query_params.get("q", "")[:300], req.query_params.get("offset", "0")
         got = knowledge.search(store, web(me), q, include_proposals=True, limit=50, offset=int(off) if off.isdigit() and len(off) < 9 else 0)
-        return show("knowledge.html", me, q=q, got=got)
+        return show("knowledge.html", me, q=q, got=got, facts=decisions.facts(store, web(me), q) if off == "0" else [])
 
     def k_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         p = knowledge.page(store, web(me), req.path_params["id"])
@@ -234,6 +234,8 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
         did, do = req.path_params["id"], form.get("do", "")
         if do in ("share", "unshare"):
             decisions.share(store, web(me), "decision", [did], do == "share")
+        elif do in ("lift", "lift_common"):
+            return RedirectResponse(f"/k/{decisions.lift(store, web(me), did, do == 'lift_common')}", 303)
         elif do == "why":
             decisions.set_why(store, web(me), did, form.get("why", ""))
         elif do == "discard":
