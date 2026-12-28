@@ -172,6 +172,26 @@ def test_one_finds_why_the_other_decided(server, pair):
     assert "SQLite" not in b.cli("decisions")
 
 
+def test_a_failure_one_shared_is_seen_by_the_other_who_opens_the_file(server, pair):
+    a, b = pair
+    a.hook("SessionStart", source="startup")
+    a.hook("UserPromptSubmit", prompt="합계를 고쳐 줘")
+    a.edit("app.py")
+    a.hook("PostToolUse", tool_name="Bash", tool_input={"command": "share-info start 합계"}, tool_response={"stdout": a.cli("start", "FAKE 합계 고치기")})
+    a.cli("note", "T-1", "--failed", "반올림으로 맞추기. 까닭: 합계가 1원 어긋남", "--file", "app.py")
+    a.hook("SessionEnd", reason="other")
+    d = a.wait(lambda: "반올림" in (x := a.web("/r")) and pick(x))[1]
+    b.cli("sync")
+    assert "반올림" not in b.read("app.py", "early")
+    a.post("/r/do", do="share", pick=d)
+    b.cli("sync")
+    got = b.read("app.py", "work")
+    assert f"D-{d[1:]} (확인 전) 안 됨: 반올림으로 맞추기. 까닭: 합계가 1원 어긋남. 근거: 작업 메모에 적힘 (파일: app.py, FAKE-A," in got and "반올림" not in b.edit("app.py", "work")
+    b.post(f"/d/{d[1:]}/do", do="rejected")                      # 이제 된다고 했다
+    b.cli("sync")
+    assert "반올림" not in b.read("app.py", "later")
+
+
 def test_a_session_that_died_is_collected_by_the_next_one(server, pair):
     a, _ = pair
     a.hook("UserPromptSubmit", "dead-bash", prompt="화면은 HTML 로 하자")

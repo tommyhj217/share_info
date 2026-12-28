@@ -21,7 +21,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 7
+VERSION = 8
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -100,6 +100,13 @@ CREATE TABLE ai_calls(id INTEGER PRIMARY KEY, at TEXT NOT NULL, member INTEGER R
 CREATE INDEX ai_calls_at ON ai_calls(at);
 CREATE TRIGGER ai_calls_keep BEFORE UPDATE ON ai_calls BEGIN SELECT RAISE(ABORT, 'append only'); END;
 CREATE TRIGGER ai_calls_stay BEFORE DELETE ON ai_calls BEGIN SELECT RAISE(ABORT, 'append only'); END;
+""", 8: """
+ALTER TABLE decisions ADD COLUMN sort TEXT NOT NULL DEFAULT 'decision' CHECK(sort IN ('decision','fact','tried'));
+UPDATE decisions SET sort=kind;
+ALTER TABLE decisions DROP COLUMN kind;
+ALTER TABLE decisions RENAME COLUMN sort TO kind;
+ALTER TABLE decisions ADD COLUMN proof TEXT NOT NULL DEFAULT '' CHECK(proof IN ('','check','said','note','ai'));
+ALTER TABLE sharing ADD COLUMN tried INTEGER NOT NULL DEFAULT 0;
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",

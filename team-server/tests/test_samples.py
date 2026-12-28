@@ -47,7 +47,9 @@ def good(text):
         m = next((m for _, w, b in talk if w == "AI" and (m := re.search(r"json 은 (.+?없어서)", b))), None)
         if m and not d["why"] and not d["of"]:
             d |= {"why": m[1], "why_quote": m[1]}
-    return {**auto(""), "goal": {"text": "", "lines": []}, "decisions": out, "facts": facts}
+    failed = [{"what": "반올림으로 맞추려 했지만", "why": "합계가 1원 어긋나", "lines": [n - 1, n], "files": ["convert.py"]} for n, w, b in talk if w == "AI" and "그만두었" in b]
+    failed += [{"what": "캐시를 넣어 봤는데", "why": "더 느려져서", "lines": [n], "files": ["load.py"]} for n, w, b in talk if w == "사용자" and "넣어 봤는데" in b]
+    return {**auto(""), "failed": failed, "goal": {"text": "", "lines": []}, "decisions": out, "facts": facts}
 
 
 @pytest.fixture
@@ -74,7 +76,7 @@ def test_a_worse_answer_is_told_apart(azure, capsys):
         assert samples.main([]) == 1
         return re.findall(r"^다름  (.*?): [^:]*$", capsys.readouterr().out, re.M)
     assert len(wrong(lambda d: [{**d, "why": "", "why_quote": ""}])) >= 15
-    assert len(wrong(lambda d: [])) == sum(bool(c["expect"]["decisions"]) for c in samples.load())
+    assert len(wrong(lambda d: [])) == sum(bool(c["expect"].get("decisions")) for c in samples.load())
     lost = wrong(lambda d: [{**d, "of": ""}])
     assert {"나중 이유: 며칠 뒤 다른 세션"} <= set(lost)
 
@@ -88,6 +90,13 @@ def test_worse_knowledge_is_told_apart(azure, capsys):
     azure.reply = lambda t: {**good(t), "facts": []}
     capsys.readouterr()
     assert samples.main(["지식:"]) == 1 and capsys.readouterr().out.count("지식이 1개여야 하는데 0개") == sum(bool(c["expect"].get("knowledge")) for c in samples.load())
+
+
+def test_a_missed_or_made_up_failure_is_told_apart(azure, capsys):
+    azure.reply = lambda t: {**good(t), "failed": []}
+    assert samples.main(["안 된 것:"]) == 1 and capsys.readouterr().out.count("안 된 것이 1개여야 하는데 0개") == 2
+    azure.reply = lambda t: {**good(t), "failed": [{"what": "확인 pytest", "why": "", "lines": [3], "files": ["total.py"]}]}
+    assert samples.main(["쌓지 않기: 고쳐서"]) == 1 and "0개여야 하는데 1개" in capsys.readouterr().out
 
 
 def test_stops_when_azure_is_not_there(azure, monkeypatch, capsys):

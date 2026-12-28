@@ -139,7 +139,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--session", default="", help="preview 에서 볼 세션 번호의 일부")
     a = add("sync", "끝난 세션을 지금 보내고 팀의 결정을 새로 받기 (평소에는 저절로)")
     a.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
-    a = add("decisions", "팀 서버에서 받아 둔 이 프로젝트의 결정 찾기. D-n 이면 자세히")
+    a = add("decisions", "팀 서버에서 받아 둔 이 프로젝트의 결정과 안 된 시도 찾기. D-n 이면 자세히")
     a.add_argument("words", nargs="*")
     a = add("digest", "긴 이력을 팀 서버의 Azure 모델로 요약 (선택)")
     a.add_argument("task")

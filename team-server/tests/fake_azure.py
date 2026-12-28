@@ -5,6 +5,7 @@
 받은 글에서 정해진 말투만 찾아 답한다. 실제 모델이 결정을 잘 뽑는지는 이것으로 알 수 없다.
     사용자: "X 로 하자. 이유는 Y"  →  말한 결정과 이유
     AI: "X 로 할까요? 이유는 Y"  다음에 사용자: "응"  →  동의한 결정
+    메모: "해 봤지만 안 됨: X. 까닭: Y (파일: a.py)"  →  안 된 시도
 """
 from __future__ import annotations
 
@@ -45,7 +46,8 @@ def auto(text: str) -> dict[str, Any]:
         before = (n, who, body)
     first = next(((n, b) for n, w, b in got if w == "사용자"), (1, ""))
     item = lambda n, b: {"text": b[:200], "lines": [n]}  # noqa: E731
-    return {"goal": item(first[0], first[1][:12]), "done": [item(n, b) for n, w, b in got if w == "기록" and "고침" in b][:3], "failed": [item(n, b) for n, w, b in got if w == "기록" and "실패" in b][:3], "remaining": [], "decisions": out}
+    notes = [{"what": m[1], "why": m[2] or "", "lines": [n], "files": (m[3] or "").split(", ")} for n, w, b in got if w == "메모" and (m := re.match(r"해 봤지만 안 됨: (.+?)(?:\. 까닭: (.+?))?(?: \(파일: (.+)\))?$", b))]
+    return {"goal": item(first[0], first[1][:12]), "done": [item(n, b) for n, w, b in got if w == "기록" and "고침" in b][:3], "failed": [*notes, *({"what": b[:200], "why": "", "lines": [n], "files": []} for n, w, b in got if w == "기록" and "실패" in b)][:3], "remaining": [], "decisions": out}
 
 
 def bad_schema(s: Any) -> str:

@@ -42,10 +42,11 @@ def test_decision_pages_fit(team, tmp_path):
     pa.send(("A", "화면은 HTML 로 할까요? 이유는 틀이 필요 없어서"), ("U", "응"), cut=True)
     pb.send(("U", "저장은 파일로 하자"))
     pb.send(("U", "저장은 SQLite 로 하자"))
-    a.post("/r/do", do="share", pick=["d1", "d2"])
+    pa.send(("U", "합계를 고쳐 줘"), ("N", f"해 봤지만 안 됨: {LONG}. 까닭: {LONG} (파일: src/{LONG}.py)"), files=[f"src/{LONG}.py"])
+    a.post("/r/do", do="share", pick=["d1", "d2", "d5"])
     b.post("/r/do", do="share", pick=["d3", "d4"])
     a.post("/d/1/do", do="confirmed")
-    fit(a, tmp_path, ("decisions", "/d", "SQLite"), ("decision", "/d/1", "SQLite"), ("pairs", "/pairs", "SQLite"), ("records", "/r", "SQLite"))
+    fit(a, tmp_path, ("decisions", "/d", "SQLite"), ("decision", "/d/1", "SQLite"), ("tried", "/d/5", "지금도 안 됨"), ("pairs", "/pairs", "SQLite"), ("records", "/r", "SQLite"))
 
 
 def fill(a, b):

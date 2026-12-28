@@ -517,7 +517,7 @@ def home(store: Store, who: Actor) -> dict[str, Any]:
                 "count": {"know": count("SELECT count(*) FROM entries WHERE proposed IS NOT NULL"), "task": count("SELECT count(*) FROM tasks WHERE state='proposed'"),
                           "claim": sum(r["claim"] == "done" for r in mine), "stuck": sum(r["claim"] == "blocked" for r in mine),
                           "nobody": len(_rows(db, who, _OPEN + _whose("none", who)[0] + " AND t.offered IS NULL")),
-                          "why": count("SELECT count(*) FROM decisions d JOIN reasons w ON w.id=d.reason WHERE d.member=? AND d.gone=0 AND d.state<>'rejected' AND d.replaced_by IS NULL AND w.why_by='none'", who.member)},
+                          "why": count("SELECT count(*) FROM decisions d JOIN reasons w ON w.id=d.reason WHERE d.member=? AND d.kind='decision' AND d.gone=0 AND d.state<>'rejected' AND d.replaced_by IS NULL AND w.why_by='none'", who.member)},
                 "changed": changed[:6], "changed_more": max(0, len(changed) - 6)}
 
 

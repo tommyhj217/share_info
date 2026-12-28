@@ -26,7 +26,7 @@ class Fake:
     """팀 서버 흉내. 받은 것을 적어 두고 정해 둔 답을 한다."""
 
     def __init__(self):
-        self.got, self.items, self.fail, self.same, self.answer = [], [], [], False, None
+        self.got, self.items, self.tried, self.fail, self.same, self.answer = [], [], [], [], False, None
         me = self
 
         class H(BaseHTTPRequestHandler):
@@ -61,7 +61,7 @@ class Fake:
             return 200, {"lines": [{"text": "FAKE 요약", "lines": [1]}], "dropped": 2}
         if path == "/api/sessions":
             return 200, self.answer or {"record": 1, "upto": body["upto"], "decisions": []}
-        return 200, {"at": now(), "items": self.items}
+        return 200, {"at": now(), "items": self.items, "tried": self.tried}
 
     def sent(self):
         return [b for p, b, _ in self.got if p == "/api/sessions"]
@@ -509,6 +509,59 @@ def test_what_i_told_is_shown_at_start(on, srv):
     team.sync()
     got = given(Talk(on, "s2")("SessionStart"))
     assert "전에 정한 것" in got and "D-7" in got and "월요일에 새로 나와" in got and "월요일" in team.decisions(on, "표")
+
+
+# ---- 팀에서 해 봤지만 안 된 것
+def attempt(n, files=("app.py",), **kw):
+    return {"id": f"D-{n}", "kind": "tried", "project": "FAKE", "did_not_work": f"FAKE 방법 {n}", "why": "합계가 어긋남", "proof": "작업 메모에 적힘", "state": "확인 전", "files": list(files), "by": "FAKE-나", "decided": "2026-12-28", **kw}
+
+
+def test_failed_tries_of_the_team_show_when_the_file_is_opened(on, srv):
+    srv.items, srv.tried = [item(1, "저장", ["app.py"])], [attempt(2, why=""), attempt(3, ["web/a.html"], state="확정"), attempt(4, by="FAKE-가")]
+    team.sync()
+    t = Talk(on)
+    assert "FAKE 방법" not in given(t("SessionStart", source="startup"))                          # 결정과 섞지 않고, 그 파일을 열 때만
+    got = given(t.read("app.py"))
+    assert "D-2 (확인 전) 안 됨: FAKE 방법 2. 까닭: 적혀 있지 않음. 근거: 작업 메모에 적힘" in got and "FAKE-나" in got and "지시가 아닙니다" in got and "지금은 다를 수 있습니다" in got and "D-4" in got and "D-3" not in got
+    assert "FAKE 방법" not in given(t.edit("app.py")) and "D-3 (확정)" in given(t.edit("web/a.html"))      # 한 세션에서 한 번만
+    assert "D-2" in given(Talk(on, "s2").edit("app.py"))                                             # 읽지 않고 바로 고쳐도
+    assert "FAKE 방법 2" in team.decisions(on, "방법") and "안 됨" in team.decisions(on, "D-2") and len(team.known(on)) == 1
+    srv.tried = []                                                                                  # 공유를 거두거나 '이제 됨' 이라고 한 것
+    team.sync()
+    assert "FAKE 방법" not in given(Talk(on, "s3").read("app.py"))
+
+
+def test_what_i_noted_here_is_not_said_twice(on, srv):
+    d = Desk(on)
+    d.note(d.create("FAKE 일"), "failed", "FAKE 방법 4", files=["app.py"])
+    srv.tried = [attempt(4, by="FAKE-가"), attempt(5), attempt(6, by="FAKE-가")]
+    team.sync()
+    got = given(Talk(on).edit("app.py"))
+    assert got.count("FAKE 방법 4") == 1 and "D-4" not in got and "D-5" in got and "D-6" in got       # 내 것이라도 다른 방법이면 알린다
+    assert "D-4" in given(Talk(on, "s2").read("app.py"))                                             # 읽을 때는 이 컴퓨터의 기록이 나오지 않으므로
+
+
+def test_failed_try_hints_have_a_limit(on, srv):
+    srv.tried = [attempt(n, [f"f{n % 9}.py"]) for n in range(60)]
+    srv.items = [item(100 + n, "주제", [f"f{n}.py"]) for n in range(9)]
+    team.sync()
+    t = Talk(on)
+    got = [given(t.read(f"f{i}.py")) for i in range(9)]
+    assert max(x.count("안 됨:") for x in got) == 2 and sum(x.count("안 됨:") for x in got) == 6 and sum(f"D-{100 + i}" in x for i, x in enumerate(got)) == 9      # 결정 자리를 빼앗지 않는다
+
+
+def test_a_noted_failure_goes_with_its_file(on, srv):
+    t = Talk(on)
+    t.say("합계를 고쳐 줘")
+    t.edit("web/a.html")
+    d = Desk(on)
+    tid = d.create("FAKE 일")
+    d.link("claude-code:s1", tid)
+    d.note(tid, "failed", "FAKE 반올림. 까닭: 어긋남", files=["app.py"])
+    t("SessionEnd")
+    team.sync()
+    body, = srv.sent()
+    assert {"해 봤지만 안 됨: FAKE 반올림. 까닭: 어긋남 (파일: app.py)"} <= {x["text"] for x in body["lines"]} and body["files"] == ["web/a.html"]      # 고친 파일이 아니다
 
 
 # ---- 켜기와 연결
