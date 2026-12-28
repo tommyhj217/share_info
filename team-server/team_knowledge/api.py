@@ -9,7 +9,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import anyio
@@ -18,7 +18,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from . import azure, decisions, members, summarize, usage
+from . import azure, decisions, members, summarize, tasks, usage
 from .mask import clean
 from .store import Actor, Refused, Store, name_key, stamp, text_field
 
@@ -67,6 +67,28 @@ class SessionIn(_In):
     files: list[str] = Field(default_factory=list, max_length=500)
     lines: list[LineIn] = Field(default_factory=list, max_length=4000)
     said: list[SaidIn] = Field(default_factory=list, max_length=100)
+
+
+class CheckIn(_In):
+    name: str = Field(min_length=1, max_length=60)
+    how: Literal["run", "seen"]
+    result: Literal["pass", "fail", "unknown", "none"]
+    tests: int | None = Field(None, ge=0, le=10_000_000)
+    at: str = Field("", max_length=40)
+    commit: str = Field("", pattern="^[0-9a-f]{0,40}$")
+    same: bool | None = None
+    part: bool = False
+
+
+class EvidenceIn(_In):
+    """'다 했다' 는 보고에 붙는 확인 결과. PC 의 share-info 가 기록에서 만든다."""
+    project: str = Field(max_length=64)
+    report: int = Field(ge=1, le=1_000_000_000)
+    at: str = Field(max_length=40)
+    commit: str = Field("", pattern="^[0-9a-f]{0,40}$")
+    dirty: bool | None = None
+    items: list[CheckIn] = Field(default_factory=list, max_length=20)
+    cautions: list[str] = Field(default_factory=list, max_length=5)
 
 
 class DigestIn(_In):
@@ -169,6 +191,11 @@ def routes(store: Store, base_url: str) -> list[Route]:
         async with gate:
             return await anyio.to_thread.run_sync(take, store, who, p)
 
+    async def evidence(req: Request, who: Actor, p: EvidenceIn) -> Any:
+        items = [{**i.model_dump(), "name": " ".join(clean(i.name)[0].split())[:60], "at": _time(i.at or p.at)} for i in p.items]
+        cautions = [" ".join(clean(c[:1000])[0].split())[:300] for c in p.cautions]
+        return await anyio.to_thread.run_sync(tasks.attach, store, who, p.report, p.project, _time(p.at), p.commit, p.dirty, items, cautions)
+
     async def digest(req: Request, who: Actor, p: DigestIn) -> Any:
         if why := await anyio.to_thread.run_sync(alone_only, store, base_url):
             raise azure.NotNow(why)
@@ -181,4 +208,4 @@ def routes(store: Store, base_url: str) -> list[Route]:
         return await anyio.to_thread.run_sync(decisions.cached, store, who, req.query_params.get("project", "")[:64])
 
     return [Route("/api/hello", call(None, hello)), Route("/api/decisions", call(None, known)), Route("/api/project", call(ProjectIn, project), methods=["POST"]),
-            Route("/api/sessions", call(SessionIn, session), methods=["POST"]), Route("/api/digest", call(DigestIn, digest), methods=["POST"])]
+            Route("/api/sessions", call(SessionIn, session), methods=["POST"]), Route("/api/evidence", call(EvidenceIn, evidence), methods=["POST"]), Route("/api/digest", call(DigestIn, digest), methods=["POST"])]

@@ -27,6 +27,7 @@ ASK = {"askuserquestion", "ask_user", "askuser", "ask_questions", "askquestions"
 SHELL = {"bash", "powershell", "shell", "run_in_terminal", "runinterminal", "execute"}
 _PATH_KEYS = ("file_path", "filePath", "path", "notebook_path")
 _PATCH = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$", re.M)
+_REPORT = re.compile(r'\\*"report\\*"\s*:\s*\\*"R-(\d{1,9})\\*"')      # 도구의 답이 글로 감싸여 오면 따옴표 앞에 \\ 가 붙는다
 _EXIT = re.compile(r"exit(?:ed)?(?: with)?(?: exit)? code:? (-?\d+)", re.I)
 # 저장소를 확인하는 명령 (시험·정적 검사·빌드)
 CHECK = re.compile(r"(?<![\w\-./])(?:pytest|unittest|tox|nox|ruff|mypy|flake8|pylint|eslint|tsc|jest|vitest|playwright test|ctest"
@@ -107,6 +108,10 @@ def _tool(p: Mapping[str, Any], failed: bool) -> dict[str, Any]:
         out["seen"] = [str(v) for v in [pick(args, *_PATH_KEYS)] if v]
     elif base in ASK:
         out["asked"] = _asked(args, result)
+    elif base.endswith("task_report") and args.get("kind") == "done" and out["ok"] is not False:
+        m = _REPORT.search(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
+        if m:
+            out["reported"] = int(m[1])                  # 팀 서버의 할 일을 '다 했다' 고 한 보고
     return out
 
 
@@ -219,6 +224,34 @@ def relative(path: str, root: Path, cwd: str) -> str:
     return f"(저장소 밖) {p.name}"
 
 
+_BEFORE = re.compile(r"(?:\s*(?:\w+=\S*|-{1,2}[\w\-]+(?:=\S+)?|\d+[smh]?|[\w.:/\\\-]*python[\d.]*(?:\.exe)?|py|uv|uvx|poetry|pipenv|hatch|pdm|run|npx|bunx|pnpm|yarn|exec|env|time|timeout|nohup|nice|sudo|call|command|coverage|xvfb-run))*\s*")
+_CALM = re.compile(r"\s*(?:cd|pushd|export|set|source|\.|\w+=\S*)(?:\s|$)")       # 이것이 실패해 멈추는 일은 드물다
+
+
+def outcome(command: str, ok: bool | None) -> tuple[str, str, bool]:
+    """(돌린 확인의 이름, 결과, 골라서 돌렸나). 셸이 준 성공은 명령 전체의 것이라, 확인의 결과라고 할 수 있을 때만 통과나 실패로 적는다.
+    'pytest | tail' 과 'pytest || true' 는 시험이 실패해도 성공으로 끝나고, 'grep pytest 파일' 은 확인이 아니다."""
+    parts = re.split(r"(\|\||&&|[|;&\n])", re.sub(r"&>>?\s*\S+|\d?>>?\s*&?\s*\S+", " ", command))      # 출력을 돌리는 것은 결과를 바꾸지 않는다
+    while len(parts) > 2 and not parts[-1].strip() and parts[-2] in ";\n":
+        parts = parts[:-2]
+    texts, ops, ran = parts[::2], parts[1::2], []
+    for n, x in enumerate(texts):
+        if m := next((m for m in CHECK.finditer(x) if _BEFORE.fullmatch(x[: m.start()])), None):
+            ran.append((n, m[0], x[m.end():]))
+    if not ran:
+        return "", "unknown", False
+    first = ran[0][0]
+    if ok and "||" not in ops[:first] and all(o == "&&" for o in ops[first:]):
+        result = "pass"
+    elif ok is False and first == len(texts) - 1 and all(o in ";\n" or o == "&&" and _CALM.match(x) for x, o in zip(texts, ops)):
+        result = "fail"
+    else:
+        result = "unknown"
+    some = ("-k", "-m", "--lf", "--last-failed", "--ignore", "--deselect")
+    picked = any("test" in name and any(w.startswith(some) or not w.startswith("-") and not w.isdigit() and w not in (".", "./...") for w in rest.split()) for _, name, rest in ran)
+    return ", ".join(dict.fromkeys(name for _, name, _ in ran)), result, picked
+
+
 def to_log(e: dict[str, Any], root: Path, t: str) -> dict[str, Any] | None:
     """기록할 한 줄. 파일 내용·도구 결과 원문은 남기지 않는다."""
     k = e["kind"]
@@ -232,7 +265,8 @@ def to_log(e: dict[str, Any], root: Path, t: str) -> dict[str, Any] | None:
             files = [f for f in (relative(f, root, e["cwd"]) for f in e["files"]) if f]
             return {"t": t, "e": "edit", "files": files, "ok": e["ok"]} if files else None
         if e.get("command"):
-            return {"t": t, "e": "cmd", "cmd": clip(e["command"], 300), "ok": e["ok"], "check": bool(m := CHECK.search(e["command"])), **({"what": m[0]} if m else {})}
+            ran, result, part = outcome(e["command"], e["ok"])
+            return {"t": t, "e": "cmd", "cmd": clip(e["command"], 300), "ok": e["ok"], "check": bool(m := CHECK.search(e["command"])), **({"what": ran or m[0], "ran": bool(ran), "result": result, "part": part} if m else {})}
         if e.get("asked"):
             return {"t": t, "e": "ask", "asked": [{**q, "q": clip(q["q"], 2000), "options": [clip(o, 400) for o in q["options"][:12]], "a": clip(q["a"], LONG)} for q in e["asked"]]}
         return None                                      # 읽기·검색은 남기지 않는다

@@ -16,6 +16,7 @@ import pytest
 from conftest import git, make_repo
 
 from share_info import backup, cli, digest, hook, install, team
+from share_info.events import outcome
 from share_info.store import Project, Refused, Space, ago, now
 from share_info.work import Desk
 
@@ -562,6 +563,113 @@ def test_a_noted_failure_goes_with_its_file(on, srv):
     team.sync()
     body, = srv.sent()
     assert {"해 봤지만 안 됨: FAKE 반올림. 까닭: 어긋남 (파일: app.py)"} <= {x["text"] for x in body["lines"]} and body["files"] == ["web/a.html"]      # 고친 파일이 아니다
+
+
+# ---- '다 했다' 는 보고에 붙는 확인 결과
+def reported(t, n=12, kind="done", **kw):
+    answer = json.dumps({"notice": "FAKE", "data": {"id": "W-3", "report": f"R-{n}", "changed": True}}, ensure_ascii=False, indent=1)
+    return t("PostToolUse", tool_name="mcp__team-knowledge__task_report", tool_input={"id": "W-3", "kind": kind, "text": "FAKE 다 함"}, **{"tool_response": [{"type": "text", "text": answer}], **kw})
+
+
+def evidence(srv):
+    team.sync()
+    return [b for p, b, _ in srv.got if p == "/api/evidence"]
+
+
+def checked(prj, body="print('12 passed')"):
+    """허락된 확인이 있는 작업을 이 세션이 잡고 있다."""
+    d = Desk(prj)
+    tid = d.create("FAKE 일", criteria=[{"check": "tests", "command": f'"{sys.executable}" -c "{body}"'}])
+    prj.db.execute("UPDATE checks SET state='approved'")
+    d.claim(tid, "x", "claude-code")
+    d.link("claude-code:s1", tid)
+    return tid
+
+
+def test_done_report_carries_what_was_really_run(on, srv):
+    t = Talk(on)
+    t.say("합계를 고쳐 줘")
+    tid = checked(on)
+    t.edit("app.py")
+    t.run("pytest -q tests/test_app.py")
+    Desk(on).verify(tid)
+    reported(t)
+    body, = evidence(srv)
+    head = on.head()
+    run, seen = body.pop("items")
+    assert {k: run[k] for k in ("name", "how", "result", "tests", "commit", "same")} == {"name": "tests", "how": "run", "result": "pass", "tests": 12, "commit": head, "same": True}
+    assert {k: seen[k] for k in ("name", "how", "result", "part", "same")} == {"name": "pytest", "how": "seen", "result": "pass", "part": True, "same": True}
+    assert body["report"] == 12 and body["commit"] == head and body["dirty"] is False and body["cautions"] == [] and set(body) == {"project", "report", "at", "commit", "dirty", "cautions"}
+    assert sys.executable not in json.dumps([run, seen]) and "passed" not in json.dumps([run, seen]) and evidence(srv)[1:] == []      # 명령과 출력은 나가지 않고, 한 번만 보낸다
+
+
+def test_evidence_is_of_the_moment_of_the_report(on, srv):
+    t = Talk(on)
+    t.say("합계를 고쳐 줘")
+    tid = checked(on)
+    Desk(on).verify(tid)
+    t.run("pytest -q")
+    (on.root / "app.py").write_text("x = 2\n", encoding="utf-8")
+    t.edit("app.py")
+    reported(t)
+    git(on.root, "commit", "-qam", "FAKE 나중에 커밋")                                              # 보고한 뒤의 일은 섞이지 않는다
+    body, = evidence(srv)
+    assert body["dirty"] is True and [x["same"] for x in body["items"]] == [False, False]
+
+
+def test_failed_and_missing_checks_are_told(on, srv):
+    t = Talk(on)
+    t.say("FAKE")
+    tid = checked(on, "raise SystemExit(1)")
+    reported(t, 1)
+    Desk(on).verify(tid)
+    reported(t, 2)
+    a, b = evidence(srv)
+    assert a["items"] == [{"name": "tests", "how": "run", "result": "none"}] and b["items"][0]["result"] == "fail"
+
+
+def test_no_evidence_without_a_done_report_here(on, srv, tmp_path):
+    t = Talk(on)
+    t.say("FAKE")
+    reported(t, kind="progress")
+    reported(t, tool_response=[{"type": "text", "text": '{"error": "담당자가 아닙니다"}'}])
+    t2 = Talk(on, "s2")
+    t2("UserPromptSubmit", prompt="기록 중지")
+    reported(t2)
+    team.turn_off(on)
+    reported(t)
+    team.turn_on(on)
+    assert evidence(srv) == []
+
+
+def test_evidence_waits_for_the_server_and_is_not_sent_elsewhere(on, srv, capsys):
+    t = Talk(on)
+    t.say("FAKE")
+    reported(t)
+    real, srv.reply = srv.reply, lambda path, body: (503, {"error": "FAKE 꺼짐", "later": True}) if path == "/api/evidence" else Fake.reply(srv, path, body)
+    assert "확인 결과를 나중에 다시" in team.sync() and any("확인 결과 1개" in x for _, x in team.status(on))
+    n = len(srv.got)
+    team.sync()
+    assert "/api/evidence" not in [p for p, *_ in srv.got[n:]]                                      # 정한 시각까지 두드리지 않는다
+    srv.reply = lambda path, body: (409, {"error": "그런 보고가 없습니다"}) if path == "/api/evidence" else Fake.reply(srv, path, body)
+    assert "붙이지 못했습니다" in team.sync(all_now=True) and on.one("SELECT count(*) FROM outbox")[0] == 0
+    srv.reply = real
+    reported(t)
+    on.db.execute("UPDATE outbox SET url='https://other.example.invalid'")
+    n = len(srv.got)
+    team.sync(all_now=True)
+    assert "/api/evidence" not in [p for p, *_ in srv.got[n:]] and on.one("SELECT count(*) FROM outbox")[0] == 0
+
+
+@pytest.mark.parametrize(("command", "ok", "want"), [
+    ("pytest -q 2>&1", True, ("pytest", "pass", False)), ("pytest -q", False, ("pytest", "fail", False)), ("pytest -q", None, ("pytest", "unknown", False)),
+    ("pytest -q | tail -3", True, ("pytest", "unknown", False)), ("pytest || true", True, ("pytest", "unknown", False)), ("pytest; echo 끝", True, ("pytest", "unknown", False)),
+    ("cd a && uv run --frozen pytest -q && echo ok", True, ("pytest", "pass", False)), ("make x && pytest", False, ("pytest", "unknown", False)), ("cd a && pytest", False, ("pytest", "fail", False)),
+    ("python -m pytest tests/a.py", True, ("pytest", "pass", True)), ("pytest -k foo", True, ("pytest", "pass", True)), ("ruff check . && pytest", True, ("ruff, pytest", "pass", False)),
+    ("grep pytest a.txt", True, ("", "unknown", False)), ("echo pytest", True, ("", "unknown", False)), ("cat pytest.ini && pytest", True, ("pytest", "pass", False)),
+])
+def test_success_of_the_shell_is_not_always_success_of_the_check(command, ok, want):
+    assert outcome(command, ok) == want
 
 
 # ---- 켜기와 연결

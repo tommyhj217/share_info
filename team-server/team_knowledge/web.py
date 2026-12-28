@@ -33,7 +33,7 @@ ACTIONS = {"propose": "제안 올림", "approve": "승인", "reject": "거절", 
            "collect": "자동으로 모음", "share": "팀에 공유", "unshare": "공유 거둠", "discard": "글을 지움", "confirm": "결정을 확정", "wrong": "틀린 결정으로 표시", "reopen": "확인 전으로 돌림",
            "why": "이유를 적음", "revise": "내 말로 바꿈", "why_said": "내 말로 이유를 더함", "lift": "팀 지식으로 올림", "replace": "결정이 바뀜", "pair_same": "같은 결정으로 묶음", "pair_different": "다른 결정으로 둠", "auto_share": "자동 공유 바꿈", "repo_add": "프로젝트 등록", "field_set": "분야 정함",
            "task_propose": "할 일 제안", "task_add": "할 일 만듦", "task_edit": "할 일 고침", "task_accept": "제안을 받아들임", "task_refuse": "제안을 받지 않음", "task_state": "상태 바꿈", "assign": "담당자 바꿈", "offer": "맡김",
-           "accept": "맡은 일을 받음", "give_back": "맡은 일을 돌려줌", "take": "담당자가 바뀜", "report": "보고", "link": "할 일과 이음", "memo_add": "메모 적음", "memo_drop": "메모 지움", "memo_task": "메모를 할 일로 옮김"}
+           "accept": "맡은 일을 받음", "give_back": "맡은 일을 돌려줌", "take": "담당자가 바뀜", "report": "보고", "evidence": "확인 결과를 붙임", "link": "할 일과 이음", "memo_add": "메모 적음", "memo_drop": "메모 지움", "memo_task": "메모를 할 일로 옮김"}
 MultiPartParser.spool_max_size = importer.MOST_BYTES * 2       # 받은 파일이 가리기 전에 임시 파일로 디스크에 닿지 않게 메모리에만 둔다
 env = Environment(loader=FileSystemLoader(Path(__file__).with_name("templates")), autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
 env.filters["when"] = lambda s: datetime.fromisoformat(s).astimezone(KST).strftime("%Y-%m-%d %H:%M") if s else ""
