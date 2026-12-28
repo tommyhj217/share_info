@@ -226,9 +226,11 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     # ---- 결정과 내 기록
     def d_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         ask = {k: req.query_params.get(k, "")[:300] for k in ("query", "project", "field", "file")}
-        old = req.query_params.get("changed") == "1"
-        return show("decisions.html", me, ask=ask, changed=old, got=decisions.search(store, web(me), **ask, include_changed=old, limit=50, offset=_off(req)),
-                    tried=decisions.search(store, web(me), **ask, limit=50, kind="tried"))
+        old, only = req.query_params.get("changed") == "1", req.query_params.get("tried") == "1"
+        find = lambda **kw: decisions.search(store, web(me), **ask, **kw)  # noqa: E731
+        if only:
+            return show("decisions.html", me, ask=ask, changed=old, only=True, got=find(limit=50, offset=_off(req), kind="tried"))
+        return show("decisions.html", me, ask=ask, changed=old, only=False, got=find(include_changed=old, limit=50, offset=_off(req)), tried=None if _off(req) else find(limit=5, kind="tried"))
 
     def d_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         did = req.path_params["id"]

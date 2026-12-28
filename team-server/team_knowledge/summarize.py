@@ -109,6 +109,8 @@ _JOSA = re.compile(r"(?<=[가-힣]{2})(?:으로|에서|은|는|이|가|을|를|�
 _PLAIN = {"으로", "로", "하자", "한다", "하고", "쓰자", "가자", "은", "는", "이", "가", "을", "를", "에", "의", "도", "것", "결정", "이유", "말고", "대신", "방법", "방식"}
 _LEAD = re.compile(r"^\s*(?:(?:이유|까닭)\s*(?:는|은)?\s*[:=]?|왜냐하면|왜냐면)\s*")
 _ASK = re.compile(rf"(?:\?|(?<!니)까요?|[{_BNIDA}]니까|나요|은지|는지|을지|ㄹ지|건가요?|인가요?)\s*[?.!]*\s*$")
+_FAILED = re.compile(r"안\s?(?:되|돼|됐|됨|맞)|실패|틀리|틀려|틀렸|어긋|깨지|깨졌|느려|뺐|그만두|그만뒀|되돌렸|소용\s?없|못\s?(?:쓰|써|하|했)")       # 해 봤지만 안 됐다는 말
+_NOTED = re.compile(r"^해 봤지만 안 됨: .*\(파일: ([^()]+)\)$", re.S)              # PC 가 안 된 시도의 메모에 붙이는 파일
 _YES = re.compile(r"(?i)\s*(?:응+|네+|넵|넹|예|웅|ㅇㅇ|ㅇㅋ|그래|좋아|좋습니다|좋네|오케이|오키|맞아|맞습니다|그렇게|그걸로|그대로|추천|진행|동의|승인|ok(?:ay)?|yes|yep|sure|go|lgtm|\d\s?번?)(?![A-Za-z0-9])")
 
 
@@ -152,6 +154,11 @@ def attempt(what: str, why: str) -> str:
     return what + (f" / 까닭: {why}" if why else "")
 
 
+def inside(f: str) -> bool:
+    """저장소 안의 경로인가."""
+    return 0 < len(f) <= 300 and not re.match(r"[/\\~]|[A-Za-z]:", f) and ".." not in f.split("/")
+
+
 def digits(s: str) -> set[str]:
     return set(re.findall(r"\d+", s))
 
@@ -165,6 +172,7 @@ class Check:
     def __init__(self, lines: list[Line], files: list[str]) -> None:
         self.lines, self.files, self.dropped = lines, {f.casefold(): f for f in files}, 0
         self.mine = [key(x.text) for x in lines if x.who == "U"]
+        self.noted = {f.casefold(): f for x in lines if x.who == "N" and (m := _NOTED.match(x.text)) for f in m[1].split(", ") if inside(f)}      # 고친 파일이 아닐 수 있어 안 된 시도에만 쓴다
 
     def _copied(self, text: str) -> bool:
         k = key(text)
@@ -200,9 +208,10 @@ class Check:
     def items(self, ds: Any) -> list[str]:
         return list(dict.fromkeys(x for x in map(self.item, (ds or [])[:20]) if x))
 
-    def _known_files(self, names: Any) -> list[str]:
+    def _known_files(self, names: Any, more: dict[str, str] | None = None) -> list[str]:
         """기록에 고쳤다고 나온 경로만."""
-        return [self.files[f] for f in dict.fromkeys(str(x).replace("\\", "/").removeprefix("./").casefold() for x in names or []) if f in self.files][:20]
+        have = {**(more or {}), **self.files}
+        return [have[f] for f in dict.fromkeys(str(x).replace("\\", "/").removeprefix("./").casefold() for x in names or []) if f in have][:20]
 
     def tried(self, ds: Any) -> tuple[list[str], list[dict[str, Any]]]:
         """(세션 요약에 적을 줄, 파일에 이어 둘 실패). 파일은 근거 줄에 나오거나 그 요청에서 실제로 고친 것만 잇는다.
@@ -223,14 +232,14 @@ class Check:
             cited = [self.lines[i - 1] for i in ids]
             asked = {x.k for x in cited if x.k}
             near = "\n".join([body, *(x.text for x in self.lines if x.who == "E" and x.k in asked)]).casefold()
-            files = [f for f in self._known_files(d.get("files")) if re.search(rf"(?<![\w./\-]){re.escape(f.casefold())}(?![\w/\-]|\.\w)", near)]
+            files = [f for f in self._known_files(d.get("files"), self.noted) if re.search(rf"(?<![0-9a-z_./\-]){re.escape(f.casefold())}(?![0-9a-z_/\-]|\.[0-9a-z])", near)]
             if not files:
                 continue
-            said = any(x.who == "U" and cover(what, x.text) >= SAID and not _ASK.search(x.text) for x in cited)
+            # 시켜 보기만 한 말은 안 됐다고 말한 것이 아니다
+            said = next((x.text for x in cited if x.who == "U" and cover(what, x.text) >= SAID and _FAILED.search(x.text) and not _ASK.search(x.text)), "")
             proof = "check" if any(x.who == "E" and x.text.endswith("실패") for x in cited) else "said" if said else "note" if any(x.who == "N" for x in cited) else "ai"
-            by = "said" if said else "inferred"
             last = cited[-1]
-            out.append({"topic": files[0][-80:], "what": what, "what_by": by, "why": why, "why_by": by if why else "none", "alternatives": [], "files": files, "proof": proof, "t": last.t, "k": last.k})
+            out.append({"topic": files[0][-80:], "what": what, "what_by": "said" if said else "inferred", "why": why, "why_by": "none" if not why else "said" if said and cover(why, said) >= SAID else "inferred", "alternatives": [], "files": files, "proof": proof, "t": last.t, "k": last.k})
         return texts, out
 
     def _find(self, quote: str, who: str, least: int) -> int:

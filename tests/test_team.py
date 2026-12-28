@@ -534,10 +534,11 @@ def test_failed_tries_of_the_team_show_when_the_file_is_opened(on, srv):
 def test_what_i_noted_here_is_not_said_twice(on, srv):
     d = Desk(on)
     d.note(d.create("FAKE 일"), "failed", "FAKE 방법 4", files=["app.py"])
-    srv.tried = [attempt(4, by="FAKE-가"), attempt(5)]
+    srv.tried = [attempt(4, by="FAKE-가"), attempt(5), attempt(6, by="FAKE-가")]
     team.sync()
     got = given(Talk(on).edit("app.py"))
-    assert got.count("FAKE 방법 4") == 1 and "D-4" not in got and "D-5" in got
+    assert got.count("FAKE 방법 4") == 1 and "D-4" not in got and "D-5" in got and "D-6" in got       # 내 것이라도 다른 방법이면 알린다
+    assert "D-4" in given(Talk(on, "s2").read("app.py"))                                             # 읽을 때는 이 컴퓨터의 기록이 나오지 않으므로
 
 
 def test_failed_try_hints_have_a_limit(on, srv):
@@ -552,7 +553,7 @@ def test_failed_try_hints_have_a_limit(on, srv):
 def test_a_noted_failure_goes_with_its_file(on, srv):
     t = Talk(on)
     t.say("합계를 고쳐 줘")
-    t.edit("app.py")
+    t.edit("web/a.html")
     d = Desk(on)
     tid = d.create("FAKE 일")
     d.link("claude-code:s1", tid)
@@ -560,7 +561,7 @@ def test_a_noted_failure_goes_with_its_file(on, srv):
     t("SessionEnd")
     team.sync()
     body, = srv.sent()
-    assert {"해 봤지만 안 됨: FAKE 반올림. 까닭: 어긋남 (파일: app.py)"} <= {x["text"] for x in body["lines"]} and body["files"] == ["app.py"]
+    assert {"해 봤지만 안 됨: FAKE 반올림. 까닭: 어긋남 (파일: app.py)"} <= {x["text"] for x in body["lines"]} and body["files"] == ["web/a.html"]      # 고친 파일이 아니다
 
 
 # ---- 켜기와 연결

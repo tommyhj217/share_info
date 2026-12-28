@@ -74,9 +74,32 @@ def test_same_try_shows_once_and_discarding_wipes_the_summary_line_too(team):
     a.post("/r/do", do="share", pick=[f"d{x}" for x in picks])
     got, = tried(pa)
     assert len(got["also"]) == 1
+    b.post(f"/d/{picks[0]}/do", do="rejected")                                                     # 하나만 '이제 됨' 이라고 해도 똑같은 것까지 멈춘다
+    assert tried(pa) == [] and a.post(f"/d/{picks[1]}/do", do="open").status_code == 303 and len(tried(pa)[0]["also"]) == 1
     a.post("/r/do", do="unshare", pick=[f"d{x}" for x in picks])
     a.post("/r/do", do="discard", pick=[f"d{x}" for x in picks])
     assert "반올림" not in a.web.get("/r").text and tried(pa) == [] and a.web.get(f"/d/{picks[0]}").status_code == 409
+
+
+def test_same_words_on_other_files_stay_apart(team):
+    _, a, b = team
+    pa, pb = Pc(a), Pc(b)
+    for pc, f in ((pa, "a.py"), (pb, "b.py")):
+        pc.send(ASK, ("N", f"해 봤지만 안 됨: 캐시 넣기 (파일: {f})"), files=[])                        # 고치지 않고 메모에만 적은 파일도
+        did = re.search(r'value="d(\d+)"', pc.p.web.get("/r").text)[1]
+        pc.p.post("/r/do", do="share", pick=f"d{did}")
+    assert sorted(x["files"][0] for x in tried(pa)) == ["a.py", "b.py"]
+    assert "이유가 빈 내 결정" not in a.web.get("/").text
+
+
+def test_every_one_can_be_reached_on_the_web(team):
+    _, a, _ = team
+    pa = Pc(a)
+    for n in range(3):
+        pa.send(ASK, *(("N", f"해 봤지만 안 됨: 방법{n}{i:02} 쓰기 (파일: src/store.py)") for i in range(3)))
+    page = a.web.get("/d").text
+    assert "안 된 것 9건 모두 보기" in page and page.count("해 봤지만 안 됨:") == 5 and a.web.get("/d?tried=1").text.count("해 봤지만 안 됨:") == 9
+    assert a.web.get("/d?tried=1&query=방법201").text.count("해 봤지만 안 됨:") == 1 and a.web.get("/d?tried=1&offset=8").text.count("해 봤지만 안 됨:") == 1
 
 
 def test_is_not_mixed_with_decisions(team):
@@ -92,6 +115,8 @@ def test_is_not_mixed_with_decisions(team):
     ([Line("A", "반올림으로 맞추기를 했지만 합계가 1원 어긋남", k=1), Line("E", "고침: src/store.py", k=1)], {}, ("ai", ["src/store.py"], "합계가 1원 어긋남")),
     ([Line("A", "반올림으로 맞추기를 했지만 합계가 1원 어긋남", k=1), Line("E", "확인 pytest → 실패", k=1), Line("E", "고침: src/store.py", k=1)], {"lines": [1, 2]}, ("check", ["src/store.py"], "합계가 1원 어긋남")),
     ([Line("U", "반올림으로 맞추기는 합계가 1원 어긋남", k=1), Line("E", "고침: src/store.py", k=1)], {}, ("said", ["src/store.py"], "합계가 1원 어긋남")),
+    ([Line("U", "반올림으로 맞추기를 해 줘", k=1), Line("E", "고침: src/store.py", k=1), Line("A", "반올림으로 맞추기를 했지만 합계가 1원 어긋남", k=1)], {"lines": [1, 3]}, ("ai", ["src/store.py"], "합계가 1원 어긋남")),      # 시킨 것은 말한 것이 아니다
+    ([Line("A", "src/store.py에서 반올림으로 맞추기를 했지만 합계가 1원 어긋남", k=1), Line("E", "고침: src/store.py", k=2)], {}, ("ai", ["src/store.py"], "합계가 1원 어긋남")),
     ([Line("A", "반올림으로 맞추기를 했지만 안 됨", k=1), Line("E", "고침: src/store.py", k=1)], {}, ("ai", ["src/store.py"], "")),                       # 근거에 없는 까닭은 버린다
     ([Line("A", "반올림으로 맞추기를 했지만 합계가 1원 어긋남", k=1), Line("E", "고침: src/store.py", k=2)], {}, None),                                   # 다른 요청에서 고친 파일
     ([Line("A", "반올림으로 맞추기를 했지만 합계가 1원 어긋남", k=1), Line("E", "고침: src/store.py", k=1)], {"files": ["src/none.py"]}, None),
@@ -100,7 +125,13 @@ def test_is_not_mixed_with_decisions(team):
 def test_file_must_belong_to_the_try(lines, change, want):
     texts, got = Check(lines, ["src/store.py"]).tried([{**TRY, **change}])
     assert len(texts) == 1                                                                         # 파일이 없어도 내 요약에는 남는다
-    assert [(g["proof"], g["files"], g["why"]) for g in got] == ([want] if want else [])
+    assert [(g["proof"], g["files"], g["why"]) for g in got] == ([want] if want else []) and all((g["why_by"] == "said") == (want[0] == "said") for g in got)
+
+
+def test_a_noted_file_is_only_for_the_try():
+    c = Check([Line("N", "해 봤지만 안 됨: 캐시 넣기 (파일: load.py, ../x.py)"), Line("U", "저장은 json 으로 하자")], ["app.py"])
+    assert c.tried([{"what": "캐시 넣기", "why": "", "lines": [1], "files": ["load.py", "../x.py"]}])[1][0]["files"] == ["load.py"]
+    assert c.decision({"topic": "저장", "what": "저장은 json 으로 하자", "lines": [2], "said_quote": "저장은 json 으로 하자", "agreed_line": 0, "why": "", "why_quote": "", "alternatives": [], "files": ["load.py", "app.py"]})["files"] == ["app.py"]
 
 
 @pytest.mark.parametrize("bad", [{"lines": []}, {"lines": [9]}, {"what": "전혀 다른 이야기 하나"}, {"what": "반올림으로 7번 맞추기"}, {"what": ""}])

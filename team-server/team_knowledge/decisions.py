@@ -249,7 +249,7 @@ def _view(r: sqlite3.Row, me: int | None) -> dict[str, Any]:
 
 def _same_key(v: dict[str, Any]) -> tuple[Any, ...]:
     """결정과 이유와 버린 대안이 모두 똑같은가. 이유가 다르면 묶지 않는다 (한쪽 이유가 가려진다)."""
-    return (v["project"], _norm(v["what"]), _norm(v["why"]), tuple(sorted((_norm(a["what"]), _norm(a["why"])) for a in v["alternatives"])))
+    return (v["project"], _norm(v["what"]), _norm(v["why"]), tuple(sorted((_norm(a["what"]), _norm(a["why"])) for a in v["alternatives"])), tuple(sorted(v["files"])) if v["kind"] == "tried" else ())
 
 
 def group(rows: list[dict[str, Any]], same: set[tuple[int, int]] | None = None) -> list[dict[str, Any]]:
@@ -532,7 +532,14 @@ def decide(store: Store, who: Actor, did: int, state: str) -> None:
         r = _one(db, who, did)
         if r["kind"] == "fact" and state == "confirmed":
             raise Refused("팀 지식의 확정은 '확인할 것' 에서 합니다.")
-        if r["state"] != state:
+        same = [r]
+        if r["kind"] == "tried":                                   # 한 줄로 묶여 보이던 똑같은 것도 함께. 하나만 끄면 다른 하나가 계속 알린다
+            at = _same_key(_view(r, who.member))
+            same += [x for x in db.execute(_ROW + f"WHERE {_SEEN} AND d.kind='tried' AND d.space=? AND d.id<>? ORDER BY d.id", (who.member, r["space"], did)) if _same_key(_view(x, who.member)) == at]
+        for r in same:
+            if r["state"] == state:
+                continue
+            did = r["id"]
             move(db, who, {"confirmed": "confirm", "rejected": "wrong", "open": "reopen"}[state], "decision", did, {"state": r["state"]}, {"state": state})
 
 

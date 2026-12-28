@@ -266,10 +266,8 @@ def _rows(prj: Project, s: Any) -> tuple[list[dict[str, Any]], int]:
     for r in prj.all("SELECT * FROM live_notes WHERE session=? AND t>? AND t<=? AND by<>'person' AND text<>'' ORDER BY id", s["id"], since, until):
         kind = {"failed": "해 봤지만 안 됨", "decision": "정함", "next": "남은 일", "progress": "한 일"}.get(r["kind"])
         if kind:
-            files = [f for f in json.loads(r["files"]) if not f.startswith("(")] if r["kind"] == "failed" else []
+            files = [f for f in json.loads(r["files"]) if not f.startswith("(")] if r["kind"] == "failed" else []       # 어느 파일에서 안 됐는지 알아야 그 파일을 여는 팀원에게 보일 수 있다
             add("N", f"{kind}: {r['text']}" + (f" (파일: {', '.join(files)})" if files else ""), r["t"], late(r["t"]), extra=True)
-            if files:                                              # 어느 파일에서 안 됐는지 알아야 그 파일을 여는 팀원에게 보일 수 있다
-                out[-1]["files"] = files
     return sorted(out, key=lambda x: x["at"]), new[-1]["n"]
 
 
@@ -556,15 +554,16 @@ def for_files(prj: Project, sid: str, files: list[str], each: int = 3, most: int
     return f"이 파일을 두고 전에 정한 것입니다 [팀 서버]. {HEAD}\n" + "\n".join(line(d) for d in got)
 
 
-def tried_on(prj: Project, sid: str, files: list[str], each: int = 2, most: int = 6) -> str:
+def tried_on(prj: Project, sid: str, files: list[str], editing: bool = False, each: int = 2, most: int = 6) -> str:
     """이 파일을 두고 팀에서 해 봤지만 안 된 것. 읽을 때 알려야 되풀이하기 전에 안다. 한 세션에서 같은 것은 한 번만."""
     want = {f.casefold() for f in files if not f.startswith("(")}
     got = [d for d in _received(prj) if d.get("kind") == "tried" and want & {f.casefold() for f in d.get("files") or []}] if want else []
     if not got:
         return ""
     me, seen = server().get("name"), _shown(prj, sid, "tried")
-    noted = {f.casefold() for r in prj.all("SELECT files FROM live_notes WHERE kind='failed'") for f in json.loads(r["files"])}
-    got = [d for d in got if d["id"] not in seen and not (d["by"] == me and noted & {f.casefold() for f in d["files"]})]       # 내가 적은 것은 이 컴퓨터의 기록으로 이미 알린다
+    flat = lambda s: re.sub(r"\W+", "", s).casefold()  # noqa: E731
+    mine = [flat(r["text"]) for r in prj.all("SELECT text, files FROM live_notes WHERE kind='failed'") if want & {f.casefold() for f in json.loads(r["files"])}] if editing else []
+    got = [d for d in got if d["id"] not in seen and not (d["by"] == me and any(flat(d["did_not_work"]) in x for x in mine))]       # 고칠 때는 이 컴퓨터에 내가 적은 것을 따로 알리므로 똑같은 것은 뺀다
     got = got[: max(0, min(each * len(want), most - len(seen)))]
     if not got:
         return ""

@@ -101,7 +101,7 @@ def take(store: Store, who: Actor, p: SessionIn) -> dict[str, Any]:
     if p.upto <= p.after or sum(len(x.text) for x in p.lines) > MOST_CHARS:
         raise Refused("보낸 범위가 맞지 않거나 너무 큽니다.")
     lines = [summarize.Line(x.who, clean(x.text)[0], _time(x.t or p.ended), x.k) for x in p.lines]      # PC 가 가렸어도 Azure 로 보내기 전에 한 번 더
-    files = [f for f in dict.fromkeys(clean(x)[0] for x in p.files) if len(f) <= 300 and not re.match(r"[/\\~]|[A-Za-z]:", f) and ".." not in f.split("/")]
+    files = [f for f in dict.fromkeys(clean(x)[0] for x in p.files) if summarize.inside(f)]
     got: dict[str, Any] = {"goal": "", "done": [], "failed": [], "remaining": [], "decisions": [], "changes": [], "unplaced": [], "tried": [], "facts": [], "fact_changes": [], "dropped": 0}
     have = decisions.own(store, who, p.project, p.session)
     if any(x.who in "UPA" for x in lines):

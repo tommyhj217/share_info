@@ -70,7 +70,7 @@ def run(payload: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
         return {**_context(said, "UserPromptSubmit", e["tool"]), "systemMessage": said}
     if kind == "tool" and (e.get("files") or e.get("seen")):
         files = (row or {}).get("files") or [relative(f, prj.root, e["cwd"]) for f in e.get("seen") or []]
-        got = [x for x in (_lesson(prj, sid, files) if e.get("files") else "", team.tried_on(prj, sid, files), team.for_files(prj, sid, files)) if x]
+        got = [x for x in (_lesson(prj, sid, files) if e.get("files") else "", team.tried_on(prj, sid, files, bool(e.get("files"))), team.for_files(prj, sid, files)) if x]
         return _context("\n\n".join(got), "PostToolUse", e["tool"]) if got else {}
     if kind == "stop" and not e.get("again"):
         return _nudge(prj, sid, task, t)
