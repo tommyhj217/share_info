@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% from "task_row.html" import row, due, tags %}{% block title %}오늘{% endblock %}{% block main %}<h1>오늘 <span class="dim">{{ t.day }}</span></h1>
+{% set csrf %}<input type="hidden" name="csrf" value="{{ me.csrf }}">{% endset %}
+{% if problem %}<div class="warn">{{ problem }}</div>{% endif %}
+<div class="cards">
+<div class="col">
+<section class="card"><h2>내 할 일</h2><ul class="rows">{% for x in t.mine %}<li><div class="line"><span><a href="/w/{{ x.tid }}">{{ x.title }}</a>{{ tags(x) }}</span>{{ due(x) or '<span></span>'|safe }}</div></li>{% else %}<li class="dim">7일 안에 마감이거나 하는 중인 일이 없습니다.</li>{% endfor %}</ul>
+<p class="dim"><a href="/w?owner=me">모두 보기</a>{% if t.rest %} · 여기 없는 것 {{ t.rest }}건{% endif %}</p></section>
+<section class="card o3"><h2>확인할 것</h2><ul class="rows">{% for name, n, href in (('지식 제안', t.count.know, '/review'), ('할 일 제안', t.count.task, '/review'), ('에이전트가 다 했다고 한 내 일', t.count.claim, '/review'), ('에이전트가 막혔다고 한 내 일', t.count.stuck, '/review'),
+ ('담당자 없는 할 일', t.count.nobody, '/w?owner=none'), ('팀에 보이는 확인 전 결정', count.open, '/d'), ('이유가 빈 내 결정', t.count.why, '/r'), ('나만 보는 결정과 요약', count.mine + count.records, '/r')) if n %}<li class="line"><a href="{{ href }}">{{ name }}</a><b>{{ n }}</b></li>{% else %}<li class="dim">지금 확인할 것이 없습니다.</li>{% endfor %}</ul></section>
+<section class="card o5" id="memo"><h2>빠른 메모 <span class="dim">나만 봄</span></h2><form method="post" action="/memo">{{ csrf }}<textarea name="text" rows="2" maxlength="2000" required placeholder="생각난 것을 적어 두기" aria-label="빠른 메모"></textarea><div class="bar"><button class="go">남기기</button></div></form>
+{% macro memo(n) %}<li><div style="white-space:pre-wrap">{{ n.text }}</div><form class="bar" method="post" action="/memo/{{ n.id }}">{{ csrf }}<span class="dim">{{ n.created|when }}{% if n.masked %} · 가린 곳 {{ n.masked }}{% endif %}</span><button name="do" value="task">팀 할 일로</button><button name="do" value="discard">지우기</button></form></li>{% endmacro %}
+<ul class="rows">{% for n in memos[:3] %}{{ memo(n) }}{% endfor %}</ul>{% if memos|length > 3 %}<details><summary>메모 {{ memos|length - 3 }}개 더</summary><ul class="rows">{% for n in memos[3:] %}{{ memo(n) }}{% endfor %}</ul></details>{% endif %}
+{% if memos %}<p class="dim">지우면 되돌릴 수 없습니다. 할 일로 옮기면 팀이 봅니다.</p>{% endif %}</section>
+</div><div class="col">
+<section class="card o2"><h2>나에게 맡긴 일</h2><ul class="rows">{% for x in t.given %}<li><div class="line"><a href="/w/{{ x.tid }}">{{ x.title }}</a>{{ due(x) or '<span></span>'|safe }}</div><div class="dim">{{ x.giver }} 님이 맡김</div>
+<form class="bar" method="post" action="/w/{{ x.tid }}/do">{{ csrf }}<input type="hidden" name="back" value="today"><button class="go" name="do" value="accept">받기</button><button name="do" value="give_back">돌려주기</button></form></li>{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>
+{% if t.sent %}<h2>내가 맡기고 기다리는 일</h2><ul class="rows">{% for x in t.sent %}<li><a href="/w/{{ x.tid }}">{{ x.title }}</a><div class="dim">{{ x.offered }} 님이 받기 전</div></li>{% endfor %}</ul>{% endif %}</section>
+<section class="card o4"><h2>가져갈 수 있는 인계</h2><ul class="rows">{% for h in hands['items'][:5] %}<li><a href="/h/{{ h.id[2:] }}">{{ h.summary }}</a><div class="dim">{{ h.by }} · {{ h.posted }}{% if h.project %} · {{ h.project }}{% endif %}</div></li>{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>{% if hands.total > 5 %}<p class="dim"><a href="/h">모두 보기</a> · {{ hands.total }}건</p>{% endif %}</section>
+<section class="card o6"><h2>어제부터 바뀐 것</h2><ul class="rows">{% for c in t.changed %}<li><span class="dim">{{ c.what }}</span><div><a href="{{ c.href }}">{{ c.text }}</a></div></li>{% else %}<li class="dim">없습니다.</li>{% endfor %}</ul>{% if t.changed_more %}<p class="dim"><a href="/changes">변경 기록</a>에 {{ t.changed_more }}건 더</p>{% endif %}</section>
+</div>
+</div>
+<p class="dim">마지막 자동 백업 {{ backup.last|when or '없음' }} · {{ backup.count }}개 보관</p>{% endblock %}

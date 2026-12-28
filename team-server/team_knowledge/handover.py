@@ -32,7 +32,7 @@ def _row(db: sqlite3.Connection, who: Actor, hid: int) -> sqlite3.Row:
     return r  # type: ignore[no-any-return]
 
 
-def post(store: Store, who: Actor, summary: str, project: str = "", **parts: str) -> dict[str, Any]:
+def post(store: Store, who: Actor, summary: str, project: str = "", task: str = "", **parts: str) -> dict[str, Any]:
     assert who.member and set(parts) == set(FIELDS)
     summary, hits = text_field("한 줄 요약(summary)", summary, 160, one_line=True)
     project, n = text_field("프로젝트", project, 40, one_line=True, empty=True)
@@ -42,15 +42,18 @@ def post(store: Store, who: Actor, summary: str, project: str = "", **parts: str
         hits += n
     cols = ["project", "summary", *FIELDS]
     vals = [project, summary, *(parts[k] for k in FIELDS)]
+    from . import tasks
+    from .knowledge import ref
     with store.write() as db:
-        same = db.execute(f"SELECT id FROM handovers WHERE status='open' AND member=? AND {' AND '.join(c + '=?' for c in cols)}", (who.member, *vals)).fetchone()
+        tid = tasks.linkable(db, who, ref(task, "W")) if task.strip() else None
+        same = db.execute(f"SELECT id FROM handovers WHERE status='open' AND member=? AND task IS ? AND {' AND '.join(c + '=?' for c in cols)}", (who.member, tid, *vals)).fetchone()
         if same:                                               # 연결이 끊겨 두 번 보낸 것. 두 건이 되면 두 사람이 같은 일을 가져간다
             return {"id": f"H-{same['id']}", "changed": False, "message": "같은 인계가 이미 올라가 있어 새로 올리지 않았습니다."}
-        hid = db.execute(f"INSERT INTO handovers({','.join(cols)},member,client,created,masked,status) VALUES({','.join('?' * len(cols))},?,?,?,?,'withdrawn')",
-                         (*vals, who.member, who.client, stamp(), hits)).lastrowid
+        hid = db.execute(f"INSERT INTO handovers({','.join(cols)},task,member,client,created,masked,status) VALUES({','.join('?' * len(cols))},?,?,?,?,?,'withdrawn')",
+                         (*vals, tid, who.member, who.client, stamp(), hits)).lastrowid
         assert hid
         move(db, who, "post", "handover", hid, EMPTY, {"status": "open"})
-        return {"id": f"H-{hid}", "changed": True, "masked": hits, "message": "인계를 올렸습니다. 한 사람만 가져갈 수 있습니다."
+        return {"id": f"H-{hid}", "changed": True, "masked": hits, "message": "인계를 올렸습니다. 한 사람만 가져갈 수 있습니다." + (f" 가져간 사람이 W-{tid} 의 담당자가 됩니다." if tid else "")
                 + (f" 비밀값이나 개인정보로 보이는 {hits}곳을 가리고 저장했습니다." if hits else "")}
 
 
@@ -69,7 +72,14 @@ def listing(store: Store, who: Actor, status: str = "open", project: str = "", l
 
 def read(store: Store, who: Actor, hid: int) -> dict[str, Any]:
     with store.read() as db:
-        return whole(_row(db, who, hid))
+        return _linked(db, who, _row(db, who, hid))
+
+
+def _linked(db: sqlite3.Connection, who: Actor, r: sqlite3.Row) -> dict[str, Any]:
+    """이어진 할 일의 번호는 볼 수 있을 때만 붙인다."""
+    from .tasks import seen_link
+    tid = seen_link(db, who, r["task"])
+    return {**whole(r), **({"task": f"W-{tid}"} if tid else {})}
 
 
 def alerts(store: Store) -> dict[int, list[dict[str, Any]]]:
@@ -84,6 +94,7 @@ def alerts(store: Store) -> dict[int, list[dict[str, Any]]]:
 def claim(store: Store, who: Actor, hid: int) -> dict[str, Any]:
     """먼저 온 한 사람만 가져간다. 같은 사람이 다시 부르면 같은 내용을 준다."""
     assert who.member
+    from .tasks import take
     with store.write() as db:
         r = _row(db, who, hid)
         if r["status"] == "withdrawn":
@@ -92,5 +103,8 @@ def claim(store: Store, who: Actor, hid: int) -> dict[str, Any]:
             raise Refused(f"H-{hid} 는 이미 {r['taker']} 님이 가져갔습니다. 다른 인계를 고르거나 {r['taker']} 님과 이야기하세요.")
         if r["status"] == "open":
             move(db, who, "claim", "handover", hid, {k: r[k] for k in EMPTY}, {"status": "claimed", "claimed_by": who.member, "claimed_client": who.client, "claimed_at": stamp()})
-            return {**whole(_row(db, who, hid)), "message": "가져왔습니다. 이제 이 일은 이 사용자의 것입니다."}
-        return {**whole(r), "message": "이미 이 사용자가 가져간 인계입니다."}
+            if r["task"]:
+                take(db, who, r["task"], hid)                  # 바로 다음 줄이어야 되돌릴 때 함께 돌아간다
+            got = _linked(db, who, _row(db, who, hid))
+            return {**got, "message": "가져왔습니다. 이제 이 일은 이 사용자의 것입니다." + (f" {got['task']} 의 담당자도 이 사용자입니다." if "task" in got else "")}
+        return {**_linked(db, who, r), "message": "이미 이 사용자가 가져간 인계입니다."}

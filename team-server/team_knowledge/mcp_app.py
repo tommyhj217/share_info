@@ -1,4 +1,4 @@
-"""/mcp : 에이전트가 쓰는 도구 11개 (MCP Streamable HTTP, 상태 없음).
+"""/mcp : 에이전트가 쓰는 도구 15개 (MCP Streamable HTTP, 상태 없음).
 
 - 토큰의 주인이 곧 부른 사람이다. 도구 인자로 다른 사람인 척할 수 없다.
 - 승인 · 거절 · 되돌리기 · 민감 표시 · 문서 가져오기는 도구로 없다. 사람이 웹 화면에서만 한다.
@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.types import ASGIApp
 
-from . import __version__, decisions, handover, knowledge, members
+from . import __version__, decisions, handover, knowledge, members, tasks
 from .store import Actor, Refused, Store
 
 log = logging.getLogger("team_knowledge")
@@ -37,6 +37,8 @@ INSTRUCTIONS = """팀 지식 공유 서버입니다.
 - 한 주제에는 글 하나입니다. 이미 있으면 그 판을 읽고, 일부만 고칠 때는 knowledge_replace 나 knowledge_append 를, 통째로 고칠 때는 base_revision 을 넣은 knowledge_propose 를 쓰세요.
 - "왜 이렇게 했지?" 는 decision_search 로 찾으세요. 파일을 크게 바꾸기 전에도 그 파일의 결정을 찾아보세요. [말한 것] 은 사람이 한 말, [동의함] 은 AI 제안에 동의한 것, [AI 추정] 은 확인되지 않은 것입니다.
 - 결정의 이유가 '이유 미확인' 이면 모른다고 답하세요. 그럴듯한 이유를 지어내지 마세요. '확인 전' 은 사람이 아직 맞다고 하지 않은 것이고, '바뀜' 은 지금은 쓰지 않는 결정입니다.
+- 사용자가 맡은 일은 task_list(mine=true) 로 봅니다. 할 일의 상태 · 담당자 · 마감일은 사람이 웹 화면에서만 바꿉니다. 새 일은 사용자가 올리자고 할 때 task_propose 로 제안하고, 맡은 일의 진행은 task_report 로 보고하세요.
+- task_report 의 done 은 '다 했다고 함' 일 뿐 끝난 것이 아닙니다. 확인하지 못한 것이 있으면 함께 적고, 사용자에게 끝났다고 말하지 마세요. 이 컴퓨터의 share-info 로 일을 나눌 때는 source 에 W-번호를 적으세요.
 - 비밀번호, 키, 개인정보, 사람 이름은 적지 마세요. 확인하지 않은 것은 사실처럼 적지 말고 근거(source)를 적으세요."""
 
 Scope = Annotated[Literal["common", "field", "project"], Field(description="common=팀 공통, field=분야, project=프로젝트")]
@@ -98,6 +100,7 @@ class Post(_Args):
     failed: str = Field(description="해 봤는데 안 된 것과 이유. 없으면 '없음'")
     decided: str = Field(description="정한 것과 이유. 없으면 '없음'")
     remaining: str = Field(description="남은 일. 바로 이어서 할 것부터")
+    task: str = Field("", description="이어진 할 일의 W-번호. 이 사용자가 담당일 때만. 가져간 사람이 그 할 일의 담당자가 됨")
 
 
 class Listing(_Args):
@@ -125,6 +128,35 @@ class Decision(_Args):
     id: str = Field(description="D-번호")
 
 
+class TaskList(_Args):
+    query: str = Field("", max_length=300, description="찾을 낱말 몇 개. 비우면 전체")
+    state: Literal["open", "proposed", "done", "all"] = Field("open", description="open=아직 안 끝난 것")
+    mine: bool = Field(False, description="이 사용자가 담당인 것만")
+    project: str = Field("", max_length=80)
+    limit: int = Field(20, ge=1, le=50)
+    offset: int = Field(0, ge=0)
+
+
+class TaskOne(_Args):
+    id: str = Field(description="W-번호")
+
+
+class TaskPropose(_Args):
+    title: str = Field(description=f"무엇을 하는 일인지 한 줄 ({tasks.TITLE}자까지)")
+    body: str = Field("", description="왜 하는지와, 무엇이 되면 끝인지")
+    project: str = Field("", description="프로젝트 이름")
+    priority: Literal[1, 2, 3] = Field(2, description="1=먼저, 2=보통, 3=나중")
+    due: str = Field("", description="권하는 마감일 (2026-12-31 꼴). 사용자가 말한 날이 없으면 비움")
+    owner: str = Field("", description="권하는 담당자의 이름. 사용자가 말하지 않았으면 비움")
+    source: str = Field("", description="어디서 나온 일인지 (사용자 요청, 회의, 문서)")
+
+
+class TaskReport(_Args):
+    id: str = Field(description="W-번호. 이 사용자가 담당인 것만")
+    kind: Literal["progress", "blocked", "done"] = Field(description="progress=진행, blocked=막힘, done=다 했다고 봄")
+    text: str = Field(description="한 일과 확인한 방법, 확인하지 못한 것. 막혔으면 이유와 필요한 것")
+
+
 def _why(s: Store, w: Actor, a: Why) -> dict[str, Any]:
     got = decisions.search(s, w, **a.model_dump())
     return {**got, "items": [decisions.for_agent(v) for v in got["items"]]}
@@ -143,6 +175,11 @@ TOOLS: dict[str, tuple[str, type[_Args], bool, Run]] = {
                          lambda s, w, a: knowledge.edit(s, w, knowledge.ref(a.id), a.base_revision, a.text, None, a.summary, a.source)),
     "decision_search": ("왜 이렇게 만들었는지, 무엇을 버렸는지 찾습니다. 프로젝트 · 분야 · 파일 · 낱말로 찾습니다. 말한 것과 AI 추정을 나눠 줍니다.", Why, True, _why),
     "decision_read": ("결정 하나와, 그것이 바꾼 옛 결정들을 읽습니다.", Decision, True, lambda s, w, a: decisions.read(s, w, knowledge.ref(a.id, "D"))),
+    "task_list": ("팀의 할 일을 봅니다. 담당자, 마감일, 상태를 한 줄씩 줍니다.", TaskList, True, lambda s, w, a: tasks.listing(s, w, **a.model_dump())),
+    "task_read": ("할 일 하나의 내용과 보고, 이어진 인계를 읽습니다.", TaskOne, True, lambda s, w, a: tasks.read(s, w, knowledge.ref(a.id, "W"))),
+    "task_propose": ("새 할 일을 제안합니다. 사람이 웹 화면에서 받아들여야 할 일이 됩니다. 사용자가 올리자고 한 것만 부르세요.", TaskPropose, False, lambda s, w, a: tasks.propose(s, w, **a.model_dump())),
+    "task_report": ("이 사용자가 담당인 할 일에 진행 · 막힘 · 다 함을 보고합니다. 상태는 바뀌지 않고, 사람이 확인해야 끝납니다.", TaskReport, False,
+                    lambda s, w, a: tasks.report(s, w, knowledge.ref(a.id, "W"), a.kind, a.text)),
     "handover_post": ("하던 일을 다른 사람이 이어받게 올립니다. 다섯 칸을 모두 적습니다.", Post, False, lambda s, w, a: handover.post(s, w, **a.model_dump())),
     "handover_list": ("인계 목록을 봅니다. 한 줄 요약만 줍니다. 기본은 아직 아무도 안 가져간 것.", Listing, True, lambda s, w, a: handover.listing(s, w, **a.model_dump())),
     "handover_read": ("인계 하나를 가져가지 않고 읽기만 합니다.", One, True, lambda s, w, a: handover.read(s, w, knowledge.ref(a.id, "H"))),

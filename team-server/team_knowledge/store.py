@@ -21,7 +21,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 3
+VERSION = 4
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -66,6 +66,23 @@ CREATE TABLE decisions(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES
 CREATE INDEX decisions_space ON decisions(space, shared, member);
 CREATE TABLE pairs(a INTEGER NOT NULL REFERENCES decisions, b INTEGER NOT NULL REFERENCES decisions, verdict TEXT NOT NULL CHECK(verdict IN ('same','different')),
   member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL, PRIMARY KEY(a, b), CHECK(a < b));
+""", 4: """
+CREATE TABLE task_texts(id INTEGER PRIMARY KEY, task INTEGER REFERENCES tasks, title TEXT NOT NULL, body TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+  member INTEGER NOT NULL REFERENCES members, created TEXT NOT NULL, masked INTEGER NOT NULL);
+CREATE TABLE tasks(id INTEGER PRIMARY KEY, text INTEGER NOT NULL REFERENCES task_texts, state TEXT NOT NULL CHECK(state IN ('withdrawn','proposed','refused','todo','doing','blocked','done','dropped')),
+  priority INTEGER NOT NULL DEFAULT 2 CHECK(priority IN (1,2,3)), due TEXT, owner INTEGER REFERENCES members, offered INTEGER REFERENCES members, offered_by INTEGER REFERENCES members,
+  seen INTEGER NOT NULL DEFAULT 0, ended TEXT, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL, created TEXT NOT NULL, sensitive INTEGER NOT NULL DEFAULT 0,
+  CHECK((offered IS NULL) = (offered_by IS NULL)));
+CREATE TABLE reports(id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks, kind TEXT NOT NULL CHECK(kind IN ('progress','blocked','done','more','returned','refused')), text TEXT NOT NULL,
+  member INTEGER NOT NULL REFERENCES members, via TEXT NOT NULL CHECK(via IN ('mcp','web')), client TEXT NOT NULL, created TEXT NOT NULL, masked INTEGER NOT NULL, gone INTEGER NOT NULL);
+CREATE INDEX reports_task ON reports(task, id);
+CREATE TABLE memos(id INTEGER PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, text TEXT NOT NULL, created TEXT NOT NULL, masked INTEGER NOT NULL, gone INTEGER NOT NULL DEFAULT 0);
+ALTER TABLE handovers ADD COLUMN task INTEGER REFERENCES tasks;
+CREATE TRIGGER task_texts_keep BEFORE UPDATE OF title, body, project, source, member, created ON task_texts BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER task_texts_stay BEFORE DELETE ON task_texts BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER reports_keep BEFORE UPDATE OF task, kind, text, member, via, client, created ON reports BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER reports_stay BEFORE DELETE ON reports BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER tasks_stay BEFORE DELETE ON tasks BEGIN SELECT RAISE(ABORT, 'append only'); END;
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
@@ -76,7 +93,7 @@ TRIGGERS = {
                       "BEGIN SELECT RAISE(ABORT, 'append only'); END",
     "handovers_stay": "CREATE TRIGGER handovers_stay BEFORE DELETE ON handovers BEGIN SELECT RAISE(ABORT, 'append only'); END",
 }
-TABLES = {"entry": "entries", "handover": "handovers", "decision": "decisions", "record": "records"}         # 되돌릴 수 있는 것
+TABLES = {"entry": "entries", "handover": "handovers", "decision": "decisions", "record": "records", "task": "tasks", "report": "reports"}         # 되돌릴 수 있는 것
 
 
 class Refused(Exception):
@@ -235,8 +252,13 @@ def can_undo(db: sqlite3.Connection, c: sqlite3.Row) -> bool:
     return state_of(db, c["kind"], c["target"], after) == after
 
 
-def undo_in(db: sqlite3.Connection, who: Actor, c: sqlite3.Row) -> int:
-    return move(db, who, "undo", c["kind"], c["target"], json.loads(c["after"]), json.loads(c["before"]), undo_of=c["seq"])
+def undo_in(db: sqlite3.Connection, who: Actor, c: sqlite3.Row, note: str = "") -> int:
+    return move(db, who, "undo", c["kind"], c["target"], json.loads(c["after"]), json.loads(c["before"]), note, undo_of=c["seq"])
+
+
+def with_handover(c: sqlite3.Row) -> bool:
+    """인계를 가져가면서 함께 바뀐 할 일의 담당자. 혼자 되돌리지 않고 인계 쪽을 되돌릴 때 함께 되돌린다."""
+    return c["kind"] == "task" and c["note"].startswith("H-") and c["note"].endswith(" 와 함께")
 
 
 def undo(store: Store, who: Actor, seq: int) -> int:
@@ -257,11 +279,18 @@ def undo(store: Store, who: Actor, seq: int) -> int:
         if not can_undo(db, c):
             last = db.execute("SELECT max(seq) FROM changes WHERE kind=? AND target=? AND after IS NOT NULL", (c["kind"], c["target"])).fetchone()[0]
             raise Refused(f"그 뒤에 또 바뀌었거나 이미 되돌린 변경입니다. 가장 나중 변경은 {last}번입니다.")
-        return undo_in(db, who, c)
+        if with_handover(c):
+            raise Refused(f"인계를 가져가면서 함께 바뀐 담당자입니다. {c['note'].split()[0]} 의 '인계 가져감' 을 되돌리면 함께 돌아갑니다. 담당자만 바꾸려면 할 일 화면에서 바꿔 주세요.")
+        got = undo_in(db, who, c)
+        if c["kind"] == "handover":
+            pair = db.execute("SELECT * FROM changes WHERE seq=?", (seq + 1,)).fetchone()
+            if pair and with_handover(pair) and pair["note"].split()[0] == f"H-{c['target']}" and can_undo(db, pair):       # 그새 담당자를 또 바꿨으면 그대로 둔다
+                undo_in(db, who, pair, pair["note"])
+        return got
 
 
 def changes(store: Store, who: Actor, kind: str = "", target: int = 0, before: int = 0, limit: int = 50) -> list[dict[str, Any]]:
-    """남이 공유하지 않은 결정과 요약에 관한 줄은 빼고 준다."""
+    """남이 공유하지 않은 결정과 요약, 남의 메모에 관한 줄은 빼고 준다."""
     from .decisions import may_undo
     with store.read() as db:
         rows = db.execute(
@@ -269,6 +298,6 @@ def changes(store: Store, who: Actor, kind: str = "", target: int = 0, before: i
             "WHERE (?='' OR c.kind=? AND c.target=?) AND (?=0 OR c.seq<?) "
             "AND (c.kind<>'decision' OR EXISTS(SELECT 1 FROM decisions d WHERE d.id=c.target AND (d.member=? OR d.shared=1 AND d.gone=0))) "
             "AND (c.kind<>'record' OR EXISTS(SELECT 1 FROM records r WHERE r.id=c.target AND (r.member=? OR r.shared=1 AND r.gone=0))) "
-            "AND (c.action NOT IN ('auto_share','repo_add') OR c.member=?) GROUP BY c.seq ORDER BY c.seq DESC LIMIT ?",
-            (kind, kind, target, before, before, who.member, who.member, who.member, limit)).fetchall()
-        return [{**dict(r), "can_undo": can_undo(db, r) and may_undo(db, who, r)} for r in rows]
+            "AND (c.kind<>'memo' OR c.member=?) AND (c.action NOT IN ('auto_share','repo_add') OR c.member=?) GROUP BY c.seq ORDER BY c.seq DESC LIMIT ?",
+            (kind, kind, target, before, before, who.member, who.member, who.member, who.member, limit)).fetchall()
+        return [{**dict(r), "can_undo": can_undo(db, r) and may_undo(db, who, r) and not with_handover(r)} for r in rows]

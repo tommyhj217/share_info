@@ -45,7 +45,7 @@ TOOLS = [
     _tool("work_plan", "큰 요구를 작은 일로 나눠 제안한다. 코드는 고치지 않는다. 사용자가 터미널에서 승인해야 시작할 수 있다.", {"tasks": {
         "type": "array", "description": "할 순서대로. 한 일은 한 세션이 끝낼 만한 크기", "items": {"type": "object", "additionalProperties": False, "required": ["title", "goal", "done_when"], "properties": {
             "title": _S, "goal": {**_S, "description": "왜, 무엇을. 모르는 것은 '확인 필요' 로 적는다"}, "done_when": _DONE,
-            "source": {**_S, "description": "어디서 나온 요구인지, 예: 사용자 요청, 회의에서 정함, 에이전트 제안"},
+            "source": {**_S, "description": "어디서 나온 요구인지, 예: 사용자 요청, 회의에서 정함, 에이전트 제안. 팀 서버의 할 일이면 그 번호, 예: W-12"},
             "priority": {"type": "integer", "minimum": 1, "maximum": 3, "description": "1 먼저, 2 보통, 3 나중"},
             "area": {"type": "array", "items": _S, "description": "고칠 폴더나 파일. 시험과 문서도 넣는다. 벗어나면 사람이 확인한다"},
             "after": {"type": "array", "items": _S, "description": "먼저 끝나야 할 일. 이 목록의 첫째는 #1, 있는 작업은 T-3"}}}}}, ("tasks",)),

@@ -367,14 +367,14 @@ def test_broken_settings_stop_everything(prj):
 
 # ---- 화면
 def test_board(prj):
-    Desk(prj).create("<script>alert(1)</script>")
+    Desk(prj).create("<script>alert(1)</script>", origin="W-12 <script>")
     srv = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
     port = srv.server_address[1]
     srv.RequestHandlerClass = board.handler(port)
     Thread(target=srv.serve_forever, daemon=True).start()
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as r:
         t = r.read().decode()
-    assert "&lt;script&gt;" in t and "<script>" not in t and prj.name in t
+    assert "&lt;script&gt;" in t and "<script>" not in t and "나온 곳: W-12" in t and prj.name in t
     with pytest.raises(urllib.error.HTTPError):
         urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"Host": "evil.example"}))
     srv.shutdown()

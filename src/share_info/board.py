@@ -42,7 +42,7 @@ ul{{margin:6px 0 0;padding-left:20px}}li.warn{{color:light-dark(#a02020,#ff9a8f)
 
 def _card(v: View, esc) -> str:
     cls = "you" if v.state in MINE else "ok" if v.state == "완료" else ""
-    items = [f"<li>{esc(w)}</li>" for w in v.why] + [f"<li class='warn'>{esc(c)}</li>" for c in v.cautions]
+    items = ([f"<li>나온 곳: {esc(v.origin)}</li>"] if v.origin else []) + [f"<li>{esc(w)}</li>" for w in v.why] + [f"<li class='warn'>{esc(c)}</li>" for c in v.cautions]
     if v.state != "완료":
         items += [f"<li>기준 {esc(t)}: {esc(w)}</li>" for t, w in v.criteria] + ([f"<li>남은 일 [에이전트]: {esc(v.next[:300])}</li>"] if v.next else [])
     foot = " · ".join(filter(None, [v.who, short_time(v.active) if v.active else "", f"기준 {v.passed}/{len(v.criteria)}" if v.criteria else "완료 기준 없음"]))

@@ -54,7 +54,7 @@ def test_private_until_shared_everywhere(team):
     for look in (lambda: str(pb.known()), lambda: str(b.call("decision_search", query="SQLite")), lambda: str(b.call("decision_search")), lambda: b.web.get("/d").text, lambda: b.web.get("/r?team=1").text,
                  lambda: b.web.get("/changes").text, lambda: b.web.get("/pairs").text, lambda: b.web.get("/").text):
         assert "SQLite" not in look() and f"D-{did}" not in look() and "D-" not in look()
-    assert "확인 전 <a href=\"/d\">0건" in b.web.get("/").text
+    assert "확인 전 <a href=\"/d\">0건" in b.web.get("/review").text
     missing = b.refused("decision_read", id=f"D-{did}")
     assert missing == b.refused("decision_read", id="D-999").replace("999", str(did))      # 없는 것과 같은 답
     assert b.web.get(f"/d/{did}").status_code == 409

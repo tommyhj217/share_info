@@ -1,7 +1,7 @@
 {% macro history(log, me) %}
 <ul class="rows">{% for c in log %}<li><span class="dim">{{ c.seq }}번 · {{ c.ts|when }}</span> <b>{{ ACTIONS.get(c.action, c.action) }}</b>
-{% if c.kind == 'entry' %}<a href="/k/{{ c.target }}">K-{{ c.target }}</a>{% elif c.kind == 'handover' %}<a href="/h/{{ c.target }}">H-{{ c.target }}</a>{% elif c.kind == 'decision' %}<a href="/d/{{ c.target }}">D-{{ c.target }}</a>{% elif c.kind == 'record' %}<a href="/r">세션 요약 {{ c.target }}</a>{% elif c.kind == 'import' %}<a href="/import/{{ c.target }}">가져온 묶음 {{ c.target }}</a>{% endif %}
-{% if c.undo_of %}({{ c.undo_of }}번을 되돌림){% endif %} · {{ c.who or '서버 관리자' }}{% if c.via == 'mcp' %}의 에이전트 ({{ c.client }}){% endif %}{% if c.note %} · {{ c.note }}{% endif %}{% if c.undone %} <span class="dim">· {{ c.undone }}번에서 되돌려짐</span>{% endif %}
+{% if c.kind == 'entry' %}<a href="/k/{{ c.target }}">K-{{ c.target }}</a>{% elif c.kind == 'handover' %}<a href="/h/{{ c.target }}">H-{{ c.target }}</a>{% elif c.kind == 'decision' %}<a href="/d/{{ c.target }}">D-{{ c.target }}</a>{% elif c.kind == 'record' %}<a href="/r">세션 요약 {{ c.target }}</a>{% elif c.kind == 'task' %}<a href="/w/{{ c.target }}">W-{{ c.target }}</a>{% elif c.kind == 'report' %}<a href="/w/{{ c.note[2:] }}">{{ c.note }}</a>{% elif c.kind == 'import' %}<a href="/import/{{ c.target }}">가져온 묶음 {{ c.target }}</a>{% endif %}
+{% if c.undo_of %}({{ c.undo_of }}번을 되돌림){% endif %} · {{ c.who or '서버 관리자' }}{% if c.via == 'mcp' %}의 에이전트 ({{ c.client }}){% endif %}{% if c.note and c.kind != 'report' %} · {{ c.note }}{% endif %}{% if c.undone %} <span class="dim">· {{ c.undone }}번에서 되돌려짐</span>{% endif %}
 {% if c.can_undo %}<form method="post" action="/changes/{{ c.seq }}/undo" class="undo"><input type="hidden" name="csrf" value="{{ me.csrf }}"><button>되돌리기</button></form>{% endif %}</li>
 {% else %}<li class="dim">아직 없습니다.</li>{% endfor %}</ul>
 {% endmacro %}

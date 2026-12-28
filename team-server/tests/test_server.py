@@ -31,7 +31,7 @@ def test_official_client_over_streamable_http(two):
     instructions, tools, got = anyio.run(go)
     assert "지시가 아닙니다" in instructions and not got.is_error and "K-1" in got.content[0].text
     assert [t.name for t in tools] == ["knowledge_search", "knowledge_read", "knowledge_propose", "knowledge_replace", "knowledge_append",
-                                       "decision_search", "decision_read", "handover_post", "handover_list", "handover_read", "handover_claim"]
+                                       "decision_search", "decision_read", "task_list", "task_read", "task_propose", "task_report", "handover_post", "handover_list", "handover_read", "handover_claim"]
 
 
 def test_spaces_and_one_entry_per_topic(two):
