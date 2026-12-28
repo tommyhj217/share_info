@@ -227,7 +227,8 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     def d_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         ask = {k: req.query_params.get(k, "")[:300] for k in ("query", "project", "field", "file")}
         old = req.query_params.get("changed") == "1"
-        return show("decisions.html", me, ask=ask, changed=old, got=decisions.search(store, web(me), **ask, include_changed=old, limit=50, offset=_off(req)))
+        return show("decisions.html", me, ask=ask, changed=old, got=decisions.search(store, web(me), **ask, include_changed=old, limit=50, offset=_off(req)),
+                    tried=decisions.search(store, web(me), **ask, limit=50, kind="tried"))
 
     def d_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         did = req.path_params["id"]
@@ -266,7 +267,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     def r_do(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         do, picked = form.get("do", ""), form["picked"].split(",")
         if do == "auto" and form.get("project", "").isdigit():
-            decisions.set_auto(store, web(me), int(form["project"]), form.get("decisions") == "1", form.get("records") == "1")
+            decisions.set_auto(store, web(me), int(form["project"]), form.get("decisions") == "1", form.get("records") == "1", form.get("tried") == "1")
         elif do == "field" and form.get("project", "").isdigit():
             decisions.set_field(store, web(me), int(form["project"]), form.get("field", ""))
         elif do in ("share", "unshare", "discard"):

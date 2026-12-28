@@ -3,6 +3,9 @@
 {% macro alts(d) %}{% if d.alternatives %}<div>버린 대안</div><ul>{% for a in d.alternatives %}<li>{{ a.what }} · {{ why(a) }}</li>{% endfor %}</ul>{% endif %}{% endmacro %}
 {% macro fact(d) %}<a href="/d/{{ d.did }}">{{ d.topic }}</a> <span class="tag">{{ d.project }}</span> <span class="tag hid">나만 보임</span>{% if d.entry %} <a class="tag" href="/k/{{ d.entry }}">K-{{ d.entry }} 로 올림</a>{% endif %}
 <div>{{ by(d.what_by) }} {{ d.what }}</div><div class="dim">{{ d.id }} · {{ d.decided }}</div>{% endmacro %}
+{% macro tried(d) %}<a href="/d/{{ d.did }}">{{ d.files[0] }}</a> <span class="tag">{{ d.project }}</span> <span class="tag{{ ' said' if d.state == '확정' }}">{{ d.state }}</span>{% if d.scope != '팀' %} <span class="tag hid">{{ d.scope }}</span>{% endif %}
+<div>해 봤지만 안 됨: {{ d.what }}</div><div>까닭 {{ d.why or '적혀 있지 않음' }}</div>
+<div class="dim">{{ d.id }} · {{ d.by }} · {{ d.decided }} · 근거: {{ d.proof }}{% if d.files|length > 1 %} · {{ d.files[1:4]|join(', ') }}{% endif %}{% if d.get('also') %} · 똑같은 것 {{ d.also|length }}건 더{% endif %}</div>{% endmacro %}
 {% macro row(d) %}<a href="/d/{{ d.did }}">{{ d.topic }}</a> <span class="tag">{{ d.project }}</span> <span class="tag{{ ' said' if d.state == '확정' }}">{{ d.state }}</span>{% if d.scope != '팀' %} <span class="tag hid">{{ d.scope }}</span>{% endif %}
 <div>{{ by(d.what_by) }} {{ d.what }}</div><div>이유 {{ why(d) }}</div>
 <div class="dim">{{ d.id }} · {{ d.by }} · {{ d.decided }}{% if d.files %} · {{ d.files[:4]|join(', ') }}{% endif %}{% if d.get('also') %} · 똑같은 결정 {{ d.also|length }}건 더: {% for a in d.also %}{{ a.by }} {{ a.decided }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</div>{% endmacro %}

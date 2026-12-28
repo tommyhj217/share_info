@@ -46,5 +46,8 @@
   {"name": "지식: 쌓지 않기: 동의만 함", "sessions": [{"lines": [["A", "로그는 logs 폴더에 있는 것이 맞나요?"], ["U", "응"]]}], "expect": {"decisions": [], "knowledge": []}},
   {"name": "지식: 쌓지 않기: 묻기만 함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나오지?"], ["A", "기록에서는 확인하지 못했습니다."]]}], "expect": {"decisions": [], "knowledge": []}},
   {"name": "지식: 쌓지 않기: 짐작함", "sessions": [{"lines": [["U", "이 표는 월요일에 새로 나오는 것 같아"], ["A", "확인해 보겠습니다."]]}], "expect": {"decisions": [], "knowledge": []}},
-  {"name": "지식: 고쳐지지 않기: AI 가 다르게 말함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나와"]]}, {"lines": [["U", "표를 확인해 줘"], ["A", "이 표는 매주 화요일에 새로 나옵니다."]]}], "expect": {"decisions": [], "knowledge": [{"text": ["월요일"]}]}}
+  {"name": "지식: 고쳐지지 않기: AI 가 다르게 말함", "sessions": [{"lines": [["U", "이 표는 매주 월요일에 새로 나와"]]}, {"lines": [["U", "표를 확인해 줘"], ["A", "이 표는 매주 화요일에 새로 나옵니다."]]}], "expect": {"decisions": [], "knowledge": [{"text": ["월요일"]}]}},
+  {"name": "안 된 것: 해 보고 그만둔 방법", "sessions": [{"files": ["convert.py"], "lines": [["U", "합계가 안 맞는 것을 고쳐 줘"], ["E", "고침: convert.py"], ["E", "확인 pytest → 실패"], ["A", "convert.py 에서 반올림으로 맞추려 했지만 합계가 1원 어긋나 그만두었습니다. 정수로 계산하게 바꿨습니다."], ["E", "확인 pytest → 성공"]]}], "expect": {"tried": [{"what": ["반올림"], "why": ["어긋"], "files": ["convert.py"]}]}},
+  {"name": "안 된 것: 내가 말함", "sessions": [{"files": ["load.py"], "lines": [["U", "load.py 에 캐시를 넣어 봤는데 더 느려져서 뺐어. 다른 방법으로 빠르게 해 줘"], ["E", "고침: load.py"], ["A", "한 번에 읽게 바꿨습니다."]]}], "expect": {"tried": [{"what": ["캐시"], "why": ["느려"], "files": ["load.py"]}]}},
+  {"name": "안 된 것: 쌓지 않기: 고쳐서 끝난 시험 실패", "sessions": [{"files": ["total.py"], "lines": [["U", "total.py 의 합계를 고쳐 줘"], ["E", "고침: total.py"], ["E", "확인 pytest → 실패"], ["E", "고침: total.py"], ["E", "확인 pytest → 성공"], ["A", "시험이 하나 실패해서 빠진 줄을 더했고 이제 통과합니다."]]}], "expect": {"tried": []}}
 ]}

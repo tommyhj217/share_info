@@ -7,6 +7,7 @@
 - 본인이 나중에 자기 말로 바꾼 결정과 더한 이유는 그 결정에 바로 넣는다. 번호는 그대로이고 바꾸기 전 내용은 이력으로 남는다. 되돌리기는 본인만 한다.
 - 그 밖에 바뀐 결정은 사람이 고른다. 옛것을 지우지 않고 새것의 번호를 단다.
 - 대화에서 말한 지식(kind='fact')도 같은 표에 둔다. 이유와 대안이 없고, 늘 본인만 본다. 팀에는 본인이 '팀 지식으로 올리기' 를 누를 때만 제안으로 간다.
+- 해 봤지만 안 된 것(kind='tried')도 같은 표에 둔다. 이어진 파일이 있는 것만이고, 본인이 공유하면 같은 파일을 여는 팀원의 에이전트에게 간다.
 - 세션의 대화는 저장하지 않는다. 본인이 한 말의 문장도 저장하지 않고, 말한 것이라는 표시와 몇 번째 요청인지만 남긴다.
 """
 from __future__ import annotations
@@ -18,10 +19,11 @@ import unicodedata
 from typing import Any
 
 from .store import Actor, Refused, Store, log, move, name_key, stamp, state_of, text_field
-from .summarize import Known, cover
+from .summarize import Known, attempt, cover
 
 WHAT_BY = {"said": "말한 것", "agreed": "동의함", "inferred": "AI 추정"}
 WHY_BY = {"said": "말한 것", "inferred": "AI 추정", "none": "이유 미확인"}
+PROOF = {"check": "그때 확인이 실패한 기록이 있음", "said": "본인이 말함", "note": "작업 메모에 적힘", "ai": "AI 의 답에 적힘", "": ""}
 STATE = {"open": "확인 전", "confirmed": "확정", "rejected": "틀림"}
 # 처음 내용은 decisions 에, 바뀐 내용은 wordings 에 있다. 이름이 겹치면 앞의 칸이 쓰인다
 _ROW = ("SELECT coalesce(x.what,d.what) AS what, coalesce(x.what_by,d.what_by) AS what_by, coalesce(x.alternatives,d.alternatives) AS alternatives, coalesce(x.files,d.files) AS files, "
@@ -80,7 +82,7 @@ def set_field(store: Store, who: Actor, project: int, name: str) -> None:
         log(db, who, "field_set", "server", 0, note=f"{s['name']} → {name or '없음'}")
 
 
-def set_auto(store: Store, who: Actor, project: int, decisions: bool, records: bool) -> None:
+def set_auto(store: Store, who: Actor, project: int, decisions: bool, records: bool, tried: bool = False) -> None:
     """내 것의 자동 공유. 켠 뒤에 모인 것부터 적용한다. 지난 것과 다른 사람 것은 그대로다."""
     if not who.person:
         raise Refused("자동 공유는 사람이 웹 화면에서만 켭니다.")
@@ -88,16 +90,16 @@ def set_auto(store: Store, who: Actor, project: int, decisions: bool, records: b
         s = db.execute("SELECT name FROM spaces WHERE id=? AND kind='project'", (project,)).fetchone()
         if not s:
             raise Refused("그런 프로젝트가 없습니다.")
-        db.execute("INSERT INTO sharing(member,space,decisions,records) VALUES(?,?,?,?) ON CONFLICT(member,space) DO UPDATE SET decisions=excluded.decisions, records=excluded.records",
-                   (who.member, project, int(decisions), int(records)))
-        log(db, who, "auto_share", "server", 0, note=f"{s['name']}: 결정 {'켬' if decisions else '끔'}, 요약 {'켬' if records else '끔'}")
+        db.execute("INSERT INTO sharing(member,space,decisions,records,tried) VALUES(?,?,?,?,?) ON CONFLICT(member,space) DO UPDATE SET decisions=excluded.decisions, records=excluded.records, tried=excluded.tried",
+                   (who.member, project, int(decisions), int(records), int(tried)))
+        log(db, who, "auto_share", "server", 0, note=f"{s['name']}: 결정 {'켬' if decisions else '끔'}, 요약 {'켬' if records else '끔'}, 안 된 것 {'켬' if tried else '끔'}")
 
 
 def projects(store: Store, who: Actor) -> list[dict[str, Any]]:
     """내가 기록을 보내는 프로젝트와 자동 공유 상태."""
     with store.read() as db:
         return [dict(r) for r in db.execute(
-            "SELECT s.id, s.name, coalesce(f.name,'') AS field, coalesce(a.decisions,0) AS decisions, coalesce(a.records,0) AS records FROM spaces s LEFT JOIN spaces f ON f.id=s.field "
+            "SELECT s.id, s.name, coalesce(f.name,'') AS field, coalesce(a.decisions,0) AS decisions, coalesce(a.records,0) AS records, coalesce(a.tried,0) AS tried FROM spaces s LEFT JOIN spaces f ON f.id=s.field "
             "LEFT JOIN sharing a ON a.space=s.id AND a.member=:m WHERE s.kind='project' AND (EXISTS(SELECT 1 FROM repos p WHERE p.space=s.id AND p.member=:m) "
             "OR EXISTS(SELECT 1 FROM records r WHERE r.space=s.id AND r.member=:m)) ORDER BY s.name", {"m": who.member})]
 
@@ -117,7 +119,7 @@ def collect(store: Store, who: Actor, p: dict[str, Any], got: dict[str, Any]) ->
         space = space_of(db, p["project"])
         if r := db.execute("SELECT id, upto FROM records WHERE member=? AND session=? AND after=?", (who.member, p["session"], p["after"])).fetchone():
             return {"record": r["id"], "upto": r["upto"], "decisions": [], "again": True}
-        auto = db.execute("SELECT decisions, records FROM sharing WHERE member=? AND space=?", (who.member, space)).fetchone() or {"decisions": 0, "records": 0}
+        auto = db.execute("SELECT decisions, records, tried FROM sharing WHERE member=? AND space=?", (who.member, space)).fetchone() or {"decisions": 0, "records": 0, "tried": 0}
         rid = db.execute("INSERT INTO records(space,member,client,session,after,upto,tool,started,ended,cut,partial,goal,done,failed,remaining,dropped,created,shared) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                          (space, who.member, who.client, p["session"], p["after"], p["upto"], p["tool"], p["started"], p["ended"], int(p["cut"]), int(p["partial"]), got["goal"],
                           *(json.dumps(got[k], ensure_ascii=False) for k in ("done", "failed", "remaining")), got["dropped"], stamp(), auto["records"])).lastrowid
@@ -126,16 +128,17 @@ def collect(store: Store, who: Actor, p: dict[str, Any], got: dict[str, Any]) ->
         out, names, unplaced = [], {}, list(got.get("unplaced", []))
 
         def add(d: dict[str, Any], kind: str = "decision") -> None:
-            shared = auto["decisions"] if kind == "decision" else 0
+            shared = {"decision": auto["decisions"], "tried": auto["tried"]}.get(kind, 0)
             why = db.execute("INSERT INTO reasons(why,why_by,member,created,record) VALUES(?,?,?,?,?)", (d["why"], d["why_by"], who.member, stamp(), rid)).lastrowid
-            did = db.execute("INSERT INTO decisions(space,record,member,topic,what,what_by,reason,alternatives,files,k,decided,created,shared,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            did = db.execute("INSERT INTO decisions(space,record,member,topic,what,what_by,reason,alternatives,files,k,decided,created,shared,kind,proof) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                              (space, rid, who.member, d["topic"], d["what"], d["what_by"], why, json.dumps(d["alternatives"], ensure_ascii=False), json.dumps(d["files"], ensure_ascii=False),
-                              d["k"], d["t"] or p["ended"], stamp(), shared, kind)).lastrowid
+                              d["k"], d["t"] or p["ended"], stamp(), shared, kind, d.get("proof", ""))).lastrowid
             assert did
             db.execute("UPDATE reasons SET decision=? WHERE id=?", (did, why))
             log(db, who, "collect", "decision", did, note="자동 공유" if shared else "")
             names[d.get("name") or ""] = did
-            out.append(_where(did, d))
+            if kind != "tried":
+                out.append(_where(did, d))
         def change(d: dict[str, Any], kind: str = "decision") -> None:
             did = names.get(d["of"]) or (int(d["of"][2:]) if re.fullmatch(r"D-\d+", d["of"]) else 0)
             live = _live(db, who, space, d["t"], kind)             # 모델이 답하는 동안 바뀌었을 수 있어 여기서 다시 본다
@@ -159,6 +162,8 @@ def collect(store: Store, who: Actor, p: dict[str, Any], got: dict[str, Any]) ->
             add(d, "fact")
         for d in got.get("fact_changes", []):
             change(d, "fact")
+        for d in got.get("tried", []):
+            add(d, "tried")
         db.execute("UPDATE records SET unplaced=? WHERE id=?", (json.dumps(unplaced, ensure_ascii=False), rid))
         return {"record": rid, "upto": p["upto"], "decisions": out, "again": False}
 
@@ -238,7 +243,7 @@ def _view(r: sqlite3.Row, me: int | None) -> dict[str, Any]:
             "why": r["why"], "why_by": WHY_BY[r["why_by"]], "alternatives": [{"what": a["what"], "why": a["why"], "why_by": WHY_BY[a["why_by"]]} for a in json.loads(r["alternatives"])],
             "files": json.loads(r["files"]), "by": r["author"], "decided": r["decided"][:10], "evidence": f"{r['author']} 의 {r['tool']} 세션, {r['k']}번째 요청" if r["k"] else f"{r['author']} 의 {r['tool']} 세션",
             "state": "바뀜" if r["replaced_by"] else STATE[r["state"]], "scope": "팀" if r["shared"] else "나만 보임",
-            "kind": r["kind"], "entry": r["entry"],
+            "kind": r["kind"], "entry": r["entry"], "proof": PROOF[r["proof"]],
             "replaced_by": f"D-{r['replaced_by']}" if r["replaced_by"] and (r["new_shared"] or r["new_member"] == me) else ""}
 
 
@@ -288,10 +293,10 @@ def rows(store: Store, who: Actor, project: int = 0, changed: bool = False, kind
         return got, _judged(db, "WHERE verdict='same'")
 
 
-def search(store: Store, who: Actor, query: str = "", project: str = "", field: str = "", file: str = "", include_changed: bool = False, limit: int = 20, offset: int = 0) -> dict[str, Any]:
+def search(store: Store, who: Actor, query: str = "", project: str = "", field: str = "", file: str = "", include_changed: bool = False, limit: int = 20, offset: int = 0, kind: str = "decision") -> dict[str, Any]:
     """'왜 이렇게 했지' 를 찾는 곳. 낱말이 모두 든 것을 먼저, 없으면 절반 넘게 든 것을 준다."""
     from .knowledge import _forms
-    got, same = rows(store, who, changed=include_changed)
+    got, same = rows(store, who, changed=include_changed, kind=kind)
     f = file.strip().replace("\\", "/").removeprefix("./").casefold()
     got = [v for v in got if (not project.strip() or name_key(v["project"]) == name_key(project)) and (not field.strip() or name_key(v["field"]) == name_key(field))
            and (not f or any(x.casefold() == f or x.casefold().endswith("/" + f) or x.casefold().startswith(f.rstrip("/") + "/") for x in v["files"]))]
@@ -316,6 +321,9 @@ def for_agent(v: dict[str, Any]) -> dict[str, Any]:
     if v["kind"] == "fact":
         return {"id": v["id"], "kind": "fact", "project": v["project"], "topic": v["topic"], "decision": f"[{v['what_by']}] {v['what']}", "why": "", "state": v["state"], "files": [], "by": v["by"], "decided": v["decided"],
                 "scope": "나만 보임. 다른 곳에 옮겨 적지 마세요"} | ({"team_knowledge": f"K-{v['entry']}"} if v["entry"] else {})
+    if v["kind"] == "tried":
+        return {"id": v["id"], "kind": "tried", "project": v["project"], "did_not_work": v["what"], "why": v["why"], "proof": v["proof"], "state": v["state"], "files": v["files"], "by": v["by"], "decided": v["decided"]} | (
+            {"scope": "나만 보임. 다른 곳에 옮겨 적지 마세요"} if v["scope"] != "팀" else {}) | ({"also": [f"{a['id']} {a['by']} {a['decided']}" for a in v["also"]]} if v.get("also") else {})
     out = {"id": v["id"], "project": v["project"], "topic": v["topic"], "decision": f"[{v['what_by']}] {v['what']}", "why": f"[{v['why_by']}] {v['why']}".strip(), "state": v["state"],
            "files": v["files"], "by": v["by"], "decided": v["decided"]}
     if v["alternatives"]:
@@ -334,7 +342,8 @@ def cached(store: Store, who: Actor, key: str) -> dict[str, Any]:
     with store.read() as db:
         space = space_of(db, key)
     got, same = rows(store, who, space)
-    return {"at": stamp(), "items": [for_agent(v) for v in [*group(got, same)[:2000], *rows(store, who, space, kind="fact")[0][:500]]]}
+    return {"at": stamp(), "items": [for_agent(v) for v in [*group(got, same)[:2000], *rows(store, who, space, kind="fact")[0][:500]]],
+            "tried": [for_agent(v) for v in group([v for v in rows(store, who, space, kind="tried")[0] if v["scope"] == "팀"])[:500]]}      # 본인이 공유한 것만. 전의 PC 도구가 결정으로 읽지 않게 따로 준다
 
 
 def facts(store: Store, who: Actor, query: str = "", limit: int = 200) -> list[dict[str, Any]]:
@@ -403,7 +412,7 @@ def page(store: Store, who: Actor, did: int) -> dict[str, Any]:
                     at.append(x["id"])
                     chain.append(_view(x, who.member))
         past = _past(db, r, who.member)
-    all_rows, same = rows(store, who, r["space"])
+    all_rows, same = rows(store, who, r["space"], kind="tried" if r["kind"] == "tried" else "decision")
     me = next((g for g in group(all_rows, same) if g["did"] == did or any(a["id"] == f"D-{did}" for a in g["also"])), None)
     twins = [] if not me else [x for x in [{"id": me["id"], "by": me["by"], "decided": me["decided"], "why": me["why"], "why_by": me["why_by"]}, *me["also"]] if x["id"] != f"D-{did}"]
     return {**_view(r, who.member), "mine": r["member"] == who.member, "record": r["record"], "raw_state": r["state"], "before": chain, "past": past, "twins": twins,
@@ -449,7 +458,7 @@ def judge(store: Store, who: Actor, a: int, b: int, verdict: str) -> None:
         raise Refused("같은 결정인지, 다른 결정인지, 바뀐 것인지 골라 주세요.")
     with store.write() as db:
         x, y = _one(db, who, a), _one(db, who, b)
-        if "fact" in (x["kind"], y["kind"]):
+        if x["kind"] != "decision" or y["kind"] != "decision":
             raise Refused("결정끼리만 견줍니다.")
         if x["space"] != y["space"]:
             raise Refused("서로 다른 프로젝트의 결정입니다.")
@@ -502,6 +511,10 @@ def discard(store: Store, who: Actor, kind: str, target: int) -> None:
         if kind == "record":
             db.execute("UPDATE records SET goal='', done='[]', failed='[]', remaining='[]', unplaced='[]', gone=1 WHERE id=?", (target,))
         else:
+            if r["kind"] == "tried":                               # 세션 요약에 적힌 같은 줄도
+                gone = attempt(r["what"], db.execute("SELECT why FROM reasons WHERE id=?", (r["reason"],)).fetchone()[0])
+                kept = [x for x in json.loads(db.execute("SELECT failed FROM records WHERE id=?", (r["record"],)).fetchone()[0]) if x != gone]
+                db.execute("UPDATE records SET failed=? WHERE id=?", (json.dumps(kept, ensure_ascii=False), r["record"]))
             db.execute("UPDATE reasons SET why='' WHERE decision=?", (target,))
             db.execute("UPDATE wordings SET what='', alternatives='[]', files='[]' WHERE decision=?", (target,))
             db.execute("UPDATE decisions SET topic='', what='', alternatives='[]', files='[]', gone=1 WHERE id=?", (target,))
@@ -530,7 +543,7 @@ def set_why(store: Store, who: Actor, did: int, why: str) -> None:
     why = text_field("이유", why, 500, one_line=True)[0]
     with store.write() as db:
         r = _mine(db, who, "decision", did)
-        if r["kind"] == "fact":
+        if r["kind"] != "decision":
             raise Refused("이유는 결정에만 적습니다.")
         rid = db.execute("INSERT INTO reasons(decision,why,why_by,member,created) VALUES(?,?,'said',?,?)", (did, why, who.member, stamp())).lastrowid
         move(db, who, "why", "decision", did, {"reason": r["reason"]}, {"reason": rid})
@@ -547,7 +560,10 @@ def records(store: Store, who: Actor, mine: bool = True, limit: int = 50, before
         for r in got:
             r["decisions"] = [{**_view(d, who.member), "shared": d["shared"]} for d in db.execute(_ROW + f"WHERE d.record=? AND {_SEEN} ORDER BY d.id", (r["id"], who.member))]
             r["facts"] = [d for d in r["decisions"] if d["kind"] == "fact"]
-            r["decisions"] = [d for d in r["decisions"] if d["kind"] != "fact"]
+            r["tried"] = [d for d in r["decisions"] if d["kind"] == "tried"]
+            r["decisions"] = [d for d in r["decisions"] if d["kind"] == "decision"]
+            shown = {attempt(d["what"], d["why"]) for d in r["tried"]}
+            r["failed"] = [x for x in r["failed"] if x not in shown]              # 같은 것을 두 번 보이지 않는다
             r["changed"] = [_view(d, who.member) for d in db.execute(_ROW + f"WHERE d.record<>? AND {_SEEN} AND (d.wording IN (SELECT id FROM wordings WHERE record=?) OR d.reason IN (SELECT id FROM reasons WHERE record=?)) ORDER BY d.id",
                                                                      (r["id"], who.member, r["id"], r["id"]))]
             r["unplaced"] = [x for x in r["unplaced"] if not db.execute("SELECT 1 FROM reasons WHERE why=? AND member=? AND decision IS NOT NULL", (x["why"], who.member)).fetchone()] if mine else []
@@ -579,7 +595,7 @@ def waiting(store: Store, who: Actor) -> dict[str, int]:
     """첫 화면에 보일 수."""
     with store.read() as db:
         one = lambda q: db.execute(q, (who.member,)).fetchone()[0]  # noqa: E731
-        return {"open": db.execute("SELECT count(*) FROM decisions WHERE shared=1 AND gone=0 AND state='open' AND replaced_by IS NULL").fetchone()[0],
+        return {"open": db.execute("SELECT count(*) FROM decisions WHERE shared=1 AND gone=0 AND kind='decision' AND state='open' AND replaced_by IS NULL").fetchone()[0],
                 "mine": one("SELECT count(*) FROM decisions WHERE member=? AND shared=0 AND gone=0 AND kind='decision'"),
                 "facts": one("SELECT count(*) FROM decisions WHERE member=? AND gone=0 AND kind='fact' AND entry IS NULL AND state<>'rejected'"), "records": one("SELECT count(*) FROM records WHERE member=? AND shared=0 AND gone=0")}
 

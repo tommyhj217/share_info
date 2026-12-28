@@ -2,7 +2,7 @@
 
 나가는 것 (켠 프로젝트의, 켠 뒤에 연 세션만)
   - 요청 글과 AI 의 답 글, 에이전트 메모: 비밀값과 개인정보를 가린 뒤에. 서버는 요약하는 동안만 메모리에 두고 저장하지 않는다
-  - 고친 파일의 저장소 기준 경로, 확인 명령의 종류와 결과(`pytest 성공`)
+  - 고친 파일과 안 된 시도를 적은 파일의 저장소 기준 경로, 확인 명령의 종류와 결과(`pytest 성공`)
   - 프로젝트 이름과, 저장소 주소의 지문
 나가지 않는 것: 돌린 명령과 그 출력, 파일 내용, 대화 파일, 저장소 밖 경로, '기록 중지' 한 세션
 """
@@ -266,7 +266,10 @@ def _rows(prj: Project, s: Any) -> tuple[list[dict[str, Any]], int]:
     for r in prj.all("SELECT * FROM live_notes WHERE session=? AND t>? AND t<=? AND by<>'person' AND text<>'' ORDER BY id", s["id"], since, until):
         kind = {"failed": "해 봤지만 안 됨", "decision": "정함", "next": "남은 일", "progress": "한 일"}.get(r["kind"])
         if kind:
-            add("N", f"{kind}: {r['text']}", r["t"], late(r["t"]), extra=True)
+            files = [f for f in json.loads(r["files"]) if not f.startswith("(")] if r["kind"] == "failed" else []
+            add("N", f"{kind}: {r['text']}" + (f" (파일: {', '.join(files)})" if files else ""), r["t"], late(r["t"]), extra=True)
+            if files:                                              # 어느 파일에서 안 됐는지 알아야 그 파일을 여는 팀원에게 보일 수 있다
+                out[-1]["files"] = files
     return sorted(out, key=lambda x: x["at"]), new[-1]["n"]
 
 
@@ -328,7 +331,8 @@ def _pull(prj: Project) -> None:
     """늘 전부 새로 받는다. 동료가 공유를 거둔 것이 이 컴퓨터에 남지 않게."""
     t = on(prj)
     assert t
-    items = call(f"/api/decisions?project={t['key']}").get("items") or []
+    got = call(f"/api/decisions?project={t['key']}")
+    items = [*(got.get("items") or []), *(got.get("tried") or [])]
     with prj.tx() as db:
         db.execute("DELETE FROM team")
         db.executemany("INSERT OR REPLACE INTO team(id,pos,data) VALUES(?,?,?)", [(str(d["id"]), i, json.dumps(d, ensure_ascii=False)) for i, d in enumerate(items) if isinstance(d, dict) and d.get("id")])
@@ -484,25 +488,32 @@ def kick(force: bool = True) -> None:
 
 
 # ---- 보여 주기
-def known(prj: Project) -> list[dict[str, Any]]:
+def _received(prj: Project) -> list[dict[str, Any]]:
     return [json.loads(r["data"]) for r in prj.all("SELECT data FROM team ORDER BY pos")] if on(prj) else []
+
+
+def known(prj: Project) -> list[dict[str, Any]]:
+    return [d for d in _received(prj) if d.get("kind") != "tried"]
 
 
 def line(d: dict[str, Any]) -> str:
     files = d.get("files") or []
     if d.get("kind") == "fact":
         return f"- {d['id']} (나만 보임) {d['topic']}: {clip(d['decision'], 300)} ({d['decided']})"
+    if d.get("kind") == "tried":
+        return (f"- {d['id']} ({d['state']}) 안 됨: {clip(d['did_not_work'], 300)}. 까닭: {clip(d['why'], 300) or '적혀 있지 않음'}. 근거: {d['proof']} "
+                f"(파일: {', '.join(files[:3])}{' 외' if len(files) > 3 else ''}, {d['by']}, {d['decided']})")
     out = f"- {d['id']} ({d['state']}{', 나만 보임' if d.get('scope') else ''}) {d['topic']}: {clip(d['decision'], 200)}. 이유 {clip(d['why'], 260)}"
     if d.get("rejected"):
         out += ". 고르지 않은 것: " + "; ".join(clip(x, 140) for x in d["rejected"][:3])
     return out + (f" (파일: {', '.join(files[:3])}{' 외' if len(files) > 3 else ''}, {d['decided']})" if files else f" ({d['decided']})")
 
 
-def _shown(prj: Project, sid: str) -> set[str]:
+def _shown(prj: Project, sid: str, part: str = "ids") -> set[str]:
     """대화를 줄인 뒤에는 다시 보여 줄 수 있게, 마지막으로 연 뒤의 것만 센다."""
     got: set[str] = set()
     for e in prj.all("SELECT data FROM events WHERE session=? AND kind='shown' AND n>(SELECT coalesce(max(n),0) FROM events WHERE session=? AND kind='start')", sid, sid):
-        got.update(json.loads(e["data"])["ids"])
+        got.update(json.loads(e["data"]).get(part) or [])
     return got
 
 
@@ -545,11 +556,28 @@ def for_files(prj: Project, sid: str, files: list[str], each: int = 3, most: int
     return f"이 파일을 두고 전에 정한 것입니다 [팀 서버]. {HEAD}\n" + "\n".join(line(d) for d in got)
 
 
+def tried_on(prj: Project, sid: str, files: list[str], each: int = 2, most: int = 6) -> str:
+    """이 파일을 두고 팀에서 해 봤지만 안 된 것. 읽을 때 알려야 되풀이하기 전에 안다. 한 세션에서 같은 것은 한 번만."""
+    want = {f.casefold() for f in files if not f.startswith("(")}
+    got = [d for d in _received(prj) if d.get("kind") == "tried" and want & {f.casefold() for f in d.get("files") or []}] if want else []
+    if not got:
+        return ""
+    me, seen = server().get("name"), _shown(prj, sid, "tried")
+    noted = {f.casefold() for r in prj.all("SELECT files FROM live_notes WHERE kind='failed'") for f in json.loads(r["files"])}
+    got = [d for d in got if d["id"] not in seen and not (d["by"] == me and noted & {f.casefold() for f in d["files"]})]       # 내가 적은 것은 이 컴퓨터의 기록으로 이미 알린다
+    got = got[: max(0, min(each * len(want), most - len(seen)))]
+    if not got:
+        return ""
+    prj.log("shown", {"ids": [], "tried": [d["id"] for d in got]}, session=sid)
+    return (f"이 파일을 두고 팀에서 해 봤지만 안 된 것입니다 [팀 서버]. {HEAD} 그때 안 됐다는 기록이라 지금은 다를 수 있습니다. "
+            "'확인 전' 은 사람이 맞는지 보지 않은 것입니다. 같은 방법을 쓰려면 까닭이 지금도 맞는지 먼저 보세요.\n" + "\n".join(line(d) for d in got))
+
+
 def decisions(prj: Project, words: str) -> str:
     """받아 둔 결정에서 찾는다. 번호 하나를 적으면 내가 한 말의 원래 문장까지 (이 컴퓨터에만 있다)."""
     if not on(prj):
         raise Refused("이 프로젝트는 팀 서버에 켜져 있지 않습니다. `share-info team on` 을 먼저 실행하세요.")
-    ds = known(prj)
+    ds = _received(prj)
     m = re.fullmatch(r"\s*[dD]-?(\d+)\s*", words)
     if m:
         d = next((x for x in ds if x["id"] == f"D-{m[1]}"), None)
@@ -572,7 +600,7 @@ def status(prj: Project) -> list[tuple[bool, str]]:
         return [(not t.get("on"), f"팀 서버 {s['url']}: {why}")]
     st, every = _state(), waiting(prj)
     rows, dead = [r for r in every if not given_up(prj, r)], [r for r in every if given_up(prj, r)]
-    out = [(True, f"팀 서버 {s['url']}: '{t['name']}' 로 켜짐. 받아 둔 결정 {len(known(prj))}개, 마지막 통신 {short_time(st.get('last')) if st.get('last') else '없음'}")]
+    out = [(True, f"팀 서버 {s['url']}: '{t['name']}' 로 켜짐. 받아 둔 결정과 지식 {len(known(prj))}개, 안 된 시도 {len(_received(prj)) - len(known(prj))}개, 마지막 통신 {short_time(st.get('last')) if st.get('last') else '없음'}")]
     if st.get("denied"):
         out.append((False, f"보내지 못함: {st['denied']}"))
     bad = [r for r in rows if r["problem"]]

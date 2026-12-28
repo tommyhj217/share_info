@@ -159,7 +159,8 @@ class TaskReport(_Args):
 
 def _why(s: Store, w: Actor, a: Why) -> dict[str, Any]:
     got = decisions.search(s, w, **a.model_dump())
-    return {**got, "items": [decisions.for_agent(v) for v in got["items"]]}
+    tried = decisions.search(s, w, a.query, a.project, a.field, a.file, limit=5, kind="tried")["items"] if (a.query.strip() or a.file.strip()) and not a.offset else []
+    return {**got, "items": [decisions.for_agent(v) for v in got["items"]]} | ({"tried": [decisions.for_agent(v) for v in tried]} if tried else {})
 
 
 def _know(s: Store, w: Actor, a: Search) -> dict[str, Any]:
@@ -178,7 +179,7 @@ TOOLS: dict[str, tuple[str, type[_Args], bool, Run]] = {
                           lambda s, w, a: knowledge.edit(s, w, knowledge.ref(a.id), a.base_revision, a.new_text, a.old_text, a.summary, a.source)),
     "knowledge_append": ("있는 지식 글의 끝에 덧붙이자고 제안합니다. 사람이 승인해야 확정됩니다.", Append, False,
                          lambda s, w, a: knowledge.edit(s, w, knowledge.ref(a.id), a.base_revision, a.text, None, a.summary, a.source)),
-    "decision_search": ("왜 이렇게 만들었는지, 무엇을 버렸는지 찾습니다. 프로젝트 · 분야 · 파일 · 낱말로 찾습니다. 말한 것과 AI 추정을 나눠 줍니다.", Why, True, _why),
+    "decision_search": ("왜 이렇게 만들었는지, 무엇을 버렸는지 찾습니다. 프로젝트 · 분야 · 파일 · 낱말로 찾습니다. 말한 것과 AI 추정을 나눠 줍니다. 팀원이 해 봤지만 안 된 것은 tried 에 따로 줍니다.", Why, True, _why),
     "decision_read": ("결정 하나와, 그것이 바꾼 옛 결정들을 읽습니다.", Decision, True, lambda s, w, a: decisions.read(s, w, knowledge.ref(a.id, "D"))),
     "task_list": ("팀의 할 일을 봅니다. 담당자, 마감일, 상태를 한 줄씩 줍니다.", TaskList, True, lambda s, w, a: tasks.listing(s, w, **a.model_dump())),
     "task_read": ("할 일 하나의 내용과 보고, 이어진 인계를 읽습니다.", TaskOne, True, lambda s, w, a: tasks.read(s, w, knowledge.ref(a.id, "W"))),

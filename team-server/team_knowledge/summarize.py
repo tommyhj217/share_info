@@ -27,7 +27,10 @@ PROMPT = """코딩 작업 세션의 기록을 한국어로 정리한다. 아래 
 기록에 있는 것만 쓰고 짐작해서 채우지 않는다. 비면 빈 글이나 빈 목록으로 둔다. 비밀번호, 키, 사람 이름은 쓰지 않는다.
 사용자의 문장을 통째로 길게 옮기지 말고 짧게 쓴다. (said_quote 와 why_quote 만 글자 그대로이고, 이 둘은 확인에만 쓰고 버린다.)
 - lines 에는 근거가 된 줄 번호를 넣는다. 근거가 없는 것은 쓰지 않는다.
-- goal: 이 세션의 목표 한 줄. done: 한 일. failed: 해 봤는데 안 된 것과 까닭. remaining: 남은 일. 각각 짧은 한 줄씩.
+- goal: 이 세션의 목표 한 줄. done: 한 일. remaining: 남은 일. 각각 짧은 한 줄씩.
+- failed: 해 봤지만 안 되어 그만두었거나 다른 방법으로 바꾼 것. 다른 사람이 같은 헛수고를 하지 않게 하려고 적는다. 고쳐서 끝난 시험 실패나 오타는 넣지 않는다.
+  - what: 무엇을 해 봤는지. why: 왜 안 됐는지. 기록에 까닭이 없으면 빈 글. lines 에는 그 시도와 안 된 것이 적힌 줄을 모두 넣는다.
+  - files: 그 시도를 한 파일. 기록에 고쳤다고 나온 경로만 적고, 확실하지 않으면 빈 목록.
 - decisions: 앞으로의 작업에 영향을 주는 선택만. 단순한 작업 지시나 한 일은 넣지 않는다.
   - 이유는 결정이 아니다. 사용자가 말한 이유('이유는 …', '…해서', '…니까', '… 때문에')는 따로 결정으로 만들지 말고, 그 이유로 정한 결정의 why 에 넣는다. 다음 말에서 나중에 댄 이유도 그 결정의 why 에 넣는다.
   - of: 처음 정한 것이면 빈 글. 사용자가 이미 있는 결정을 바꾸거나 그 이유를 말했으면 그 결정의 번호. '이미 있는 결정' 목록의 것은 'D-3' 처럼, 이 답의 decisions 가운데 앞에 적은 것은 '#1'(첫째) 처럼 적는다.
@@ -54,7 +57,7 @@ def _obj(**props: Any) -> dict[str, Any]:
 
 _S, _LINES = {"type": "string"}, {"type": "array", "items": {"type": "integer"}}
 _ITEM = _obj(text=_S, lines=_LINES)
-SCHEMA = _obj(goal=_ITEM, done={"type": "array", "items": _ITEM}, failed={"type": "array", "items": _ITEM}, remaining={"type": "array", "items": _ITEM},
+SCHEMA = _obj(goal=_ITEM, done={"type": "array", "items": _ITEM}, failed={"type": "array", "items": _obj(what=_S, why=_S, lines=_LINES, files={"type": "array", "items": _S})}, remaining={"type": "array", "items": _ITEM},
               decisions={"type": "array", "items": _obj(topic=_S, what=_S, lines=_LINES, said_quote=_S, agreed_line={"type": "integer"}, of=_S, why=_S, why_quote=_S,
                                                         alternatives={"type": "array", "items": _obj(what=_S, why=_S, why_quote=_S)}, files={"type": "array", "items": _S})},
               facts={"type": "array", "items": _obj(topic=_S, text=_S, said_quote=_S, of=_S)})
@@ -144,6 +147,11 @@ def _one_word(old: str, new: str) -> bool:
     return bool(_subject(old)) and _subject(old) == _subject(new) and len(a - b) <= 1 and len(b - a) <= 1
 
 
+def attempt(what: str, why: str) -> str:
+    """세션 요약에 적는 실패 한 줄."""
+    return what + (f" / 까닭: {why}" if why else "")
+
+
 def digits(s: str) -> set[str]:
     return set(re.findall(r"\d+", s))
 
@@ -191,6 +199,39 @@ class Check:
 
     def items(self, ds: Any) -> list[str]:
         return list(dict.fromkeys(x for x in map(self.item, (ds or [])[:20]) if x))
+
+    def _known_files(self, names: Any) -> list[str]:
+        """기록에 고쳤다고 나온 경로만."""
+        return [self.files[f] for f in dict.fromkeys(str(x).replace("\\", "/").removeprefix("./").casefold() for x in names or []) if f in self.files][:20]
+
+    def tried(self, ds: Any) -> tuple[list[str], list[dict[str, Any]]]:
+        """(세션 요약에 적을 줄, 파일에 이어 둘 실패). 파일은 근거 줄에 나오거나 그 요청에서 실제로 고친 것만 잇는다.
+        엉뚱한 파일에 붙으면 그 파일을 고치는 사람이 헛된 경고를 보므로, 이을 파일이 없으면 요약에만 남긴다."""
+        texts: list[str] = []
+        out = []
+        for d in (ds or [])[:20]:
+            what = self.item({"text": d.get("what"), "lines": d.get("lines")})
+            if not what:
+                continue
+            ids = self.cited(d.get("lines"))
+            body, why = self._body(ids), _put(d.get("why"), 300)
+            if not digits(why) <= digits(body) or cover(why, body) < LOOSE or self._copied(why):
+                why = ""
+            if (text := attempt(what, why)) in texts:
+                continue
+            texts.append(text)
+            cited = [self.lines[i - 1] for i in ids]
+            asked = {x.k for x in cited if x.k}
+            near = "\n".join([body, *(x.text for x in self.lines if x.who == "E" and x.k in asked)]).casefold()
+            files = [f for f in self._known_files(d.get("files")) if re.search(rf"(?<![\w./\-]){re.escape(f.casefold())}(?![\w/\-]|\.\w)", near)]
+            if not files:
+                continue
+            said = any(x.who == "U" and cover(what, x.text) >= SAID and not _ASK.search(x.text) for x in cited)
+            proof = "check" if any(x.who == "E" and x.text.endswith("실패") for x in cited) else "said" if said else "note" if any(x.who == "N" for x in cited) else "ai"
+            by = "said" if said else "inferred"
+            last = cited[-1]
+            out.append({"topic": files[0][-80:], "what": what, "what_by": by, "why": why, "why_by": by if why else "none", "alternatives": [], "files": files, "proof": proof, "t": last.t, "k": last.k})
+        return texts, out
 
     def _find(self, quote: str, who: str, least: int) -> int:
         """그 말이 글자 그대로 있는 줄 (1부터, 없으면 0). 띄어쓰기와 따옴표 차이만 봐준다."""
@@ -427,7 +468,7 @@ class Check:
                 alts.append({"what": self._short(name), "why": w[0], "why_by": w[1]})
             elif name:
                 self.dropped += 1
-        files = [self.files[f] for f in dict.fromkeys(str(x).replace("\\", "/").removeprefix("./").casefold() for x in d.get("files") or []) if f in self.files][:20]
+        files = self._known_files(d.get("files"))
         at = said or agreed or ids[0]
         return {"topic": topic, "what": self._short(what), "what_by": "said" if said else "agreed" if agreed else "inferred", "why": why, "why_by": why_by, "alternatives": alts, "files": files,
                 "t": self.lines[at - 1].t, "k": self.lines[at - 1].k, "line": at, "said_line": said, "why_line": why_line if why_by == "said" else 0}
@@ -446,9 +487,10 @@ def session(meter: azure.Meter, lines: list[Line], files: list[str], known: list
         found = (got.get("decisions") or [])[:30]
         new, changes, unplaced = c.decisions(found, known)
         used = [k for d in found for q in (d.get("said_quote"), d.get("why_quote")) if len(k := key(str(q or ""))) >= 4]
+        failed, tried = c.tried(got.get("failed"))
         learned, fixed = c.facts((got.get("facts") or [])[:30], facts or [], used)
-        out = {"goal": c.item(got.get("goal") or {}), "done": c.items(got.get("done")), "failed": c.items(got.get("failed")), "remaining": c.items(got.get("remaining")),
-               "decisions": new, "changes": changes, "unplaced": unplaced, "facts": learned, "fact_changes": fixed}
+        out = {"goal": c.item(got.get("goal") or {}), "done": c.items(got.get("done")), "failed": failed, "remaining": c.items(got.get("remaining")),
+               "decisions": new, "changes": changes, "unplaced": unplaced, "tried": tried, "facts": learned, "fact_changes": fixed}
     except (AttributeError, TypeError):
         raise azure.NotNow("Azure 의 답이 정한 모양이 아닙니다.", stuck=True) from None
     return {**out, "dropped": c.dropped}
