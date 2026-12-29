@@ -1,10 +1,10 @@
-"""작업 인계: 올리기 · 목록 · 읽기 · 가져가기. 한 인계는 한 사람만 가져간다."""
+"""작업 인계: 올리기 · 목록 · 읽기 · 가져가기 · 본인이 지우기. 한 인계는 한 사람만 가져간다."""
 from __future__ import annotations
 
 import sqlite3
 from typing import Any
 
-from .store import Actor, Refused, Store, move, name_key, stamp, text_field
+from .store import Actor, Refused, Store, log, move, name_key, stamp, text_field
 
 FIELDS = {"goal": "목표", "done": "한 일", "failed": "실패한 것", "decided": "정한 것", "remaining": "남은 일"}
 STATUS = {"open": "가져갈 수 있음", "claimed": "가져감", "withdrawn": "거둠"}
@@ -26,7 +26,7 @@ def whole(r: sqlite3.Row) -> dict[str, Any]:
 
 
 def _row(db: sqlite3.Connection, who: Actor, hid: int) -> sqlite3.Row:
-    r = db.execute(_ROW + "WHERE h.id=? AND (? OR h.sensitive=0)", (hid, who.person)).fetchone()
+    r = db.execute(_ROW + "WHERE h.id=? AND h.gone=0 AND (? OR h.sensitive=0)", (hid, who.person)).fetchone()
     if not r:
         raise Refused(f"H-{hid} 가 없습니다.")
     return r  # type: ignore[no-any-return]
@@ -73,6 +73,28 @@ def listing(store: Store, who: Actor, status: str = "open", project: str = "", l
 def read(store: Store, who: Actor, hid: int) -> dict[str, Any]:
     with store.read() as db:
         return _linked(db, who, _row(db, who, hid))
+
+
+def owned(store: Store, who: Actor, hid: int) -> dict[str, Any] | None:
+    """본인이 올린 것이면 지우기 전에 알려 줄 것. 남의 것이면 None."""
+    with store.read() as db:
+        r = _row(db, who, hid)
+        if r["member"] != who.member:
+            return None
+        made = db.execute("SELECT target FROM changes WHERE kind='task' AND action='task_add' AND note=?", (f"H-{hid} 로 만듦",)).fetchone()
+        return {"taker": r["taker"] if r["claimed_by"] != who.member else "", "made": made["target"] if made else 0}
+
+
+def discard(store: Store, who: Actor, hid: int) -> None:
+    """올린 본인이 글을 지운다. 되돌릴 수 없다. 번호와 지웠다는 기록만 남고, 누가 가져갔는지도 비운다."""
+    if not who.person:
+        raise Refused("지우기는 사람이 웹 화면에서만 합니다.")
+    with store.write() as db:
+        if _row(db, who, hid)["member"] != who.member:
+            raise Refused("인계는 올린 본인만 지울 수 있습니다.")
+        db.execute(f"UPDATE handovers SET project='', summary='', {', '.join(k + '=' + chr(39) * 2 for k in FIELDS)}, client='', masked=0, task=NULL, status='withdrawn', claimed_by=NULL, claimed_client=NULL, "
+                   "claimed_at=NULL, gone=1 WHERE id=?", (hid,))
+        log(db, who, "discard", "handover", hid)
 
 
 def _linked(db: sqlite3.Connection, who: Actor, r: sqlite3.Row) -> dict[str, Any]:

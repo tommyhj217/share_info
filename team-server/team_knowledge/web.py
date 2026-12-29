@@ -290,13 +290,16 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
 
     def h_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         hid = req.path_params["id"]
-        return show("handover.html", me, h=handover.read(store, web(me), hid), hid=hid, mentions=handover.alerts(store).get(hid, []), log=st.changes(store, web(me), "handover", hid))
+        return show("handover.html", me, h=handover.read(store, web(me), hid), own=handover.owned(store, web(me), hid), hid=hid, mentions=handover.alerts(store).get(hid, []), log=st.changes(store, web(me), "handover", hid))
 
     def h_mark(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         hid = req.path_params["id"]
         do = form.get("do", "")
         if do == "task":
             return RedirectResponse(f"/w/{tasks.from_handover(store, web(me), hid)}", 303)
+        if do == "discard":
+            handover.discard(store, web(me), hid)
+            return RedirectResponse("/h", 303)
         if do == "link":
             tasks.link(store, web(me), hid, knowledge.ref(form["task"], "W") if form.get("task", "").strip() else None)
         else:

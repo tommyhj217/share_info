@@ -300,7 +300,7 @@ def hide(store: Store, who: Actor, kind: str, target: int, on: bool) -> int:
     if not who.person:
         raise Refused("민감 표시는 사람이 웹 화면에서만 바꿀 수 있습니다.")
     with store.write() as db:
-        if not db.execute(f"SELECT 1 FROM {TABLES[kind]} WHERE id=?", (target,)).fetchone():
+        if not db.execute(f"SELECT 1 FROM {TABLES[kind]} WHERE id=?" + (" AND gone=0" if kind == "handover" else ""), (target,)).fetchone():
             raise Refused("그런 글이 없습니다.")
         old = state_of(db, kind, target, ("sensitive",))
         if old["sensitive"] == int(on):

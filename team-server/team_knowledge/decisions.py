@@ -583,6 +583,8 @@ def _record(r: sqlite3.Row) -> dict[str, Any]:
 
 def may_undo(db: sqlite3.Connection, who: Actor, c: sqlite3.Row) -> bool:
     """공유와 이유는 본인만, 나머지는 볼 수 있는 사람이 되돌린다. 지운 것은 되돌리지 않는다."""
+    if c["kind"] == "handover":
+        return not db.execute("SELECT gone FROM handovers WHERE id=?", (c["target"],)).fetchone()["gone"]
     table = {"decision": "decisions", "record": "records"}.get(c["kind"])
     if not table:
         return True
