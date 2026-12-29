@@ -108,7 +108,7 @@ def test_another_repo_at_the_same_path_is_another_project(tmp_path):
     a = Project.register(root)
     knowledge.add(a, "FAKE 옛 저장소의 규칙", by="person", topic="규칙")
     assert a.info["first"] and Project.open(root).id == a.id
-    shutil.rmtree(root)
+    root.rename(tmp_path / "옛 저장소")
     make_repo(root, **{"new.py": "다른 저장소\n"})
     assert Project.open(root) is None                      # 짐작해서 잇지 않는다
     b = Project.register(root)
