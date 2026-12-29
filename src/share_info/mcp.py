@@ -6,12 +6,13 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import uuid
 from typing import Any, Callable
 
-from . import __version__, brief, knowledge
+from . import __version__, brief, handover, knowledge
 from .store import Project, Refused, cli_name, repo_root
 from .work import KINDS, Desk, files_of, task_id
 
@@ -52,6 +53,7 @@ TOOLS = [
     _tool("knowledge_find", "이 프로젝트의 지식·정한 것·실패한 시도를 찾는다.", {"query": _S}, ("query",), read=True),
     _tool("knowledge_propose", "다음 작업에도 쓸 사실을 제안한다. 사람이 확정하기 전에는 사실로 쓰이지 않는다.", {
         "topic": {**_S, "description": "주제 (한 주제에 글 하나)"}, "text": _S, "files": {"type": "array", "items": _S, "description": "근거가 되는 파일"}}, ("topic", "text")),
+    _tool("work_handover", "다른 사람에게 넘길 인계 초안을 기록에서 만들어 보여 준다. 어디에도 올리지 않는다. 빠진 것은 work_note 로 적고 다시 부른다. 공유는 사용자가 터미널에서 정한다.", {"task": _S}, ("task",), read=True),
     _tool("work_history", "시간순 이력. task 를 주면 그 작업만.", {"task": _S, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, read=True),
 ]
 
@@ -59,13 +61,13 @@ TOOLS = [
 class Server:
     def __init__(self, cwd: str | None = None):
         self.cwd, self.client = cwd, ""
-        self.holder = f"mcp:{uuid.uuid4().hex[:12]}"
+        self.holder = os.environ.get("SHARE_INFO_SESSION") or f"mcp:{uuid.uuid4().hex[:12]}"      # pi 확장은 세션 번호를 알려 준다. 이어서 연 세션이 제 작업에서 밀려나지 않게
         self.jobs: dict[int, subprocess.Popen[bytes]] = {}
 
     @property
     def tool(self) -> str:
         c = self.client.lower()
-        return "claude-code" if "claude" in c else "copilot-vscode" if "visual studio code" in c or "vscode" in c else "copilot-cli" if "copilot" in c else self.client[:40] or "mcp"
+        return "claude-code" if "claude" in c else "pi" if c == "pi" else "copilot-vscode" if "visual studio code" in c or "vscode" in c else "copilot-cli" if "copilot" in c else self.client[:40] or "mcp"
 
     def project(self) -> Project:
         prj = Project.open(self.cwd)
@@ -121,6 +123,9 @@ class Server:
         r = knowledge.add(self.project(), text, by="agent", topic=topic, tool=self.tool, files=files)
         return {"proposed": f"제안으로 적었습니다 (K-{r['id']}). 사용자가 `share-info confirm K-{r['id']}` 로 확정하기 전에는 사실로 쓰지 마세요.",
                 "confirmed": f"이미 확정된 지식입니다 (K-{r['id']}).", "rejected": f"사람이 틀렸다고 한 내용입니다 (K-{r['id']}). 다시 제안하지 마세요."}[r["state"]]
+
+    def work_handover(self, task: str) -> str:
+        return handover.text(handover.draft(self.project(), task_id(task)))
 
     def work_history(self, task: str = "", limit: int = 40) -> str:
         return brief.history(self.project(), task_id(task) if task else None, limit)

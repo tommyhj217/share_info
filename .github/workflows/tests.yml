@@ -24,7 +24,7 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
 
-  # 두 사람이 진짜 팀 서버로 이어 쓰기. 진짜 Claude Code 와 Copilot CLI, 모델과 Azure 는 가짜
+  # 두 사람이 진짜 팀 서버로 이어 쓰기. 진짜 Claude Code 와 Copilot CLI 와 pi, 모델과 Azure 는 가짜
   two-people:
     strategy:
       fail-fast: false
@@ -47,7 +47,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install -g @anthropic-ai/claude-code@2.1.358 @github/copilot@1.0.129
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358 @github/copilot@1.0.129 @earendil-works/pi-coding-agent@1.12.0
       - run: python -m pip install -e ".[dev]" uv==0.11.32
       - name: 윈도우에서는 서버를 리눅스(WSL)에 둔다
         if: runner.os == 'Windows'
@@ -61,6 +61,7 @@ jobs:
           'TEAM_SERVER_CMD=["wsl","-d","Ubuntu-24.04","-u","root","--","bash","-c","cd /root/repo/team-server && exec /root/uv/bin/uv run --frozen python tests/serve.py"]' >> $env:GITHUB_ENV
           $npm = npm root -g
           "CLAUDE_BIN=" + (Get-ChildItem $npm -Recurse -Filter claude.exe | Select-Object -First 1).FullName >> $env:GITHUB_ENV
+          "PI_BIN=" + (Join-Path $npm "@earendil-works/pi-coding-agent/dist/cli.js") >> $env:GITHUB_ENV
           "COPILOT_BIN=" + (Get-ChildItem $npm -Recurse -Filter copilot.exe | Select-Object -First 1).FullName >> $env:GITHUB_ENV
       - run: python -m pytest -v tests/test_two_people.py
-      - run: python -m pytest -v tests/test_real_tools.py tests/test_agents_md.py
+      - run: python -m pytest -v tests/test_real_tools.py tests/test_agents_md.py tests/test_pi.py

@@ -1,6 +1,7 @@
 """훅 입력(도구마다 다름)을 같은 모양으로 바꾼다.
 
 Claude Code 2.1 과 Copilot CLI 1.0 의 입력은 실제로 받아 본 모양이고, VS Code 는 공식 문서의 모양이다.
+pi 의 것은 우리 확장(pi_extension.ts)이 만들어 준다.
 알 수 없으면 None 으로 두고 성공으로 치지 않는다.
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ LONG = 8000                      # 요청과 답 글을 이만큼까지 이 컴�
 EVENTS = {
     "sessionstart": "start", "userpromptsubmit": "prompt", "userpromptsubmitted": "prompt",
     "posttooluse": "tool", "posttoolusefailure": "toolfail", "stop": "stop", "agentstop": "stop",
-    "stopfailure": "stopfail", "precompact": "compact", "sessionend": "end",
+    "stopfailure": "stopfail", "precompact": "compact", "sessionend": "end", "elsewhere": "elsewhere",
 }
 EDIT = {"write", "edit", "multiedit", "notebookedit", "create", "str_replace", "str_replace_editor", "apply_patch",
         "create_file", "replace_string_in_file", "multi_replace_string_in_file", "insert_edit_into_file", "edit_notebook_file"}
@@ -50,9 +51,24 @@ def pick(d: Mapping[str, Any], *names: str) -> Any:
 
 def tool_of(p: Mapping[str, Any], env: Mapping[str, str]) -> str:
     """입력 모양을 먼저 본다. Claude Code 터미널에서 Copilot 을 띄우면 환경 변수는 둘 다 있다."""
+    if p.get("agent") == "pi":
+        return "pi"
     if "timestamp" in p:
         return "copilot-cli" if env.get("COPILOT_CLI") else "copilot-vscode"
     return "claude-code"
+
+
+def agent_here(env: Mapping[str, str]) -> str:
+    """이 셸을 띄운 에이전트. 겹쳐 띄우면 환경 변수가 함께 남는데, AI_AGENT 는 나중에 띄운 쪽이 덮어쓴다."""
+    if env.get("AI_AGENT") == "pi" and env.get("PI_CODING_AGENT"):
+        return "pi"
+    return "claude-code" if env.get("CLAUDECODE") else "copilot-cli" if env.get("COPILOT_CLI") else ""
+
+
+def by_agent(tool: str, env: Mapping[str, str]) -> bool:
+    """이 도구를 다른 에이전트가 셸에서 띄웠나. 그러면 요청 글은 사람이 친 것이 아니라 그 에이전트가 지은 것이다."""
+    marks = {"claude-code": ("COPILOT_CLI", "PI_SESSION_ID"), "copilot-cli": ("CLAUDECODE", "PI_SESSION_ID")}      # pi 는 확장이 가려서 준다
+    return any(env.get(k) for k in marks.get(tool, ()))
 
 
 def normalize(p: Mapping[str, Any], env: Mapping[str, str] | None = None, event: str = "") -> dict[str, Any] | None:
@@ -65,12 +81,17 @@ def normalize(p: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
     if p.get("agent_id") and kind in ("start", "stop", "end"):
         return None
     out: dict[str, Any] = {"kind": kind, "sid": str(sid), "tool": tool_of(p, env), "cwd": str(p.get("cwd") or os.getcwd()), "transcript": pick(p, "transcript_path", "transcriptPath")}
+    age = p.get("age")
+    out.update(event_id=str(p.get("event_id") or ""), late=p.get("late") is True, age=min(age, 90 * 86_400_000) / 1000 if isinstance(age, (int, float)) and age > 1000 else 0, local_sha=str(p.get("local_sha") or ""))
     if kind == "start":
-        out.update(source=p.get("source"), model=p.get("model"))
+        out.update(source=p.get("source"), model=p.get("model"), parent=p.get("parent_session"))
     elif kind == "prompt":
         out["text"] = str(p.get("prompt") or "")
+        out["untyped"] = p.get("untyped") is True
     elif kind in ("tool", "toolfail"):
-        out.update(_tool(p, failed=kind == "toolfail"))
+        out.update(_tool(p, failed=kind == "toolfail"), call=str(pick(p, "tool_use_id", "toolUseId", "tool_call_id", "toolCallId") or ""))
+    elif kind == "elsewhere":
+        out.update(files=[str(f) for f in p.get("files") or []])
     elif kind == "stop":
         # Copilot 은 답을 주지 않고, 대화 파일에도 이 순간에는 아직 안 적혀 있을 수 있다. 자리만 적고 읽을 때 찾는다
         out["text"] = pick(p, "last_assistant_message") or ""
@@ -151,6 +172,11 @@ def _joined(text: str, labels: list[str]) -> bool:
 def _ok(result: Any, p: Mapping[str, Any], failed: bool, shell: bool) -> bool | None:
     if failed:
         return False
+    if p.get("agent") == "pi":
+        code, text = p.get("exit_code"), result if isinstance(result, str) else ""
+        if shell and p.get("is_error") and not isinstance(code, int) and re.search(r"Command (?:aborted|timed out|terminated without)", text[-400:]):
+            return None                                  # 끝까지 돌지 않아 결과를 모른다
+        return code == 0 if isinstance(code, int) else not p.get("is_error")
     if "tool_response" in p and "timestamp" not in p:    # Claude Code: 실패는 PostToolUseFailure 로 따로 온다
         return not (isinstance(result, dict) and result.get("interrupted"))
     text = result if isinstance(result, str) else ""

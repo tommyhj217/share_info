@@ -3,19 +3,24 @@
 - 훅은 `.claude/settings.local.json` 한 곳에만 넣는다. Claude Code 와 Copilot CLI 가 같은 파일을 읽으므로
   `.github/hooks` 에도 넣으면 Copilot 에서 두 번 기록된다.
 - MCP 는 두 도구가 함께 읽는 `.mcp.json` 에 넣는다. VS Code 는 `.vscode/mcp.json` 을 읽는다.
+- pi 는 확장 하나를 사용자 폴더(~/.pi/agent/extensions)에 넣고, 켤지는 프로젝트마다 project.json 에 적는다. `.pi/extensions` 는
+  프로젝트를 믿는지 사람이 답해야 열리고 `pi -p` 에서는 묻지도 않고 빠져서, 기록이 조용히 안 될 수 있다.
 - 이 컴퓨터의 경로가 들어가므로 개인용은 커밋되지 않게 한다. 이미 커밋된 `.mcp.json` 은 건드리지 않고 알린다.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 from . import team as server_link
-from .store import Project, Refused, common_dir, home, repo_root, write_atomic
+from .store import Project, Refused, common_dir, home, network_drive, prepare_home, registry, repo_root, write_atomic
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "PreCompact", "SessionEnd")
 MARK, TEAM, SERVER = "share_info hook", "share-info hook", "share-info"
@@ -98,7 +103,91 @@ def strip_hooks(d: dict[str, Any]) -> bool:
     return changed
 
 
-def init(prj: Project, team: bool = False, vscode: bool = False, mcp: bool = True) -> list[str]:
+def pi_file() -> Path:
+    return Path(os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent").expanduser() / "extensions" / "share-info.ts"
+
+
+def pi_text() -> str:
+    text = Path(__file__).with_name("pi_extension.ts").read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("const RUN"))
+    return text.replace(line, f"const RUN: string[] = {json.dumps([Path(sys.executable).as_posix(), '-m', 'share_info'], ensure_ascii=False)}; // init 이 이 컴퓨터의 파이썬으로 바꿔 적는다")
+
+
+def pi_install() -> str:
+    write_atomic(pi_file(), pi_text())
+    return f"{pi_file()} 에 pi 확장을 넣음"
+
+
+def pi_on(prj: Project, mcp: bool = True) -> list[str]:
+    prj.info = {**prj.info, "pi": {"mcp": mcp}}
+    write_atomic(prj.folder / "project.json", json.dumps(prj.info, ensure_ascii=False))
+    return [pi_install(), "이 저장소에서 pi 의 기록" + ("과 MCP 서버를" if mcp else "을") + " 켬. 켜지 않은 다른 저장소에서는 기록하지 않음"]
+
+
+def pi_off(prj: Project) -> list[str]:
+    if not prj.info.get("pi"):
+        return []
+    prj.info = {k: v for k, v in prj.info.items() if k != "pi"}
+    write_atomic(prj.folder / "project.json", json.dumps(prj.info, ensure_ascii=False))
+    out = ["이 저장소에서 pi 의 기록을 끔"]
+    if not any(i.get("pi") for _, i in registry()) and not pi_remotes() and pi_file().is_file():
+        pi_file().unlink()
+        out.append(f"{pi_file()} 를 지움 (쓰는 저장소가 없음)")
+    return out
+
+
+def pi_remotes() -> dict[str, str]:
+    try:
+        got = json.loads((home() / "pi.json").read_text(encoding="utf-8")).get("remotes")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {str(k): str(v) for k, v in got.items()} if isinstance(got, dict) else {}
+
+
+def pi_remote(folder: Path, to: str) -> str:
+    """PC 의 이 폴더에서 연 pi 는 그 서버의 폴더를 고친다고 적어 둔다. 비우면 지운다."""
+    if to and not re.fullmatch(r"(?!-)(?:[^:\s/]|\[[^\]\s]*\])+:/.*", to):
+        raise Refused("서버의 폴더를 사용자@서버:/경로 꼴로 적어 주세요. 예: share-info pi --ssh me@devserver:/home/me/proj")
+    have = {k: v for k, v in pi_remotes().items() if k != str(folder)}
+    if to:
+        have[str(folder)] = to
+    prepare_home()
+    write_atomic(home() / "pi.json", json.dumps({"remotes": have}, ensure_ascii=False, indent=1) + "\n")
+    return f"{folder} 에서 여는 pi 는 {to} 의 기록을 씀" if to else f"{folder} 에 적어 둔 서버를 지움"
+
+
+def pi_check(to: str) -> tuple[bool, str]:
+    """적어 준 서버에 정말 기록할 수 있는지 pi 확장과 같은 방법으로 한 번 물어본다. 아무것도 적지 않는다."""
+    host, _, folder = to.rpartition(":/")
+    inner = f'cd {shlex.quote("/" + folder)} || exit 3; S="${{SHARE_INFO_HOME:-$HOME/.share-info}}/bin/share-info"; [ -x "$S" ] || S=share-info; exec "$S" doctor'
+    try:
+        r = subprocess.run(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, f"sh -c {shlex.quote(inner)}"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    except FileNotFoundError:
+        return False, "이 컴퓨터에 ssh 명령이 없습니다"
+    except subprocess.SubprocessError:
+        return False, "서버가 1분 안에 답하지 않습니다"
+    out, err = (x.decode("utf-8", "replace").strip() for x in (r.stdout, r.stderr))
+    if r.returncode == 255:
+        return False, f"서버에 접속하지 못했습니다. 비밀번호를 묻지 않는 키 방식으로 접속되는지 보세요 ({err[-200:]})"
+    if r.returncode == 3:
+        return False, f"서버에 /{folder} 폴더가 없습니다"
+    if r.returncode == 127:
+        return False, "서버에 share-info 가 없습니다. 서버의 그 저장소에서 설치하고 `share-info init --pi --vscode` 를 실행하세요"
+    if "이 저장소에서 켜짐" in out:
+        return True, "서버의 share-info 가 이 폴더의 pi 를 기록할 준비가 됐습니다"
+    return False, "서버의 그 저장소에서 아직 pi 를 켜지 않았습니다. 서버에서 `share-info init --pi --vscode` 를 실행하세요" + (f" ({(err or out)[-200:]})" if r.returncode and (err or out) else "")
+
+
+def _launcher() -> None:
+    """SSH 로 명령만 돌리면 PATH 가 짧아 share-info 를 못 찾는 일이 많다. 자리가 정해진 실행 파일을 둔다."""
+    if os.name == "nt":
+        return
+    p = prepare_home() / "bin" / "share-info"
+    write_atomic(p, f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -m share_info "$@"\n')
+    os.chmod(p, 0o700)
+
+
+def init(prj: Project, team: bool = False, vscode: bool = False, mcp: bool = True, pi: bool = False) -> list[str]:
     target, other = (HOOK_FILES[1], HOOK_FILES[0]) if team else HOOK_FILES
     d, o, out = _load(prj.root / target), _load(prj.root / other), []
     mcp_files = ([".mcp.json"] if mcp else []) + ([".vscode/mcp.json"] if vscode else [])
@@ -124,6 +213,18 @@ def init(prj: Project, team: bool = False, vscode: bool = False, mcp: bool = Tru
         c.setdefault(MCP_FILES[f], {})[SERVER] = server(prj, team, f.startswith(".vscode"))
         _save(prj.root / f, c)
         out.append(f"{f} 에 MCP 서버 '{SERVER}' 를 넣음 (꺼내 쓰기)")
+    if pi:
+        out += pi_on(prj, mcp)
+    _launcher()
+    return out + _far(prj)
+
+
+def _far(prj: Project) -> list[str]:
+    out = []
+    if kind := network_drive(home()):
+        out.append(f"주의: 이력 저장 위치가 네트워크 드라이브({kind})입니다. 두 컴퓨터가 함께 쓰면 기록이 깨질 수 있으니 컴퓨터마다 SHARE_INFO_HOME 을 자기 디스크로 정하세요")
+    if kind := network_drive(prj.root):
+        out.append(f"주의: 이 저장소는 네트워크 드라이브({kind})에 있습니다. 서버에서도 이 저장소로 일한다면 기록이 둘로 나뉩니다. 서버에서 `share-info init` 을 하고, 이 컴퓨터의 pi 는 `share-info pi --ssh 사용자@서버:/경로` 로 그 기록을 쓰게 하세요")
     return out
 
 
@@ -142,7 +243,7 @@ def remove(prj: Project) -> list[str]:
                 d.pop(key)
             _put(prj.root / f, d)
             out.append(f"{f} 에서 MCP 서버를 뺌")
-    return out
+    return out + pi_off(prj)
 
 
 def _put(path: Path, d: dict[str, Any]) -> None:
@@ -164,8 +265,14 @@ def doctor(prj: Project) -> list[tuple[bool, str]]:
     out.append((len(n) == 1, f"훅: {', '.join(n) or '없음. share-info init 을 실행하세요'}" + (" (두 곳에 있어 두 번 기록됨)" if len(n) > 1 else "")))
     m = [f for f, k in MCP_FILES.items() if SERVER in (_load(prj.root / f).get(k) or {})]
     out.append((bool(m), f"MCP: {', '.join(m) or '없음. 회사 정책으로 막혔다면 셸 명령만으로도 쓸 수 있습니다'}"))
+    if prj.info.get("pi") or shutil.which("pi"):
+        f = pi_file()
+        ok = bool(prj.info.get("pi")) and f.is_file() and f.read_text(encoding="utf-8") == pi_text()
+        out.append((ok, "pi: 확장이 있고 이 저장소에서 켜짐" if ok else "pi: 이 저장소에서 켜지 않음. share-info init --pi 를 실행하세요" if not prj.info.get("pi")
+                    else f"pi: 확장이 {'없음' if not f.is_file() else '이 share-info 와 다른 판'}. share-info pi 를 실행하세요 ({f})"))
+    out += [(False, x.removeprefix("주의: ")) for x in _far(prj)]
     last = prj.one("SELECT tool, max(last) t FROM sessions")
-    out.append((bool(last and last["t"]), f"마지막 기록: {last['t']} ({last['tool']})" if last and last["t"] else "아직 기록된 세션이 없음. Claude Code 나 Copilot 을 이 저장소에서 새로 여세요"))
+    out.append((bool(last and last["t"]), f"마지막 기록: {last['t']} ({last['tool']})" if last and last["t"] else "아직 기록된 세션이 없음. Claude Code, Copilot, pi 가운데 쓰는 것을 이 저장소에서 새로 여세요"))
     r = repo_root(home()) if home().exists() else None
     out.append((r is None, "이력 저장 위치: 저장소 밖" if r is None else f"이력이 저장소 안에 있음 ({r.name}). 커밋되지 않게 .gitignore 를 넣어 두었지만 SHARE_INFO_HOME 을 밖으로 옮기세요"))
     e = home() / "errors.log"

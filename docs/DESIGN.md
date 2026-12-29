@@ -57,7 +57,7 @@
 | 조건을 통과한 PR 만 저절로 합치기 | 4043 | 일부: 통과한 것만 커밋까지. 합치기는 사람 | `test_queue_does_every_approved_job_in_order` |
 | 세션 여러 개를 동시에 | 4043 | 일부: 사람이 워크트리마다 세션을 열면 됨. `work --all` 은 하나씩. 확인은 그 워크트리에서 돌려야 함 | 손으로 돌려 봄 |
 | 여러 기기를 한곳에서 보기 | 4043 | 일부: 팀 서버를 켠 프로젝트의 요약과 결정만 웹에서. 작업 상태는 한 컴퓨터만 | `test_backup_and_restore_on_another_computer` |
-| 한 저장소를 모든 AI 가 MCP 로, 붙을 때 규칙 전하기 | AtriMem | 됨: Claude Code 와 Copilot | `test_claude_then_copilot_until_verified` |
+| 한 저장소를 모든 AI 가 MCP 로, 붙을 때 규칙 전하기 | AtriMem | 됨: Claude Code, Copilot, pi | `test_three_tools_hand_one_task_around` |
 | 누가 바꿨는지 남기고 되돌리기 | AtriMem | 됨: `changes`·`undo`. 글과 판정만이고, 코드는 깃으로 되돌림 | `test_undo_a_note_keeps_history_but_not_the_handover` |
 | 지우는 것은 사람만 | AtriMem | 됨: 에이전트용 도구에 없음 | `test_agent_shell_cannot_do_a_persons_job` |
 | 짧은 말과 한국어 찾기 | AtriMem | 됨 | `test_find_short_and_korean_words` |
@@ -125,14 +125,36 @@ Copilot 은 답 글을 훅에 주지 않아 대화 파일에서 읽습니다. �
 - Claude Code 는 2.1.277 부터 `AGENTS.md` 를 바로 읽습니다. 일하는 폴더나 그 위에 `CLAUDE.md` 나 `CLAUDE.local.md` 가 있으면 그것만 읽습니다 ([문서](https://code.claude.com/docs/en/memory#agents-md)). 읽었는지는 `/memory` 로 봅니다.
 - VS Code 의 Copilot 도 저장소 맨 위의 `AGENTS.md` 를 읽습니다 ([문서](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference)). 돌려 보지는 못했습니다. 예전 Local 방식은 `chat.useAgentsMdFile` 설정이 켜져 있어야 합니다.
 
+## pi 와 SSH 원격
+
+2026-12-29 에 pi 1.12.0 (`@earendil-works/pi-coding-agent`) 의 문서와 공개된 형식을 읽고 만들었고, 실제 pi 를 가짜 모델로 돌려 확인했습니다. 새 저장 형식은 없습니다. 확장은 일이 생긴 것을 넘기기만 하고, 무엇을 어디에 어떻게 적을지는 Claude Code·Copilot 과 같은 `hook.py` 가 정합니다.
+
+| 정한 것 | 까닭 |
+|---|---|
+| 확장은 사용자 폴더에 하나, 켜는 것은 저장소마다 | 저장소의 `.pi/extensions` 는 믿는 폴더인지 사람이 답해야 열리고, `pi -p` 에서는 묻지도 않고 빠져 기록이 조용히 안 될 수 있음 |
+| 확장은 share-info 하나를 띄워 두고 한 줄씩 묻는다 | SSH 너머에서도 일마다 새로 접속하지 않으려고 |
+| PC 의 pi 가 서버의 파일을 고치면 기록은 서버에만 | VS Code 와 pi 를 모두 PC 에서 원격으로 쓸 수 있다. VS Code 원격 창의 Copilot 은 서버에서 돌므로, PC 에 기록하면 같은 일이 둘로 나뉜다. 확인 명령과 커밋도 코드가 있는 곳의 것이어야 맞음 |
+| 서버의 주소는 `--ssh`, `SHARE_INFO_SSH`, `share-info pi --ssh` 로 적은 것만 | 짐작하면 다른 프로젝트에 적을 수 있음 |
+| 고쳤다는 파일이 정말 기록하는 컴퓨터에서 바뀌었는지 본다 | 이름이 다른 SSH 확장도 있음. 어긋나면 그 세션의 기록을 멈춤 |
+| 끊기면 PC 에 두었다가 보내고, 일마다 번호를 붙인다 | 답만 못 받은 것을 또 보내도 한 번만 남게. 시각은 '얼마 전' 으로 보내 두 컴퓨터의 시계가 달라도 순서가 맞음. PC 의 파일에 두기 전에도 비밀값을 가림 |
+| 늦게 온 `결정:` 은 그 뒤에 정한 것을 덮지 않는다 | 끊긴 동안 서버에서 새로 정했을 수 있음. 제안으로 남김 |
+| 서버에 share-info 가 없으면 쌓아 두지 않고 알린다 | 받을 곳이 없는 기록이 PC 에 남지 않게 |
+| 화면에 친 글과 `pi -p` 로 사람이 준 글만 사용자의 말 | rpc·json 은 다른 프로그램이 넣는 길이고, 확장이 넣은 글도 pi 는 사용자 글로 모델에 보냄. 우리가 넣는 글에는 맨 앞에 사용자가 친 글이 아니라고 적음 |
+| pi 가 셸로 띄운 pi 의 일은 띄운 세션에 넣는다 | 같은 일이 다른 세션으로 갈라지지 않게. 그 요청 글은 에이전트가 지은 것이라 남기지 않음 |
+| 인계는 `handover` 가 기록에서 옮긴 초안까지만. 올리는 것은 사람 | 사람이 그렇게 정함. 이미 있는 팀 서버의 인계 칸에 그대로 넣어 서버는 고치지 않음 |
+
+폴더 주소로만 가리는 저장소는 첫 커밋도 함께 봅니다. 같은 자리에 다른 저장소가 생기거나, 홈 폴더를 함께 쓰는 두 서버에 같은 경로가 있을 때 남의 이력을 잇지 않으려는 것입니다.
+
+확인하지 못한 것: 윈도우 PC 에서 SSH 로 서버에 기록하기(윈도우에서는 그 컴퓨터 안의 기록만 시험), 실제 모델, VS Code 원격 창과 함께 쓰기(원격에서 훅이 서버에서 돈다는 것은 문서로만 확인).
+
 ## AI 를 쓰는 곳과 안 쓰는 곳
 
 | 일 | AI |
 |---|---|
 | 기록, 상태 판정, 이어받을 작업 고르기, 지식 찾기, 화면 | 쓰지 않음 |
 | 세션 요약과 결정 뽑기, `digest` | 팀 서버의 Azure OpenAI 배포 하나. 이 컴퓨터에는 키가 없음. 근거 줄이 없거나 근거에 없는 숫자가 든 줄은 버림 |
-| `plan`·`work`: 나누기와 이어서 하기 | Claude Code 나 Copilot 이 쓰는 모델. 이 도구가 모델을 정하지 않음 |
+| `plan`·`work`: 나누기와 이어서 하기 | Claude Code, Copilot, pi 가 쓰는 모델. 이 도구가 모델을 정하지 않음 |
 
 ## 코드 지도
 
-`store.py` 저장과 프로젝트 구분 · `work.py` 작업과 상태 판정 · `checks.py` 확인 명령과 코드 지문 · `knowledge.py` 지식 · `brief.py` 이어받는 글 · `events.py`·`hook.py` 훅 · `mcp.py` MCP 서버 · `runner.py` 나누기·이어서 하기 · `today.py` 내가 정할 것·되돌리기 · `backup.py` 백업 · `bundle.py` 동료에게 건네기 · `team.py` 팀 서버로 보내고 받기 · `evidence.py` 보고에 붙일 확인 결과 · `mask.py` 보내기 전에 가리기 (서버와 같은 파일) · `digest.py` 요약 · `board.py` 화면 · `install.py` 켜고 끄기 · `redact.py` 가리기
+`store.py` 저장과 프로젝트 구분 · `work.py` 작업과 상태 판정 · `checks.py` 확인 명령과 코드 지문 · `knowledge.py` 지식 · `brief.py` 이어받는 글 · `events.py`·`hook.py` 훅 · `pi_extension.ts` pi 확장 · `mcp.py` MCP 서버 · `runner.py` 나누기·이어서 하기 · `today.py` 내가 정할 것·되돌리기 · `backup.py` 백업 · `handover.py` 인계 초안 · `bundle.py` 동료에게 건네기 · `team.py` 팀 서버로 보내고 받기 · `evidence.py` 보고에 붙일 확인 결과 · `mask.py` 보내기 전에 가리기 (서버와 같은 파일) · `digest.py` 요약 · `board.py` 화면 · `install.py` 켜고 끄기 · `redact.py` 가리기

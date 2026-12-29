@@ -8,11 +8,12 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, backup, board, brief, bundle, checks, digest, hook, install, knowledge, mcp, runner, team, today as my
+from . import __version__, backup, board, brief, bundle, checks, digest, handover, hook, install, knowledge, mcp, runner, team, today as my
+from .events import agent_here
 from .store import Project, Refused, registry
 from .work import KINDS, Desk, task_id
 
-AGENT_ENV = ("CLAUDECODE", "COPILOT_CLI", "SHARE_INFO_TASK", "SHARE_INFO_PLAN")
+AGENT_ENV = ("CLAUDECODE", "COPILOT_CLI", "PI_CODING_AGENT", "SHARE_INFO_TASK", "SHARE_INFO_PLAN")
 
 
 def person(what: str) -> None:
@@ -26,7 +27,7 @@ def yes(q: str) -> bool:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="share-info", description="Claude Code·Copilot 의 작업을 기록하고 이어받고, 어디까지 됐는지 근거로 관리합니다.")
+    p = argparse.ArgumentParser(prog="share-info", description="Claude Code·Copilot·pi 의 작업을 기록하고 이어받고, 어디까지 됐는지 근거로 관리합니다.")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True, metavar="명령")
 
@@ -35,9 +36,13 @@ def parser() -> argparse.ArgumentParser:
     a = add("init", "이 저장소에서 켜기 (훅과 MCP 설정)")
     a.add_argument("--team", action="store_true", help="커밋해서 함께 쓰는 설정 파일에 넣기")
     a.add_argument("--vscode", action="store_true", help="VS Code 의 MCP 설정(.vscode/mcp.json)도 넣기")
+    a.add_argument("--pi", action="store_true", help="이 저장소에서 pi 도 켜기 (확장은 사용자 폴더에 하나)")
     a.add_argument("--no-mcp", action="store_true", help="회사 정책으로 MCP 를 못 쓸 때: 훅과 셸 명령만")
     a.add_argument("--separate", action="store_true", help="원격 주소가 같아도 이 폴더를 다른 프로젝트로")
     add("remove", "이 저장소에서 끄기 (기록은 남김)")
+    a = add("pi", "이 컴퓨터의 pi 확장을 넣거나 새 판으로 바꾸기. PC 에서 pi 를 켜고 SSH 로 서버의 파일을 고친다면 --ssh")
+    a.add_argument("--ssh", metavar="사용자@서버:/경로", help="이 폴더에서 여는 pi 는 그 서버의 share-info 에 기록하기")
+    a.add_argument("--no-ssh", action="store_true", help="이 폴더에 적어 둔 서버 지우기")
     add("doctor", "설정이 제대로 됐는지 보기")
     add("projects", "이 컴퓨터에 등록한 프로젝트")
     add("today", "모든 프로젝트에서 내가 정할 것, 맡길 수 있는 것, 끝난 것")
@@ -123,6 +128,9 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("id")
     a.add_argument("--to", action="append", default=[], metavar="프로젝트")
     a.add_argument("--all", action="store_true", help="모든 프로젝트")
+    a = add("handover", "인계 초안을 기록에서 만들어 보기. [사람] --share 는 보고 팀 서버에 올리기")
+    a.add_argument("task")
+    a.add_argument("--share", action="store_true", help="초안을 보고 팀 서버에 올리기 (사람만)")
     a = add("export", "[사람] 동료에게 건넬 파일 만들기")
     a.add_argument("task", nargs="+")
     a.add_argument("-o", "--out", required=True)
@@ -147,7 +155,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--port", type=int, default=8790)
     a = add("mcp", "MCP 서버 (도구가 부름)")
     a.add_argument("--project")
-    add("hook", "훅 (도구가 부름)").add_argument("event", nargs="?", default="")
+    add("hook", "훅 (도구가 부름). serve 는 한 줄에 하나씩 받음").add_argument("event", nargs="?", default="")
     return p
 
 
@@ -208,13 +216,22 @@ def run(a: argparse.Namespace) -> int:
         team.disconnect()
         print("연결을 끊었습니다. 토큰은 웹의 '내 연결' 에서도 끊어 주세요.")
         return 0
+    if a.cmd == "pi":
+        print(install.pi_install())
+        if a.ssh or a.no_ssh:
+            print(install.pi_remote(Path.cwd().resolve(), "" if a.no_ssh else a.ssh))
+        if a.ssh:
+            ok, why = install.pi_check(a.ssh)
+            print(("정상  " if ok else "확인  ") + why)
+            return 0 if ok else 1
+        return 0
     if a.cmd == "sync":
         return _sync(a.quiet)
     if a.cmd == "init":
         prj = Project.register(separate=a.separate)
         print(f"프로젝트 {prj.name} (ID {prj.id})")
-        print("\n".join(f"- {x}" for x in install.init(prj, a.team, a.vscode, not a.no_mcp)))
-        print("\n다음: 이 저장소에서 Claude Code 나 Copilot 을 새로 여세요. MCP 서버를 써도 되는지 물으면 확인하고 허락하세요.\n확인 명령을 정해 두면 완료를 코드로 확인합니다. 예: share-info check tests \"python -m pytest -q\"")
+        print("\n".join(f"- {x}" for x in install.init(prj, a.team, a.vscode, not a.no_mcp, a.pi)))
+        print("\n다음: 이 저장소에서 쓰는 도구(Claude Code, Copilot, pi)를 새로 여세요. MCP 서버를 써도 되는지 물으면 확인하고 허락하세요.\n확인 명령을 정해 두면 완료를 코드로 확인합니다. 예: share-info check tests \"python -m pytest -q\"")
         return 0
     prj = Project.open()
     if not prj:
@@ -236,8 +253,8 @@ def run(a: argparse.Namespace) -> int:
             tid = desk.create(a.what, a.goal, criteria(a.done, a.check), by="person", after=[task_id(x) for x in a.after], priority=a.priority, area=a.area)
             print(f"작업 번호: T-{tid}\n{brief.line(Desk(prj).view(tid))}")
         else:
-            holder = f"shell:{os.environ.get('CLAUDE_CODE_SESSION_ID') or os.getppid()}"
-            tool = "claude-code" if os.environ.get("CLAUDECODE") else "copilot-cli" if os.environ.get("COPILOT_CLI") else "person"
+            holder = f"pi:{os.environ['PI_SESSION_ID']}" if agent_here(os.environ) == "pi" and os.environ.get("PI_SESSION_ID") else f"shell:{os.environ.get('CLAUDE_CODE_SESSION_ID') or os.getppid()}"
+            tool = agent_here(os.environ) or "person"
             print(mcp.start(prj, holder, tool, a.what if is_id else "", "" if is_id else a.what, a.goal, criteria(a.done, a.check), a.after, a.take_over))
     elif c == "criterion":
         human = sys.stdin.isatty() and not any(os.environ.get(k) for k in AGENT_ENV)
@@ -247,14 +264,14 @@ def run(a: argparse.Namespace) -> int:
         got = [(k, t) for k in KINDS if k != "done" for t in getattr(a, k)]
         if not got:
             raise Refused("적을 것이 없습니다. 예: --progress \"한 일\" --next \"남은 일\"")
-        tool = "claude-code" if os.environ.get("CLAUDECODE") else "copilot-cli" if os.environ.get("COPILOT_CLI") else ""
+        tool = agent_here(os.environ)
         for k, t in got:
             desk.note(task_id(a.task), k, t, tool=tool, files=a.file)
         print(brief.line(Desk(prj).view(task_id(a.task)))[2:])
     elif c == "verify":
         tid = task_id(a.task)
         if a.summary and not desk.row(tid)["closed"]:
-            desk.note(tid, "progress", a.summary, tool="claude-code" if os.environ.get("CLAUDECODE") else "copilot-cli" if os.environ.get("COPILOT_CLI") else "")
+            desk.note(tid, "progress", a.summary, tool=agent_here(os.environ))
         if not a.quiet:
             desk.note(tid, "done", "") if not desk.row(tid)["closed"] else None
         desk.verify(tid)
@@ -279,6 +296,8 @@ def run(a: argparse.Namespace) -> int:
         print(team.decisions(prj, " ".join(a.words)))
     elif c == "team" and a.do in ("status", "preview"):
         print("\n".join(("정상  " if ok else "확인  ") + t for ok, t in team.status(prj)) if a.do == "status" else team.preview(prj, a.session))
+    elif c == "handover" and not a.share:
+        print(handover.text(handover.draft(prj, task_id(a.task))))
     elif c == "digest":
         lines, bad = digest.make(prj, task_id(a.task))
         print("[AI 요약] 근거 번호는 `share-info history` 의 줄 순서입니다. 상태 판단에는 쓰지 않습니다.")
@@ -361,6 +380,13 @@ def _person(prj: Project, desk: Desk, a: argparse.Namespace) -> None:
     elif c == "unshare":
         knowledge.unshare(prj, knowledge.know_id(a.id))
         print("거뒀습니다.")
+    elif c == "handover":
+        d = team.masked(prj, handover.draft(prj, task_id(a.task)))
+        print(handover.text(d, shared=True))
+        if yes("\n위 글이 그대로 팀 서버에 올라가 팀원 모두가 봅니다. 회사 기밀이나 다른 사람의 정보가 없는지, [에이전트] 줄이 맞는지 보셨나요?" + team.plain(prj)):
+            print(team.hand_over(prj, d))
+        else:
+            print("올리지 않았습니다.")
     elif c == "export":
         import json
         b = bundle.compose(prj, [task_id(t) for t in a.task])
