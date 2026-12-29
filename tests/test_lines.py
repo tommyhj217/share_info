@@ -42,7 +42,7 @@ def test_untested_new_lines_are_shown_and_fail(repo):
     ok, text = lines.check(repo, RUN)                         # 시험 파일의 줄은 세지 않는다
     assert not ok and "3줄이 시험에서 돌았습니다 (75%" in text and "(10)" in text
     git(repo, "commit", "-qam", "커밋해도 갈라진 곳부터 본다")
-    assert lines.check(repo, RUN)[1] == text
+    assert lines.check(repo, RUN)[1].splitlines()[1:] == text.splitlines()[1:]      # 첫 줄에는 걸린 시간이 들어 있다
 
 
 def test_a_new_file_that_no_test_opens(repo):
