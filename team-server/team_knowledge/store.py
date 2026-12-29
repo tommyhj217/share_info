@@ -3,6 +3,7 @@
 - 지식 글의 판(revisions)과 변경 기록(changes)은 더하기만 한다. 고치거나 지우는 SQL 은 트리거가 막는다.
 - 모든 쓰기는 `write()` 안에서 한다. BEGIN IMMEDIATE 라 한 번에 하나씩만 들어온다.
 - 되돌리기는 변경 전 상태를 다시 적는 새 변경이다. 기록은 지워지지 않는다.
+- 인계의 글은 고칠 수 없고, 본인이 지우면 한꺼번에 비워진다. 번호와 '지웠다' 는 기록은 남는다.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 9
+VERSION = 10
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -112,6 +113,13 @@ CREATE TABLE evidence(id INTEGER PRIMARY KEY, report INTEGER NOT NULL REFERENCES
   at TEXT NOT NULL, created TEXT NOT NULL, commit_id TEXT NOT NULL, dirty INTEGER, items TEXT NOT NULL, cautions TEXT NOT NULL, UNIQUE(report, at));
 CREATE TRIGGER evidence_keep BEFORE UPDATE ON evidence BEGIN SELECT RAISE(ABORT, 'append only'); END;
 CREATE TRIGGER evidence_stay BEFORE DELETE ON evidence BEGIN SELECT RAISE(ABORT, 'append only'); END;
+""", 10: """
+ALTER TABLE handovers ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
+DROP TRIGGER handovers_text;
+CREATE TRIGGER handovers_text BEFORE UPDATE OF project, summary, goal, done, failed, decided, remaining, member, created ON handovers
+  WHEN NOT (NEW.gone=1 AND NEW.project||NEW.summary||NEW.goal||NEW.done||NEW.failed||NEW.decided||NEW.remaining='' AND NEW.member=OLD.member AND NEW.created=OLD.created)
+  BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER handovers_gone BEFORE UPDATE ON handovers WHEN OLD.gone=1 BEGIN SELECT RAISE(ABORT, 'append only'); END;
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
@@ -304,7 +312,7 @@ def undo(store: Store, who: Actor, seq: int) -> int:
         if c["after"] is None:
             raise Refused("사람과 토큰에 관한 기록은 여기서 되돌리지 않습니다. 새로 만들거나 서버에서 다시 켜세요.")
         if not may_undo(db, who, c):
-            raise Refused("이 변경은 그 기록의 본인만 되돌릴 수 있습니다.")
+            raise Refused("지운 글은 되돌릴 수 없습니다." if c["kind"] == "handover" else "이 변경은 그 기록의 본인만 되돌릴 수 있습니다.")
         if not can_undo(db, c):
             last = db.execute("SELECT max(seq) FROM changes WHERE kind=? AND target=? AND after IS NOT NULL", (c["kind"], c["target"])).fetchone()[0]
             raise Refused(f"그 뒤에 또 바뀌었거나 이미 되돌린 변경입니다. 가장 나중 변경은 {last}번입니다.")

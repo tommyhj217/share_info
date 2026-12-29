@@ -24,7 +24,7 @@ def fit(a, tmp_path, *pages):
         assert page.status_code == 200 and word in page.text, path
         for wide in (390, 1100):
             f = tmp_path / f"{name}-{wide}.html"
-            f.write_text(f'<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="border:0;width:{wide}px;height:1400px" srcdoc="{html.escape(page.text)}"></iframe><pre></pre>'
+            f.write_text(f'<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="border:0;width:{wide}px;height:1400px" srcdoc="{html.escape(page.text.replace('<details>', '<details open>'))}"></iframe><pre></pre>'
                          "<script>onload=()=>{const d=document.querySelector('iframe').contentDocument.documentElement;document.querySelector('pre').textContent=JSON.stringify([d.scrollWidth,d.clientWidth])}</script>", encoding="utf-8")
             chrome = [CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={tmp_path / 'chrome'}", f"--window-size={max(wide, 500)},1400"]
             dom = subprocess.run([*chrome, "--dump-dom", f.as_uri()], capture_output=True, text=True, timeout=60).stdout
@@ -68,7 +68,7 @@ def fill(a, b):
     a.hand("FAKE 가져오기 고치던 것", task="W-1")
     a.post("/memo", text=f"FAKE 다음 모임에서 물어볼 것\n{LONG}")
     a.know("FAKE 새 항목")
-    return ("today", "/", "FAKE"), ("review", "/review", "FAKE"), ("usage", "/usage", "AI 사용량"), ("tasks", "/w", "FAKE"), ("task", "/w/1", "FAKE"), ("proposal", "/w/7", "FAKE"), ("month", "/w/month", "FAKE")
+    return ("today", "/", "FAKE"), ("review", "/review", "FAKE"), ("usage", "/usage", "AI 사용량"), ("tasks", "/w", "FAKE"), ("task", "/w/1", "FAKE"), ("proposal", "/w/7", "FAKE"), ("month", "/w/month", "FAKE"), ("handover", "/h/2", "완전히 지우기")
 
 
 @pytest.mark.skipif(not CHROME, reason="크롬이 필요")
