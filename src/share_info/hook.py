@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Mapping
@@ -12,7 +13,7 @@ from typing import Any, Mapping
 from . import brief, knowledge, team
 from .events import by_agent, normalize, relative, to_log
 from .redact import clip, secrets
-from .store import Project, ago, cli_name, home, now
+from .store import Project, Refused, ago, cli_name, home, now, unreadable
 from .work import Desk, task_id
 
 # VS Code 확장은 열어 둔 파일 정보를 메시지 앞에 붙인다
@@ -30,27 +31,45 @@ def run(payload: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
         return {}
     prj = Project.open(e["cwd"])
     if not prj:
+        if e["tool"] == "pi" and (why := unreadable()):
+            raise OSError(why)                           # 켜지 않은 것이 아니라 지금 알 수 없는 것이다
+        if e["tool"] == "pi" and e["kind"] == "start" and not Path(e["cwd"]).is_dir():
+            return {"shareInfo": {"off": True, "gone": True}}
         return {}                                        # 등록하지 않은 저장소에서는 아무것도 남기지 않는다
     if e["tool"] == "pi" and not prj.info.get("pi"):
         return {}                                        # 확장은 사용자 폴더에 하나뿐이라, 켤지는 프로젝트마다 여기서 가른다
+    if e["kind"] == "end" and payload.get("to") and (other := Project.open(payload["to"])) and other.id == prj.id:
+        return {}                                        # 같은 프로젝트 안에서 폴더만 바꿨다
+    later: list[bool] = []
+    with prj.tx():                                       # 다 적거나 하나도 적지 않는다. 다시 보낸 것이 겹치거나 반만 남지 않게
+        out = _run(prj, payload, env, e, later)
+    if later:                                            # 따로 뜨는 프로그램이 방금 적은 것을 볼 수 있게 적은 뒤에
+        team.kick(force=any(later))
+    return out
+
+
+def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: dict[str, Any], kicks: list[bool]) -> dict[str, Any]:
     sid, kind, late = f"{e['tool']}:{e['sid']}", e["kind"], bool(e.get("late"))
     t = ago(seconds=e["age"]) if e.get("age") else now()  # 끊겼다가 늦게 온 것은 그 일이 있던 때로
     s = prj.one("SELECT * FROM sessions WHERE id=?", sid)
     if s and s["private"] and kind != "end":
-        return {"shareInfo": {"off": True}} if kind == "start" and e["tool"] == "pi" else {}
+        return {"shareInfo": {"off": True, "person": s["private"] == 1}} if kind == "start" and e["tool"] == "pi" else {}
+    if s is None and kind == "start" and e.get("parent") and prj.one("SELECT 1 FROM sessions WHERE id=? AND private=1", f"{e['tool']}:{e['parent']}"):
+        prj.add("sessions", id=sid, tool=e["tool"], started=t, last=t, private=1)      # 기록을 끈 대화에서 갈라져 나온 것은 그 대화를 그대로 갖고 있다
+        return {"shareInfo": {"off": True, "person": True}}
     if s is None:
         prj.db.execute("INSERT OR IGNORE INTO sessions(id,tool,branch,started,last) VALUES(?,?,?,?,?)", (sid, e["tool"], prj.branch(), t, t))
     if e.get("event_id") and prj.one("SELECT 1 FROM events WHERE session=? AND instr(data, ?)", sid, f'"eid": "{e["event_id"]}"'):
         return {"shareInfo": _pi(prj)} if kind == "start" else {}      # 답을 못 받아 다시 보낸 것
     if kind == "elsewhere" or late is False and e.get("local_sha") and _elsewhere(prj, e):
         return _stop_recording(prj, sid, e, t)
-    if kind == "start" and e.get("source") in ("reload", "again"):      # 이미 연 세션이 다시 묻는 것이라 '세션 시작' 으로 또 적지 않는다
+    if kind == "start" and (e.get("source") in ("reload", "again") or e.get("source") == "moved" and s and not s["ended"]):      # 이미 연 세션이 다시 묻는 것이라 '세션 시작' 으로 또 적지 않는다
         prj.db.execute("UPDATE sessions SET ended=0, last=? WHERE id=?", (t, sid))
-        text = "" if e["source"] == "reload" else brief.session(prj, sid, s["task"] if s else None)
+        text = "" if e["source"] in ("reload", "moved") else brief.session(prj, sid, s["task"] if s else None)
         return {**(_context(text, "SessionStart", e["tool"]) if text else {}), "shareInfo": _pi(prj)}
     if kind == "prompt" and _OFF.match(e["text"]):
         prj.db.execute("UPDATE sessions SET private=1, last=max(last,?) WHERE id=?", (t, sid))
-        return {}
+        return {"shareInfo": {"off": True, "person": True}} if e["tool"] == "pi" else {}
     task = s["task"] if s else None
     worker, wish = env.get("SHARE_INFO_TASK", ""), env.get("SHARE_INFO_PLAN", "")      # share-info work · plan 이 띄운 세션
     if kind == "start" and worker and not task:
@@ -76,12 +95,12 @@ def run(payload: Mapping[str, Any], env: Mapping[str, str] | None = None, event:
     if row and not tag and not _record(prj, row, e, sid, task, t):
         return {}                                                  # 같은 일이 두 길로 왔다
     if kind in ("start", "end", "stop") and team.on(prj):
-        team.kick(force=kind != "stop" or team.queued(prj))
+        kicks.append(kind != "stop" or team.queued(prj))
     if e.get("reported") and not late and team.on(prj):              # 늦게 온 보고에는 지금 모습을 그때 것처럼 붙이지 않는다
         try:
             team.attach(prj, sid, task, e["reported"])
             if team.queued(prj):
-                team.kick()
+                kicks.append(True)
         except Exception as ex:                                    # 확인 결과를 못 붙여도 보고와 기록은 그대로 간다
             failed(ex)
     if kind == "start":
@@ -126,7 +145,7 @@ def _pi(prj: Project) -> dict[str, Any]:
     """pi 확장에게: 이 저장소는 켜져 있고, MCP 서버는 이렇게 띄운다."""
     from .install import server
     got = server(prj, team=False, vscode=False)
-    return {"mcp": {"command": got["command"], "args": got["args"]} if prj.info["pi"].get("mcp", True) else None}
+    return {"id": prj.id, "mcp": {"command": got["command"], "args": got["args"]} if prj.info["pi"].get("mcp", True) else None}
 
 
 def _forked(prj: Project, parent: str) -> int | None:
@@ -222,15 +241,29 @@ def _nudge(prj: Project, sid: str, task: int | None, t: str) -> dict[str, Any]:
     return {"decision": "block", "reason": f"파일 {len(files)}개를 고쳤지만 {ask} 확인하지 못한 것은 확인하지 못했다고 적고 끝내세요."}
 
 
+def passing(ex: Exception) -> bool:
+    """지금 못 적었을 뿐, 두었다가 다시 보내면 적힐 수 있나 (잠김, 가득 찬 디스크, 망가진 파일, 옛 판). 아니면 이 글이 문제라 다시 보내도 같다."""
+    if isinstance(ex, sqlite3.Error):
+        return not isinstance(ex, (sqlite3.DataError, sqlite3.IntegrityError, sqlite3.InterfaceError, sqlite3.ProgrammingError))
+    return isinstance(ex, (OSError, MemoryError, Refused))
+
+
+def answer(p: Any) -> dict[str, Any]:
+    try:
+        return run(p) if isinstance(p, dict) else {}
+    except Exception as ex:
+        failed(ex)
+        return {"error": clip(f"{type(ex).__name__}: {ex}", 200), "retry": passing(ex)}
+
+
 def serve() -> int:
     """pi 확장이 띄워 두고 한 줄에 하나씩 묻는다. 답도 한 줄. SSH 로 붙어 있을 때 일마다 새로 접속하지 않게."""
     for raw in sys.stdin.buffer:
         try:
             p = json.loads(raw.decode("utf-8"))
-            out = run(p) if isinstance(p, dict) else {}
-        except Exception as ex:
-            out = {"error": clip(f"{type(ex).__name__}: {ex}", 200)}
-            failed(ex)
+        except ValueError:
+            p = None                                     # 끊기며 잘린 줄. 확장은 답이 없는 것을 다시 보낸다
+        out = answer(p)
         sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8") + b"\n")
         sys.stdout.buffer.flush()
     return 0

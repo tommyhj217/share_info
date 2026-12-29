@@ -217,7 +217,7 @@ def run(a: argparse.Namespace) -> int:
         print("연결을 끊었습니다. 토큰은 웹의 '내 연결' 에서도 끊어 주세요.")
         return 0
     if a.cmd == "pi":
-        print(install.pi_install())
+        print("\n".join([install.pi_install(), *install.pi_waiting()]))
         if a.ssh or a.no_ssh:
             print(install.pi_remote(Path.cwd().resolve(), "" if a.no_ssh else a.ssh))
         if a.ssh:

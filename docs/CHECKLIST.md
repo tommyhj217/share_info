@@ -28,5 +28,8 @@
 | SI-22 | pi 가 떠 있는 동안 VPN 이나 네트워크를 잠깐 끊었다가 잇기 | '이 PC 에 두었습니다' 뒤에 '보냈습니다' 가 나오고, 서버의 이력에 빠지거나 겹친 줄이 없음 |
 | SI-23 | `pi --version` | 1.12 와 많이 다르면 SI-20 을 먼저. 0.99 보다 옛 판은 MCP 도구가 붙지 않아 셸 명령만 됨 |
 | SI-24 | `share-info handover T-n` 을 진짜 작업으로 | 초안만 보고 이어서 할 수 있는지. `--share` 는 나갈 글을 읽은 뒤에 |
+| SI-25 | PC 에서 `pi list` 로 SSH 확장의 이름과 판을 보고, PC 터미널에서 그 서버에 `ssh` 가 비밀번호 없이 되는지 | `pi-ssh-remote` 0.1.18. 이름이 다르면 share-info 가 기록을 멈추고 알림. 판이 다르면 SI-26 을 먼저 |
+| SI-26 | pi 에서 `/remote ssh …`, `/remote cd 첫 프로젝트`, 작은 수정, `/remote cd 둘째 프로젝트`, 작은 수정, `/remote disconnect` | 상태 줄이 '기록 중 (서버)' 로 바뀌었다가 끊으면 사라짐. 서버의 두 저장소에서 `share-info history` 를 보면 저마다 제 것만 있음 |
+| SI-27 | `기록 중지` 라고 친 뒤 한 번 더 요청하고, `/new` 로 새 세션 | 멈춘 뒤의 요청이 이력에 없고 상태 표시가 사라짐. 새 세션은 다시 기록됨 |
 
 정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)

@@ -64,4 +64,4 @@ jobs:
           "PI_BIN=" + (Join-Path $npm "@earendil-works/pi-coding-agent/dist/cli.js") >> $env:GITHUB_ENV
           "COPILOT_BIN=" + (Get-ChildItem $npm -Recurse -Filter copilot.exe | Select-Object -First 1).FullName >> $env:GITHUB_ENV
       - run: python -m pytest -v tests/test_two_people.py
-      - run: python -m pytest -v tests/test_real_tools.py tests/test_agents_md.py tests/test_pi.py
+      - run: python -m pytest -v tests/test_real_tools.py tests/test_agents_md.py tests/test_pi.py tests/test_pi_remote.py

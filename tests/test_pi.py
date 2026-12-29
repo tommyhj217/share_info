@@ -3,6 +3,7 @@
     SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py        # pi 가 있어야 함 (PI_BIN 으로 정할 수 있음)
 
 SSH 는 가짜 ssh 로 한다: 옵션과 서버 이름을 떼고, 서버의 홈으로 바꿔 이 컴퓨터에서 돌린다. `끊김` 파일이 있으면 접속이 안 된다.
+서버는 둘이다: me@dev 와 me@two. 다른 이름이면 접속이 안 된다.
 """
 import hashlib
 import json
@@ -100,7 +101,7 @@ def test_pi_records_only_where_it_was_turned_on(prj, tmp_path, monkeypatch):
 
 def test_no_mcp_is_told_to_the_extension(on):
     install.pi_on(on, mcp=False)
-    assert pi(on, "SessionStart")["shareInfo"] == {"mcp": None}
+    assert pi(on, "SessionStart")["shareInfo"]["mcp"] is None
 
 
 def test_another_repo_at_the_same_path_is_another_project(tmp_path):
@@ -141,7 +142,7 @@ def test_waiting_rows_are_masked_and_failures_are_told(on, monkeypatch):
 def test_stopped_session_says_so_when_reopened(on):
     pi(on, "SessionStart")
     pi(on, "UserPromptSubmit", prompt="기록 중지")
-    assert pi(on, "SessionStart", source="resume") == {"shareInfo": {"off": True}}
+    assert pi(on, "SessionStart", source="resume") == {"shareInfo": {"off": True, "person": True}}
 
 
 def test_repo_without_commits_gets_its_mark_later(tmp_path):
@@ -250,7 +251,7 @@ def test_tools_acting_elsewhere_stop_the_recording(on):
     out = pi(prj, "Elsewhere", files=["/srv/x/a.py"])
     assert out["shareInfo"]["off"] and "share-info pi --ssh" in out["systemMessage"] and "work_verify" in out["additionalContext"]
     ran(prj, "write", path="a.py")
-    assert kinds(prj, "edit") == [] and pi(prj, "SessionStart", source="resume") == {"shareInfo": {"off": True}}
+    assert kinds(prj, "edit") == [] and pi(prj, "SessionStart", source="resume") == {"shareInfo": {"off": True, "person": False}}
     assert "pytest" not in brief.full(Desk(prj), tid) and brief.loose_sessions(prj) == []
 
 
@@ -332,20 +333,31 @@ real = pytest.mark.skipif(not (os.environ.get("SHARE_INFO_REAL") and PI), reason
 posix = pytest.mark.skipif(os.name == "nt", reason="셸 스크립트로 만든 가짜 명령을 쓴다")
 MODEL = ["--model", "fake/fake"]
 FAKE_SSH = r"""
-import os, subprocess, sys
+import os, subprocess, sys, time
 a, box = sys.argv[1:], os.environ["FAKE_SSH_BOX"]
 while a and a[0].startswith("-"):
-    a = a[2:] if a[0] == "-o" else a[1:]
+    a = a[2:] if a[0] in ("-o", "-p", "-i", "-J", "-l", "-F") else a[1:]
+box += "2" if a[0] == "me@two" else ""
 open(os.path.join(box, "calls"), "a", encoding="utf-8").write(" ".join(a)[:60].replace("\n", " ") + "\n")
-if os.path.exists(os.path.join(box, "끊김")) or a[0] != "me@dev":
+if os.path.exists(os.path.join(box, "끊김")) or a[0] not in ("me@dev", "me@two"):
     print("ssh: connect to host dev port 22: Connection refused", file=sys.stderr)
     sys.exit(255)
+while os.path.exists(os.path.join(box, "느림")):
+    time.sleep(0.1)
 env = {k: v for k, v in os.environ.items() if not k.startswith(("SHARE_INFO", "PI_", "AI_AGENT"))}
 p = subprocess.Popen(["sh", "-c", a[1]], cwd=box, env={**env, "HOME": os.path.join(box, "home"), "FAKE_SSH_BOX": box}, start_new_session=True)
 while p.poll() is None:
     try:
         p.wait(0.1)
     except subprocess.TimeoutExpired:
+        if os.path.exists(os.path.join(box, "느림")) and not os.path.exists(os.path.join(box, "끊김")):
+            open(os.path.join(box, "멈춘 것"), "a").write(f"{p.pid}\n")
+            os.killpg(p.pid, 19)
+            while os.path.exists(os.path.join(box, "느림")):
+                if os.getppid() == 1:
+                    break
+                time.sleep(0.1)
+            os.killpg(p.pid, 18)
         if os.path.exists(os.path.join(box, "끊김")):
             os.killpg(p.pid, 9)
             sys.exit(255)
@@ -402,10 +414,10 @@ class Pi:
             p.stdin.flush()
             until(lambda m, i=i: m.get("type") == "response" and m.get("id") == f"r{i}")
             assert out[-1]["success"], out[-1]
-            if s["type"] == "prompt":
+            if s["type"] == "prompt" and not s["message"].startswith("/"):
                 until(lambda m: m.get("type") == "agent_settled")
         p.stdin.close()
-        p.stdout.read()
+        until(lambda m: False)      # 닫히는 동안의 것까지
         p.wait(30)
         return out
 

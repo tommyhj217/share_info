@@ -42,16 +42,28 @@ VS Code 의 Copilot 은 `share-info init --vscode`, pi 는 `share-info init --pi
 # 서버의 그 저장소에서 한 번
 share-info init --pi --vscode
 
-# 내 PC 에서 한 번. pi 를 여는 폴더에서
+# 내 PC 에서 한 번
 python -m pip install ./share_info
-share-info pi --ssh 사용자@서버:/home/사용자/프로젝트      # 서버에 기록할 준비가 됐는지도 확인해 줌
+share-info pi                                                # pi-ssh-remote 를 쓰면 이것으로 끝
+share-info pi --ssh 사용자@서버:/home/사용자/프로젝트      # 다른 방법이면 pi 를 여는 폴더에서. 서버에 기록할 준비가 됐는지도 확인해 줌
 ```
 
-- pi 의 파일 도구가 서버의 파일을 고치게 하는 것은 pi 쪽 SSH 확장의 일입니다(pi 공식 예제 `ssh.ts` 의 `--ssh` 등). `--ssh 사용자@서버:/경로` 로 pi 를 열면 위의 `share-info pi --ssh` 없이도 그 주소를 그대로 씁니다. 서버의 폴더를 PC 에 붙여 놓고(SSHFS 등) 여는 것도 됩니다.
+**[pi-ssh-remote](https://www.npmjs.com/package/pi-ssh-remote) 를 쓰면** 그 확장이 지금 붙어 있는 곳을 따라갑니다. 0.1.18 에서 확인했습니다.
+
+- `/remote ssh …`, `/remote cd …`, `/remote disconnect` 를 하거나 pi 가 스스로 옮기면, 기록하는 곳과 MCP 와 받는 이력이 그곳의 것으로 바뀝니다. 끊으면 PC 로 돌아옵니다(그 폴더에서도 켜 두었을 때만 기록).
+- 같은 프로젝트 안에서 폴더만 바꾸면 하던 세션이 그대로 이어집니다.
+- 요청은 그때 있던 프로젝트에 적힙니다. 아무 데도 켜져 있지 않은 PC 폴더에서 "서버로 가서 고쳐줘" 라고 했으면 간 곳에 적습니다. 두 프로젝트에 걸친 답은 어느 쪽에도 적지 않고, 고친 파일은 저마다 적습니다.
+- 지금 어디인지 분명하지 않으면 짐작하지 않고 기록을 멈춘 뒤 화면에 알립니다. 분명해지면 다시 기록합니다. 이름이 비슷한 다른 SSH 확장(`@99percentpeople/pi-ssh-remote` 등 `ssh_cd` 도구가 있는 것)은 아직 따라갈 줄 몰라 멈춥니다.
+- 기록은 그 확장의 연결이 아니라 PC 의 `ssh` 명령으로 따로 보냅니다. PC 의 터미널에서 같은 서버에 `ssh` 로 비밀번호 없이 붙을 수 있어야 합니다.
+
+**다른 방법을 쓰면** 서버를 적어 준 대로 씁니다. pi 공식 예제 `ssh.ts` 처럼 `--ssh 사용자@서버:/경로` 로 pi 를 열면 위의 `share-info pi --ssh` 없이도 그 주소를 그대로 씁니다. 서버의 폴더를 PC 에 붙여 놓고(SSHFS 등) 여는 것도 됩니다.
+
 - 확인 명령, 커밋 번호, 프로젝트 구분은 모두 서버의 것입니다. 접속은 비밀번호를 묻지 않는 키 방식이어야 합니다.
-- 연결이 끊기면 기록을 비밀값을 가려 PC 의 `~/.share-info/pi-waiting/` 에 두었다가, 다시 닿으면 있던 순서대로 한 번만 보냅니다. 90일이 지나면 지웁니다.
+- 연결이 끊기거나 서버가 적지 못하면(디스크가 찼거나 저장 파일이 잠긴 것 등) 비밀값을 가려 PC 의 `~/.share-info/pi-waiting/` 에 두고, 적었다는 답을 받을 때까지 20초마다 다시 보냅니다. 있던 순서대로 한 번만 남습니다. 한 프로젝트가 고장 나도 다른 것은 나갑니다. pi 를 닫아도 남아, 같은 서버로 다시 열면 이어서 보냅니다. 90일이 지나면 지웁니다. 몇 개가 남았는지는 `share-info pi` 가 알려 줍니다.
+- 다시 보내도 서버가 받지 않을 기록은 뒤의 것을 막지 않게 `pi-waiting/refused.jsonl` 로 옮기고 알립니다.
 - 서버에 share-info 가 없거나 그 저장소에서 켜지 않았으면 기록하지 않고 화면에 알립니다. PC 에 따로 기록을 만들지 않습니다.
 - 기록하는 곳과 다른 컴퓨터의 파일을 고친 것을 알아채면, 섞이지 않게 그 세션의 기록을 멈추고 알립니다.
+- `기록 중지` 라고 치면 그 세션은 MCP 까지 거두고, 다른 서버로 옮기거나 다시 열거나 갈라져 나와도 꺼져 있습니다.
 - 서버에서 pi 를 바로 켜면(SSH 로 접속한 터미널) `share-info init --pi` 만으로 됩니다.
 
 ## 어떻게 이어지나
@@ -209,6 +221,6 @@ share-info backup -o 기록.zip            # 모든 기록을 파일 하나로. 
 ```bash
 python -m pip install -e ".[dev]" && python -m pytest -q
 SHARE_INFO_REAL=1 python -m pytest -q tests/test_real_tools.py    # 실제 Claude Code 와 Copilot CLI + 가짜 모델
-SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py            # 실제 pi 1.12 + 가짜 모델 + 가짜 SSH
+SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py      # 실제 pi 1.12 + 가짜 모델 + 가짜 SSH
 TEAM_SERVER=1 python -m pytest -q tests/test_two_people.py        # 두 사람 + 실제 팀 서버 + 가짜 Azure (uv 필요)
 ```
