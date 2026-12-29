@@ -11,7 +11,7 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "coverage>=7,<8", "ruff==0.17.8"]   # 개발할 때만. share-info 자신은 다른 패키지 없이 돈다
 
 [project.scripts]
 share-info = "share_info.cli:main"
@@ -24,3 +24,6 @@ share_info = ["*.ts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]          # 문법 오류와 쓰지 않는 이름만. 모양은 따지지 않는다

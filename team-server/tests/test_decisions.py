@@ -10,7 +10,7 @@ import time
 import httpx2 as httpx
 import pytest
 from conftest import PW, ROOT, Person, Server
-from fake_azure import Azure, auto, decision
+from fake_azure import auto, decision
 
 KEY = "a" * 64
 CANARY = "FAKE원본표시글자"

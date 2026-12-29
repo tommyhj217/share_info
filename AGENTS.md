@@ -7,7 +7,7 @@ Claude Code, GitHub Copilot, pi 가 세션을 열 때 이 파일을 저절로 �
 
 | 곳 | 하는 일 | 문서 |
 |---|---|---|
-| `src/share_info/` | PC 에 까는 도구. 훅으로 작업을 기록하고, 이력·지식·결정을 다음 세션에 이어 주고, 완료를 확인 결과로 판정. 파이썬 3.10 이상, 다른 패키지 없음 | [README](README.md) · [설계와 이유](docs/DESIGN.md) · [확인할 것](docs/CHECKLIST.md) |
+| `src/share_info/` | PC 에 까는 도구. 훅으로 작업을 기록하고, 이력·지식·결정을 다음 세션에 이어 주고, 완료를 확인 결과로 판정. 파이썬 3.10 이상, 다른 패키지 없음 | [README](README.md) · [설계와 이유](docs/DESIGN.md) · [확인할 것](docs/CHECKLIST.md) · [매일 쓰는 순서](docs/WORKING.md) |
 | `team-server/` | 팀이 함께 쓰는 서버. 지식·인계·할 일·결정 이력. 파이썬 3.13, SQLite 파일 하나 | [README](team-server/README.md) · [설계와 이유](team-server/docs/DESIGN.md) · [확인하지 못한 것](team-server/docs/UNCONFIRMED.md) |
 
 파일마다 맡은 일은 `docs/DESIGN.md` 의 '코드 지도' 와 각 파일의 첫 줄에 있습니다. `src/share_info/mask.py` 와 `team-server/team_knowledge/mask.py` 는 같은 파일이라 함께 고칩니다.
@@ -16,6 +16,7 @@ Claude Code, GitHub Copilot, pi 가 세션을 열 때 이 파일을 저절로 �
 
 ```bash
 python -m pip install -e ".[dev]" && python -m pytest -q                          # PC 쪽
+ruff check . && share-info lines -- -m pytest -q                                  # 쓰지 않는 코드, 시험이 지나지 않은 새 줄 (PC 쪽)
 cd team-server && uv sync --frozen && uv run --frozen pytest -q -n 4              # 서버 쪽
 TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tests/test_real_tools.py   # 둘을 이어서. claude, copilot, uv 가 있어야 함
 SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py    # 실제 pi 와 가짜 SSH. pi 1.12 가 있어야 함

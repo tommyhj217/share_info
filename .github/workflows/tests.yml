@@ -22,6 +22,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[dev]"
+      - run: python -m ruff check .
       - run: python -m pytest -q
 
   # 두 사람이 진짜 팀 서버로 이어 쓰기. 진짜 Claude Code 와 Copilot CLI 와 pi, 모델과 Azure 는 가짜

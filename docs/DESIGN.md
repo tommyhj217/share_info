@@ -119,11 +119,21 @@ Copilot 은 답 글을 훅에 주지 않아 대화 파일에서 읽습니다. �
 |---|---|---|
 | `AGENTS.md` 만 | 1번. 하위 폴더에서 열어도 1번 | 1번. 하위 폴더에서 열어도 1번 |
 | `AGENTS.md` + `@AGENTS.md` 한 줄짜리 `CLAUDE.md` | 1번. 하위 폴더에서 `-p` 로 열면 **0번** | **2번** |
+| `AGENTS.md` + `@../../AGENTS.md` 한 줄짜리 `.claude/rules/agents.md` | 1번. 하위 폴더에서 열어도 1번. 2.1.276 에서도 맨 위에서 열면 1번 | 1번. 하위 폴더에서 열어도 1번 |
 
-그래서 `CLAUDE.md` 도 `.github/copilot-instructions.md` 도 두지 않습니다. 문서로 확인한 것은 이렇습니다.
+그래서 `CLAUDE.md` 도 `.github/copilot-instructions.md` 도 두지 않습니다. 마지막 줄은 2.1.277 보다 옛 Claude Code 도 써야 하는 저장소에서 씁니다. 옛 판은 `AGENTS.md` 만 있으면 아무것도 읽지 못합니다 (2026-12-30 에 셈). 문서로 확인한 것은 이렇습니다.
 
 - Claude Code 는 2.1.277 부터 `AGENTS.md` 를 바로 읽습니다. 일하는 폴더나 그 위에 `CLAUDE.md` 나 `CLAUDE.local.md` 가 있으면 그것만 읽습니다 ([문서](https://code.claude.com/docs/en/memory#agents-md)). 읽었는지는 `/memory` 로 봅니다.
 - VS Code 의 Copilot 도 저장소 맨 위의 `AGENTS.md` 를 읽습니다 ([문서](https://code.visualstudio.com/docs/agents/reference/custom-instructions-reference)). 돌려 보지는 못했습니다. 예전 Local 방식은 `chat.useAgentsMdFile` 설정이 켜져 있어야 합니다.
+
+다른 프로젝트에서도 같은 일이 생기므로 `share-info doctor` 가 안내 글이 몇 번, 대략 몇 토큰 실리는지 알려 줍니다(`guide.py`). 요청마다 다시 실리는 글이라 두 번이면 값도 두 배입니다.
+
+## 바뀐 줄 확인을 직접 만든 까닭
+
+`share-info lines` 는 공개 도구 diff-cover 가 하는 일의 작은 일부입니다. 사람이 외부 코드를 적게 두기를 바라고, 필요한 것은 '바뀐 줄' 과 '돈 줄' 을 겹치는 것뿐이라 표준 라이브러리로 만들었습니다. 2026-12-30 에 이 저장소의 실제 변경(`HEAD~4` 부터, `src/`)으로 견줘 안 돈 줄 번호가 diff-cover 12.0.0 과 모두 같았습니다.
+
+- 어느 줄이 돌았는지는 그 프로젝트에 깔린 `coverage` 에 묻습니다. 이것까지 새로 만들면 파이썬 판마다 틀리기 쉽습니다. 개발할 때만 쓰고 share-info 는 여전히 다른 패키지가 필요 없습니다.
+- diff-cover 와 다른 점: 커밋하지 않은 줄과 새 파일도 보고, 시험이 아예 열지 않은 파일을 0% 로 치고, 시험 파일과 따로 시험하는 하위 프로젝트는 세지 않고 알립니다. 출력은 짧게 씁니다.
 
 ## pi 와 SSH 원격
 
@@ -173,4 +183,4 @@ Copilot 은 답 글을 훅에 주지 않아 대화 파일에서 읽습니다. �
 
 ## 코드 지도
 
-`store.py` 저장과 프로젝트 구분 · `work.py` 작업과 상태 판정 · `checks.py` 확인 명령과 코드 지문 · `knowledge.py` 지식 · `brief.py` 이어받는 글 · `events.py`·`hook.py` 훅 · `pi_extension.ts` pi 확장 · `mcp.py` MCP 서버 · `runner.py` 나누기·이어서 하기 · `today.py` 내가 정할 것·되돌리기 · `backup.py` 백업 · `handover.py` 인계 초안 · `bundle.py` 동료에게 건네기 · `team.py` 팀 서버로 보내고 받기 · `evidence.py` 보고에 붙일 확인 결과 · `mask.py` 보내기 전에 가리기 (서버와 같은 파일) · `digest.py` 요약 · `board.py` 화면 · `install.py` 켜고 끄기 · `redact.py` 가리기
+`store.py` 저장과 프로젝트 구분 · `work.py` 작업과 상태 판정 · `checks.py` 확인 명령과 코드 지문 · `lines.py` 바뀐 줄 확인 · `guide.py` 안내 글이 몇 번 실리는지 · `knowledge.py` 지식 · `brief.py` 이어받는 글 · `events.py`·`hook.py` 훅 · `pi_extension.ts` pi 확장 · `mcp.py` MCP 서버 · `runner.py` 나누기·이어서 하기 · `today.py` 내가 정할 것·되돌리기 · `backup.py` 백업 · `handover.py` 인계 초안 · `bundle.py` 동료에게 건네기 · `team.py` 팀 서버로 보내고 받기 · `evidence.py` 보고에 붙일 확인 결과 · `mask.py` 보내기 전에 가리기 (서버와 같은 파일) · `digest.py` 요약 · `board.py` 화면 · `install.py` 켜고 끄기 · `redact.py` 가리기

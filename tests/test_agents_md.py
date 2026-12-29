@@ -50,3 +50,21 @@ def test_each_tool_reads_the_guide_once(tmp_path, llm, tool, folder):  # noqa: F
     tool(tmp_path, prj, port, "안녕")
     line = next(x for x in GUIDE.splitlines() if x.startswith("5. "))
     assert [json.dumps(r, ensure_ascii=False).count(line) for r in real.requests(log)] == [1]
+
+
+@pytest.mark.skipif(real.pytestmark.args[0], reason=real.pytestmark.kwargs["reason"])
+@pytest.mark.parametrize("tool", [real.claude, real.copilot])
+@pytest.mark.parametrize("extra,folder,times", [(".claude/rules/agents.md", ".", 1), (".claude/rules/agents.md", "sub", 1), ("CLAUDE.md", ".", None)])
+def test_a_rules_file_does_not_load_the_guide_twice(tmp_path, llm, tool, extra, folder, times):  # noqa: F811
+    """docs/DESIGN.md 의 표와 `share-info doctor` 가 권하는 방법. CLAUDE.md 로 부르면 Copilot 은 두 번 싣는다."""
+    port, log = llm
+    root = tmp_path / "repo"
+    (root / extra).parent.mkdir(parents=True, exist_ok=True)
+    (root / "sub").mkdir()
+    (root / extra).write_text("@../../AGENTS.md\n" if times else "@AGENTS.md\n", encoding="utf-8")
+    (root / "AGENTS.md").write_text("FAKE-안내-한-줄\n", encoding="utf-8")
+    git(root, "init", "-q", "-b", "main")
+    prj = Project.register(root)
+    prj.root = root / folder
+    tool(tmp_path, prj, port, "안녕")
+    assert [json.dumps(r, ensure_ascii=False).count("FAKE-안내-한-줄") for r in real.requests(log)] == [times or (2 if tool is real.copilot else 1)]
