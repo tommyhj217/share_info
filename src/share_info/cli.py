@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, backup, board, brief, bundle, checks, digest, handover, hook, install, knowledge, mcp, runner, team, today as my
+from . import __version__, backup, board, brief, bundle, checks, digest, guide, handover, hook, install, knowledge, lines as touched, mcp, runner, team, today as my
 from .events import agent_here
 from .store import Project, Refused, registry
 from .work import KINDS, Desk, task_id
@@ -108,6 +108,11 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("name")
     a.add_argument("command")
     a.add_argument("--timeout", type=int, default=900)
+    a = add("lines", "바뀐 파이썬 줄이 시험에서 돌았는지 보기. -- 뒤에 python 에 줄 시험 명령을 적음")
+    a.add_argument("--base", default="", metavar="브랜치", help="견줄 곳. 적지 않으면 원격의 기본 브랜치")
+    a.add_argument("--min", type=int, default=80, metavar="퍼센트", help="이보다 낮으면 실패로 끝남 (기본 80)")
+    a.add_argument("--python", default="", metavar="경로", help="시험을 돌릴 파이썬. 적지 않으면 지금 켜 둔 환경의 python")
+    a.epilog = "예: share-info lines -- -m pytest -q tests/test_app.py"
     a = add("guard", "[사람] 바뀌면 사람이 볼 파일을 더 정하기 (확인이 부르는 스크립트 등). 적지 않으면 목록")
     a.add_argument("path", nargs="*", help="저장소 안의 파일이나 폴더. 예: scripts/check.sh, tools/*")
     a.add_argument("--remove", action="store_true", help="적은 것을 목록에서 빼기")
@@ -170,7 +175,7 @@ def criteria(done: list[str], chk: list[str]) -> list[dict[str, str]]:
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     extra: list[str] = []
-    if argv[:1] in (["work"], ["plan"]) and "--" in argv:
+    if argv[:1] in (["work"], ["plan"], ["lines"]) and "--" in argv:
         i = argv.index("--")
         argv, extra = argv[:i], argv[i + 1:]
     a = parser().parse_args(argv)
@@ -200,6 +205,10 @@ def run(a: argparse.Namespace) -> int:
         print(f"http://127.0.0.1:{a.port} 를 여세요. 멈추려면 Ctrl+C")
         board.serve(a.port)
         return 0
+    if a.cmd == "lines":                                     # 등록하지 않은 저장소와 CI 에서도 쓴다
+        ok, text = touched.check(Path.cwd(), a.extra, a.base, a.min, a.python)
+        print(text)
+        return 0 if ok else 1
     if a.cmd == "today":
         print(my.today())
         return 0
@@ -241,7 +250,7 @@ def run(a: argparse.Namespace) -> int:
         print("\n".join(install.remove(prj)) or "뺄 설정이 없습니다.")
         print(f"기록은 남아 있습니다: {prj.folder}")
     elif c == "doctor":
-        got = install.doctor(prj)
+        got = install.doctor(prj) + guide.look(prj.root)
         print("\n".join(("정상  " if ok else "확인  ") + t for ok, t in got))
         return 0 if all(ok for ok, _ in got[:1]) else 1
     elif c == "status":
