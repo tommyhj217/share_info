@@ -5,7 +5,7 @@
       projects/<이름-지문>/store.sqlite   그 프로젝트의 작업·이력·지식
       shared/store.sqlite                사람이 '나누기' 로 정한 지식만
       bin/share-info                     SSH 로 접속해 명령만 돌릴 때 찾는 실행 파일 (pi 가 PC 에서 서버의 기록을 쓸 때)
-      pi.json, pi-waiting/               PC 쪽: 어느 폴더가 어느 서버의 것인지, 끊긴 동안 두었다가 보낼 기록
+      pi.json, pi-waiting/               PC 쪽: 어느 폴더가 어느 서버의 것인지, 아직 보내지 못한 기록
       server.json                        팀 서버 주소와 토큰 (연결했을 때만. 백업에 넣지 않는다)
 
 프로젝트마다 파일을 따로 둔다. 조건 하나를 빠뜨려 다른 프로젝트의 글이 섞이는 일이 생기지 않게 하려는 것이다.
@@ -167,14 +167,18 @@ class Space:
 
     @contextlib.contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
-        """여러 도구가 함께 쓰므로 먼저 쓰기 잠금을 잡고 읽고 고친다."""
+        """여러 도구가 함께 쓰므로 먼저 쓰기 잠금을 잡고 읽고 고친다. 이미 잡은 안에서 부르면 바깥과 함께 되거나 함께 물린다."""
+        if self.db.in_transaction:
+            yield self.db
+            return
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield self.db
+            self.db.execute("COMMIT")
         except BaseException:
-            self.db.execute("ROLLBACK")
+            if self.db.in_transaction:                                   # 디스크가 차면 스스로 물리기도 한다
+                self.db.execute("ROLLBACK")
             raise
-        self.db.execute("COMMIT")
 
     def all(self, sql: str, *a: Any) -> list[sqlite3.Row]:
         return self.db.execute(sql, a).fetchall()
@@ -321,6 +325,16 @@ def registry() -> list[tuple[Path, dict[str, Any]]]:
         if isinstance(i, dict):
             out.append((p.parent, i))
     return out
+
+
+def unreadable() -> str:
+    """프로젝트를 적은 파일을 읽지 못하면 그 까닭. 등록하지 않은 것과 가리려고."""
+    for p in (home() / "projects").glob("*/project.json"):
+        try:
+            p.read_bytes()
+        except OSError as ex:
+            return str(ex)
+    return ""
 
 
 def projects() -> tuple[list[Project], list[str]]:

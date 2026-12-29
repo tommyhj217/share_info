@@ -156,6 +156,18 @@ def pi_remote(folder: Path, to: str) -> str:
     return f"{folder} 에서 여는 pi 는 {to} 의 기록을 씀" if to else f"{folder} 에 적어 둔 서버를 지움"
 
 
+def pi_waiting() -> list[str]:
+    """pi 확장이 아직 보내지 못해 이 컴퓨터에 둔 것과, 저쪽이 받지 않아 빼 둔 것."""
+    d, n = home() / "pi-waiting", {"wait": 0, "refused": 0}
+    for f in d.glob("*.jsonl") if d.is_dir() else ():
+        try:
+            n["refused" if f.name == "refused.jsonl" else "wait"] += len(f.read_text(encoding="utf-8").splitlines())
+        except OSError:
+            continue
+    return [x for x in (f"보내지 못한 pi 기록 {n['wait']}개가 이 컴퓨터에 있음. 같은 서버로 pi 를 열어 두면 다시 보냅니다 (90일까지)" if n["wait"] else "",
+                        f"받지 않아 빼 둔 pi 기록 {n['refused']}개: {d / 'refused.jsonl'} (줄마다 까닭이 있음)" if n["refused"] else "") if x]
+
+
 def pi_check(to: str) -> tuple[bool, str]:
     """적어 준 서버에 정말 기록할 수 있는지 pi 확장과 같은 방법으로 한 번 물어본다. 아무것도 적지 않는다."""
     host, _, folder = to.rpartition(":/")
@@ -270,6 +282,7 @@ def doctor(prj: Project) -> list[tuple[bool, str]]:
         ok = bool(prj.info.get("pi")) and f.is_file() and f.read_text(encoding="utf-8") == pi_text()
         out.append((ok, "pi: 확장이 있고 이 저장소에서 켜짐" if ok else "pi: 이 저장소에서 켜지 않음. share-info init --pi 를 실행하세요" if not prj.info.get("pi")
                     else f"pi: 확장이 {'없음' if not f.is_file() else '이 share-info 와 다른 판'}. share-info pi 를 실행하세요 ({f})"))
+    out += [(False, x) for x in pi_waiting()]
     out += [(False, x.removeprefix("주의: ")) for x in _far(prj)]
     last = prj.one("SELECT tool, max(last) t FROM sessions")
     out.append((bool(last and last["t"]), f"마지막 기록: {last['t']} ({last['tool']})" if last and last["t"] else "아직 기록된 세션이 없음. Claude Code, Copilot, pi 가운데 쓰는 것을 이 저장소에서 새로 여세요"))

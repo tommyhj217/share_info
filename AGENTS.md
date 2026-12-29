@@ -18,7 +18,7 @@ Claude Code, GitHub Copilot, pi 가 세션을 열 때 이 파일을 저절로 �
 python -m pip install -e ".[dev]" && python -m pytest -q                          # PC 쪽
 cd team-server && uv sync --frozen && uv run --frozen pytest -q -n 4              # 서버 쪽
 TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tests/test_real_tools.py   # 둘을 이어서. claude, copilot, uv 가 있어야 함
-SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py                            # 실제 pi 와 가짜 SSH. pi 1.12 가 있어야 함
+SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py    # 실제 pi 와 가짜 SSH. pi 1.12 가 있어야 함
 ```
 
 모두 가짜 모델과 FAKE 자료로 돕니다. 그래서 **시험이 통과해도 실제 모델이 잘 고르는지는 모릅니다.** 그것은 아래의 `samples` 로 봅니다.
@@ -39,6 +39,9 @@ SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py                          
 **기록하는 곳 (pi 와 SSH)**
 - 세 도구는 같은 저장 파일과 같은 규칙을 씁니다. pi 확장(`pi_extension.ts`)은 넘기기만 하고, 정하는 것은 모두 `hook.py` 에 둡니다.
 - 기록은 코드가 있는 컴퓨터에 하나만 둡니다. PC 의 pi 가 SSH 로 서버의 파일을 고치면 서버의 기록을 씁니다. 서버를 짐작하지 않고, 어긋나면 기록을 멈추고 알립니다.
+- pi-ssh-remote 를 쓰면 그 확장의 실제 연결·폴더를 따라갑니다. 분명하지 않으면 멈추고 알립니다. 그 확장의 코드는 가져오지 않습니다.
+- 세션이 바뀌거나 끝나거나 자리를 옮기면 대기 중인 이력, MCP, 연결을 모두 놓습니다. 뒤늦게 온 답을 다음 자리에 쓰지 않습니다.
+- 적었다는 답을 받기 전에는 기록을 버리거나 보낸 것으로 치지 않습니다.
 - 사람이 직접 친 글만 사용자의 말입니다. 다른 프로그램, 확장, 에이전트가 넣은 글은 그렇게 표시하고 확정에 쓰지 않습니다.
 
 **결정과 이유**
@@ -76,7 +79,7 @@ docker compose exec -T team-knowledge python -m team_knowledge samples          
 docker compose exec -T team-knowledge python -m team_knowledge samples 바꾸기      # 이름에 그 낱말이 든 것만
 
 # PC: share_info 폴더가 있는 곳에서
-git -C share_info pull && python -m pip install ./share_info
+git -C share_info pull && python -m pip install ./share_info && share-info pi      # 끝은 pi 를 쓸 때만. 확장을 새 판으로 바꾼다
 ```
 
 서버를 올리거나 다시 켜는 일은 사람이 시켰을 때만 합니다.
