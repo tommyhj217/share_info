@@ -209,6 +209,25 @@ def test_done_report_shows_the_others_what_was_really_run(server, pair):
     assert "에이전트가 스스로 돌린 확인만 통과했습니다" in page and "pytest: 통과 (에이전트가 돌린 것," in page and ask(b, "task_read", id=w)["data"]["state"] == "할 일"
 
 
+def test_a_handover_goes_up_only_after_a_person_reads_it(server, pair):
+    a, b = pair
+    a.hook("UserPromptSubmit", prompt="FAKE원문은올라가지않음")
+    a.hook("PostToolUse", tool_name="Bash", tool_input={"command": "share-info start"}, tool_response={"stdout": a.cli("start", "FAKE 넘길 일")})
+    a.edit("app.py")
+    a.cli("note", "T-1", "--failed", "FAKE 반올림은 안 됨 password=hunter2hunter2", "--next", "FAKE 내림으로 해 보기", "--file", "app.py")
+    draft = a.cli("handover", "T-1")
+    assert "인계 초안" in draft and "FAKE 내림으로 해 보기" in draft and "FAKE 넘길 일" not in b.web("/h")      # 초안은 올라가지 않는다
+    say = lambda ok: a.code(f"from share_info import cli; cli.person = lambda w: None; cli.yes = lambda q: print(q) or {ok}; cli.main(['handover', 'T-1', '--share'])")  # noqa: E731
+    assert "올리지 않았습니다" in say(False) and "FAKE 넘길 일" not in b.web("/h")
+    shown = say(True)
+    h = re.search(r"H-(\d+)", shown)[1]
+    page = b.web(f"/h/{h}")
+    for want in ("FAKE 넘길 일", "FAKE 반올림은 안 됨", "FAKE 내림으로 해 보기", "app.py"):
+        assert want in shown and want in page, want
+    assert "hunter2" not in shown + page and "FAKE원문은올라가지않음" not in shown + page
+    assert f"H-{h}" in say(True) and b.web("/h").count("FAKE 넘길 일") == 1      # 두 번 눌러도 하나
+
+
 def test_a_session_that_died_is_collected_by_the_next_one(server, pair):
     a, _ = pair
     a.hook("UserPromptSubmit", "dead-bash", prompt="화면은 HTML 로 하자")

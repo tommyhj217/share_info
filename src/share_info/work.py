@@ -17,7 +17,7 @@ from . import checks
 from .redact import clip
 from .store import Project, Refused, ago, file_hash, now, short_time
 
-TOOL_KO = {"claude-code": "Claude Code", "copilot-cli": "Copilot CLI", "copilot-vscode": "Copilot (VS Code)", "person": "사람"}
+TOOL_KO = {"claude-code": "Claude Code", "copilot-cli": "Copilot CLI", "copilot-vscode": "Copilot (VS Code)", "pi": "pi", "person": "사람"}
 ACTIVE_MIN = 30
 KINDS = {"progress": "한 일", "next": "남은 일", "failed": "해 봤지만 안 된 것", "decision": "정한 것", "blocked": "막힌 것", "done": "마쳤다고 적음"}
 # 사람이 볼 차례. 앞에 있을수록 먼저

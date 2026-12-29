@@ -20,14 +20,17 @@ from .work import Desk
 AGENTS = {
     "claude": ["claude", "-p", "{prompt}", "--permission-mode", "acceptEdits", "--allowedTools", f"mcp__{SERVER}"],
     "copilot": ["copilot", "-p", "{prompt}", "--allow-tool", "write", "--allow-tool", SERVER],
+    # pi 는 허락을 묻지 않는다. 다른 두 도구처럼 셸을 빼고, 고치기와 우리 MCP 만 준다
+    "pi": ["pi", "-p", "{prompt}", "--tools", "read,edit,write,grep,find,ls,mcp__share_info__*"],
 }
 # 나누기만 시킬 때: 읽고 제안하는 것까지만
 _PLAN = ("work_plan", "work_status", "knowledge_find")
 PLANNERS = {
     "claude": ["claude", "-p", "{prompt}", "--allowedTools", " ".join(["Read", "Grep", "Glob", *(f"mcp__{SERVER}__{t}" for t in _PLAN)]), "--disallowedTools", "Edit Write NotebookEdit Bash"],
     "copilot": ["copilot", "-p", "{prompt}", *(x for t in _PLAN for x in ("--allow-tool", f"{SERVER}({t})")), "--deny-tool", "write", "--deny-tool", "shell"],
+    "pi": ["pi", "-p", "{prompt}", "--tools", ",".join(["read", "grep", "find", "ls", *(f"mcp__share_info__{t}" for t in _PLAN)])],
 }
-TOOL = {"claude": "claude-code", "copilot": "copilot-cli"}
+TOOL = {"claude": "claude-code", "copilot": "copilot-cli", "pi": "pi"}
 _GO_ON = ("사람 확인 필요", "막힘", "허락 필요")            # 사람 차례로 넘기고 다음 일을 해도 되는 것
 
 
@@ -36,6 +39,11 @@ def _exe(agent: str) -> str:
     if not exe:
         raise Refused(f"{agent} 명령을 찾지 못했습니다.")
     return exe
+
+
+def _on(prj: Project, agent: str) -> None:
+    if agent == "pi" and not prj.info.get("pi"):
+        raise Refused("이 저장소에서 pi 를 켜지 않아 작업 이력을 받지 못합니다. `share-info init --pi` 를 먼저 실행하세요.")
 
 
 def dirty(prj: Project) -> bool:
@@ -48,6 +56,7 @@ def plan(prj: Project, text: str, agent: str, minutes: int = 30, extra: list[str
     text = clip(text, 6000)
     if not text:
         raise Refused("나눌 요구가 비어 있습니다.")
+    _on(prj, agent)
     exe, before = _exe(agent), Desk(prj).code
     last = prj.one("SELECT COALESCE(max(id), 0) FROM tasks")[0]                                 # type: ignore[index]
     prompt = "대화에 받은 '나눌 요구' 를 읽고, 이 저장소의 코드를 살펴본 뒤 작은 일로 나눠 share-info 의 work_plan 으로 제안하세요. 코드는 고치지 마세요. 모르는 것은 목표에 '확인 필요' 라고 적으세요."
@@ -96,6 +105,7 @@ def _commit(prj: Project, tid: int, title: str) -> str:
 
 
 def run(prj: Project, tid: int, agent: str, rounds: int = 3, minutes: int = 30, extra: list[str] | None = None, commit: bool = False, say: Callable[[str], None] = print) -> str:
+    _on(prj, agent)
     exe = _exe(agent)
     if commit and dirty(prj):
         raise Refused("커밋하지 않은 변경이 있습니다. --commit 은 에이전트가 고친 것만 담도록 깨끗한 상태에서만 씁니다.")

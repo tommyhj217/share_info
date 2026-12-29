@@ -1,8 +1,8 @@
-"""실제 Claude Code 와 Copilot CLI 를 가짜 모델로 돌려, MCP·훅·이어받기·확인이 이어지는지 본다.
+"""실제 Claude Code 와 Copilot CLI, pi 를 가짜 모델로 돌려, MCP·훅·이어받기·확인이 이어지는지 본다.
 
-    SHARE_INFO_REAL=1 COPILOT_BIN=… python -m pytest -q tests/test_real_tools.py
+    SHARE_INFO_REAL=1 COPILOT_BIN=… PI_BIN=… python -m pytest -q tests/test_real_tools.py
 
-두 CLI 가 깔려 있어야 한다. 모델 호출은 이 컴퓨터의 가짜 서버(fake_llm.py)로만 가고, 설정은 임시 홈에 둔다.
+두 CLI 가 깔려 있어야 한다. pi 가 없으면 pi 가 끼는 것만 건너뛴다. 모델 호출은 이 컴퓨터의 가짜 서버(fake_llm.py)로만 가고, 설정은 임시 홈에 둔다.
 모델이 받은 글을 잘 따르는지, 도구를 스스로 부르는지는 여기서 알 수 없다. 받은 요청과 불린 뒤의 결과까지만 확인한다.
 """
 import json
@@ -112,6 +112,40 @@ def test_claude_then_copilot_until_verified(prj, tmp_path, llm):
     n = len(requests(log))
     claude(tmp_path, prj, port, "어디까지 됐어?")
     assert "[완료] T-1" in text(requests(log)[n:][0])
+    assert not (Path(os.environ["SHARE_INFO_HOME"]) / "errors.log").exists()
+
+
+@pytest.mark.parametrize("order", [("pi", "claude", "copilot"), ("claude", "copilot", "pi"), ("copilot", "pi", "claude")], ids="-".join)
+def test_three_tools_hand_one_task_around(prj, tmp_path, llm, monkeypatch, order):
+    """앞 도구가 남긴 실패와 남은 일을 다음 도구가 처음부터 받고, 마지막 도구의 확인으로 끝난다. 기록은 한 저장소에 한 번씩."""
+    from test_pi import PI, Pi
+    if not PI:
+        pytest.skip("pi 가 필요")
+    port, log = llm
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi-agent"))
+    pi = Pi(tmp_path, port, prj.root)
+    install.init(prj, pi=True)
+    checks.propose(prj, "tests", OK, "person")
+    mcp = {"claude": "mcp__share-info__", "copilot": "share-info-", "pi": "mcp__share_info__"}
+    ask = {"claude": lambda t: claude(tmp_path, prj, port, t), "copilot": lambda t: copilot(tmp_path, prj, port, t), "pi": lambda t: pi("-p", t)}
+    write = {"claude": lambda f: call("Write", file_path=str(prj.root / f), content="x = 1\n"), "pi": lambda f: call("write", path=f, content="x = 1\n"),
+             "copilot": lambda f: call("apply_patch", input=f"*** Begin Patch\n*** Add File: {prj.root / f}\n+x = 1\n*** End Patch")}
+    a, b, c = order
+    ask[a]("FAKE 첫째 " + call(mcp[a] + "work_start", title="FAKE 이어받기", done_when=[{"check": "tests"}]) + write[a]("one.py")
+           + call(mcp[a] + "work_note", task="T-1", kind="failed", text="FAKE 첫 방법은 안 됨", files=["one.py"]) + call(mcp[a] + "work_note", task="T-1", kind="next", text="FAKE 둘째가 할 일"))
+    n = len(requests(log))
+    ask[b]("FAKE 둘째 " + call(mcp[b] + "work_start", task="T-1") + write[b]("two.py") + call(mcp[b] + "work_note", task="T-1", kind="next", text="FAKE more.py 만들기"))
+    got = requests(log)[n:]
+    assert "FAKE 둘째가 할 일" in text(got[0]) and "FAKE 첫 방법은 안 됨" in text(got[1])
+    n = len(requests(log))
+    ask[c]("FAKE 셋째 " + call(mcp[c] + "work_start", task="T-1") + write[c]("more.py") + call(mcp[c] + "work_verify", task="T-1", summary="FAKE 끝"))
+    got = requests(log)[n:]
+    assert "FAKE more.py 만들기" in text(got[0]) and "FAKE 첫 방법은 안 됨" in text(got[1])
+    v, ko = Desk(prj).view(1), {"claude": "claude-code", "copilot": "copilot-cli", "pi": "pi"}
+    assert v.state == "커밋 전" and sorted(brief.files_of(prj, "task=?", 1)) == ["more.py", "one.py", "two.py"]
+    assert [x["tool"] for x in prj.all("SELECT tool FROM sessions WHERE task=1 ORDER BY started, rowid")] == [ko[x] for x in order]
+    prompts = [json.loads(e["data"]) for e in prj.all("SELECT data FROM events WHERE kind='prompt' ORDER BY n")]
+    assert [p["text"][:7] for p in prompts] == ["FAKE 첫째", "FAKE 둘째", "FAKE 셋째"] and not [p for p in prompts if p.get("by")]
     assert not (Path(os.environ["SHARE_INFO_HOME"]) / "errors.log").exists()
 
 

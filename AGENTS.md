@@ -1,6 +1,6 @@
 # 이 저장소에서 일하는 에이전트에게
 
-Claude Code 와 GitHub Copilot 이 세션을 열 때 이 파일을 저절로 읽습니다. 사람과 에이전트가 함께 정한 것과, 고치고 확인하는 순서를 적었습니다.
+Claude Code, GitHub Copilot, pi 가 세션을 열 때 이 파일을 저절로 읽습니다. 사람과 에이전트가 함께 정한 것과, 고치고 확인하는 순서를 적었습니다.
 짧게 두려고 이유는 문서에 있고 여기서는 가리키기만 합니다. 아래 결정을 바꾸는 일이면 고치기 전에 그 문서를 읽고 사람에게 묻습니다.
 
 ## 무엇이 어디에
@@ -18,13 +18,14 @@ Claude Code 와 GitHub Copilot 이 세션을 열 때 이 파일을 저절로 읽
 python -m pip install -e ".[dev]" && python -m pytest -q                          # PC 쪽
 cd team-server && uv sync --frozen && uv run --frozen pytest -q -n 4              # 서버 쪽
 TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tests/test_real_tools.py   # 둘을 이어서. claude, copilot, uv 가 있어야 함
+SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py                            # 실제 pi 와 가짜 SSH. pi 1.12 가 있어야 함
 ```
 
 모두 가짜 모델과 FAKE 자료로 돕니다. 그래서 **시험이 통과해도 실제 모델이 잘 고르는지는 모릅니다.** 그것은 아래의 `samples` 로 봅니다.
 
 ## 지켜야 할 결정
 
-이유는 `docs/DESIGN.md` 의 '팀 서버로 보내기' 와 `team-server/docs/DESIGN.md` 의 '정한 것과 이유' 에 있습니다.
+이유는 `docs/DESIGN.md` 의 '팀 서버로 보내기', 'pi 와 SSH 원격' 과 `team-server/docs/DESIGN.md` 의 '정한 것과 이유' 에 있습니다.
 
 **대화와 비밀**
 - 세션 요약은 PC 가 아니라 서버를 거쳐 Azure OpenAI 가 합니다. 다른 AI 는 쓰지 않고, 키는 서버의 `.env` 에만 둡니다.
@@ -34,6 +35,11 @@ TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tes
 - AI 를 부르는 곳은 `team-server/team_knowledge/azure.py` 하나이고, 부를 때마다 토큰을 장부에 적고 하루 한도를 봅니다. 새로 부르는 곳을 만들어도 이 길을 지납니다.
 - HTTP 는 혼자 시험할 때만 받습니다. 둘 이상이면 HTTPS 여야 합니다.
 - PC 의 세션 이력은 90일 뒤에 지웁니다. 작업, 메모, 확인 결과, 지식은 남깁니다.
+
+**기록하는 곳 (pi 와 SSH)**
+- 세 도구는 같은 저장 파일과 같은 규칙을 씁니다. pi 확장(`pi_extension.ts`)은 넘기기만 하고, 정하는 것은 모두 `hook.py` 에 둡니다.
+- 기록은 코드가 있는 컴퓨터에 하나만 둡니다. PC 의 pi 가 SSH 로 서버의 파일을 고치면 서버의 기록을 씁니다. 서버를 짐작하지 않고, 어긋나면 기록을 멈추고 알립니다.
+- 사람이 직접 친 글만 사용자의 말입니다. 다른 프로그램, 확장, 에이전트가 넣은 글은 그렇게 표시하고 확정에 쓰지 않습니다.
 
 **결정과 이유**
 - 사용자가 친 글에서 글자 그대로 찾은 것만 '말한 것' 입니다. "응" 만 했으면 '동의함' 이고 이유는 'AI 추정' 입니다. 이유가 없으면 '이유 미확인' 으로 두고 지어내지 않습니다.
@@ -50,6 +56,7 @@ TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tes
 - 모인 기록은 처음에 본인만 봅니다. 자동 공유한 결정은 바로 보이되 '확인 전' 이고, 확정은 사람이 웹에서만 합니다.
 - 해 봤지만 안 된 것도 본인이 공유한 것만 팀원에게 갑니다. 같은 파일을 여는 때에만, 근거와 '확인 전' 표시를 붙여 알리고 막지는 않습니다.
 - 할 일은 에이전트가 제안과 보고만 합니다. '다 했다' 는 보고에는 PC 가 본 확인 결과를 붙이되, 모두 통과해도 상태는 사람이 바꿉니다. 맡긴 일은 그 사람이 받기를 눌러야 그 사람의 일입니다. 인계를 가져가면 이어진 할 일의 담당자도 함께 바뀝니다. 빠른 메모는 쓴 사람만 봅니다.
+- 인계는 기록에서 옮긴 초안까지만 도구가 만들고, 올리는 것은 사람이 터미널에서 나갈 글을 보고 정합니다.
 - 승인, 확정, 공유, 상태 바꾸기를 MCP 도구로 만들지 않습니다.
 
 **완료**

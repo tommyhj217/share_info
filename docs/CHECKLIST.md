@@ -1,13 +1,13 @@
 # 회사망에서 확인할 것
 
-여기서는 실제 Claude Code·Copilot CLI 를 **가짜 모델**로 돌려 확인했습니다. 아래는 실제 환경에서 봐야 합니다.
+여기서는 실제 Claude Code·Copilot CLI·pi 를 **가짜 모델**로 돌려 확인했습니다. 아래는 실제 환경에서 봐야 합니다.
 
 | 번호 | 할 일 | 되면 |
 |---|---|---|
 | SI-1 | `share-info init` 뒤 Copilot CLI 를 열고 `/mcp` 로 `share-info` 가 보이는지 | MCP 를 그대로 씀. 안 보이면 SI-2 |
 | SI-2 | 관리자에게 Copilot 의 "MCP servers in Copilot" 정책을 묻기. Business·Enterprise 에서는 기본이 꺼짐이고, 허용 목록만 쓰게 할 수도 있음 | 막혀 있으면 `share-info init --no-mcp` |
 | SI-3 | 훅이 도는지: 세션을 하나 열었다 닫고 `share-info doctor` | '마지막 기록' 에 시각이 나옴 |
-| SI-4 | VS Code Copilot: `share-info init --vscode` 뒤 에이전트 모드에서 도구 목록과 `share-info doctor` | 도구 8개와 '마지막 기록' 이 보임. 훅이 안 돌면 기록은 에이전트가 적은 것만 남음 |
+| SI-4 | VS Code Copilot: `share-info init --vscode` 뒤 에이전트 모드에서 도구 목록과 `share-info doctor` | 도구 9개와 '마지막 기록' 이 보임. 훅이 안 돌면 기록은 에이전트가 적은 것만 남음 |
 | SI-5 | 실제 모델이 `work_start`·`work_note` 를 스스로 부르는지 작업 5개로 보기 | 안 부르면 저장소의 `AGENTS.md` 에 "고치기 전에 work_start" 한 줄 더하기 |
 | SI-6 | `share-info work T-n --with copilot` 을 작은 작업으로 | 기준이 통과하면 스스로 멈춤 |
 | SI-7 | 팀 서버에 연결한 뒤 `share-info digest T-n` | 근거 번호가 붙은 줄이 나옴 |
@@ -22,5 +22,11 @@
 | SI-16 | 내 프로젝트의 확인 명령이 부르는 스크립트가 또 다른 파일을 부르는지 보기 | 부르면 `share-info guard 그파일` 로 더함 |
 | SI-17 | 팀 서버의 '내 기록' 에서 안 된 시도 하나를 공유한 뒤, 다른 사람이 `share-info sync` 하고 새 세션에서 그 파일을 열어 보기 | 에이전트가 '팀에서 해 봤지만 안 된 것' 과 까닭, '확인 전' 을 봄. 다른 파일에서는 안 보임 |
 | SI-18 | 팀 서버의 할 일 하나를 에이전트에게 시키고 "다 했으면 보고해 줘" 라고 하기 | 웹의 그 할 일에서 보고 아래에 1분 안에 '확인 결과' 가 붙음. 상태는 그대로이고, 안 붙으면 `share-info team status` 에 까닭이 나옴 |
+| SI-19 | 서버의 저장소에서 `share-info init --pi --vscode`, PC 의 pi 를 여는 폴더에서 `share-info pi --ssh 사용자@서버:/경로` | '서버의 share-info 가 이 폴더의 pi 를 기록할 준비가 됐습니다'. 아니면 까닭이 나옴 |
+| SI-20 | PC 에서 평소처럼 pi 를 열고 작은 파일 하나를 고친 뒤, 서버에서 `share-info history` | 아래쪽 상태 줄에 '기록 중 (서버)', 서버의 이력에 내 요청과 고친 파일이 한 번씩. '다른 곳의 파일을 고칩니다' 가 나오면 쓰는 SSH 확장의 이름과 함께 알려 주기 |
+| SI-21 | VS Code 원격 창의 Copilot 으로 작업을 하나 잡고 실패한 것과 남은 일을 적게 한 뒤, PC 의 pi 를 새로 열어 "이어서 할 일이 뭐야?" | pi 가 그 작업과 남은 일을 말함. 반대로도 해 보기 |
+| SI-22 | pi 가 떠 있는 동안 VPN 이나 네트워크를 잠깐 끊었다가 잇기 | '이 PC 에 두었습니다' 뒤에 '보냈습니다' 가 나오고, 서버의 이력에 빠지거나 겹친 줄이 없음 |
+| SI-23 | `pi --version` | 1.12 와 많이 다르면 SI-20 을 먼저. 0.99 보다 옛 판은 MCP 도구가 붙지 않아 셸 명령만 됨 |
+| SI-24 | `share-info handover T-n` 을 진짜 작업으로 | 초안만 보고 이어서 할 수 있는지. `--share` 는 나갈 글을 읽은 뒤에 |
 
 정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)

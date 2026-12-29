@@ -77,7 +77,7 @@ def call(path: str, body: dict[str, Any] | None = None, to: dict[str, str] | Non
     if not s:
         raise Refused("팀 서버에 연결하지 않았습니다. `share-info connect https://서버주소` 를 먼저 실행하세요.")
     req = urllib.request.Request(s["url"] + path, None if body is None else json.dumps(body, ensure_ascii=False).encode(),
-                                 {"Authorization": f"Bearer {s['token']}", "Content-Type": "application/json", "User-Agent": "share-info"})
+                                 {"Authorization": f"Bearer {s['token']}", "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "share-info"})
     opener = urllib.request.build_opener(Stay, *([urllib.request.ProxyHandler({})] if _local(s["url"]) else []))
     try:
         with opener.open(req, timeout=timeout) as r:
@@ -137,6 +137,36 @@ def _keep(path: Path, d: dict[str, Any]) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_TRUNC)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False)
+
+
+def plain(prj: Project) -> str:
+    u = server().get("url", "")
+    return " 주의: 서버 주소가 HTTP 라 암호화되지 않습니다." if u.startswith("http:") and not _local(u) else ""
+
+
+def masked(prj: Project, d: dict[str, str]) -> dict[str, str]:
+    """인계 초안을 나갈 모양 그대로. 사람이 본 글과 올라가는 글이 같아야 한다."""
+    if not on(prj):
+        raise Refused("이 프로젝트는 팀 서버에 켜져 있지 않습니다. `share-info team on` 을 먼저 실행하거나, 파일로 건네려면 `share-info export T-번호 -o 파일` 을 쓰세요.")
+    hide = masker(prj)
+    return {k: hide(v) for k, v in d.items()}
+
+
+def hand_over(prj: Project, d: dict[str, str]) -> str:
+    """사람이 보고 올리라고 한 인계. 서버의 MCP 도구를 그대로 부르므로 서버를 고칠 필요가 없다."""
+    t = on(prj)
+    assert t
+    try:
+        got = call("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "handover_post", "arguments": {**d, "project": str(t["name"])[:40]}}})
+        r = got["result"]
+        body = json.loads(r["content"][0]["text"])
+    except Later as ex:
+        raise Refused(f"{ex}\n올라갔는지 알 수 없습니다. 다시 실행하면 같은 인계는 두 번 올라가지 않습니다.") from None
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise Refused("팀 서버의 답을 읽지 못했습니다. 웹의 '인계' 에서 올라갔는지 보세요.") from None
+    if r.get("isError"):
+        raise Refused(f"팀 서버가 받지 않았습니다: {clip(str(body.get('error')), 400)}")
+    return f"{body['data']['id']}: {body['data']['message']}"
 
 
 def disconnect() -> None:

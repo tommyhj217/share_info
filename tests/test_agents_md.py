@@ -1,4 +1,4 @@
-"""저장소의 안내(AGENTS.md)가 두 도구에 한 번씩 들어가고, 가리키는 것이 실제로 있는지 본다."""
+"""저장소의 안내(AGENTS.md)가 세 도구에 한 번씩 들어가고, 가리키는 것이 실제로 있는지 본다."""
 import json
 import re
 import shutil
@@ -29,8 +29,15 @@ def test_one_guide_and_everything_it_points_to_exists():
     assert all(f"\n## {h}\n" in design[0] for h in ("코드 지도", "팀 서버로 보내기", "에이전트가 읽는 안내")) and "\n## 정한 것과 이유\n" in design[1]
 
 
+def pi(tmp_path, prj, port, prompt):
+    import test_pi
+    if not test_pi.PI:
+        pytest.skip("pi 가 필요")
+    test_pi.Pi(tmp_path, port, prj.root)("-p", prompt)
+
+
 @pytest.mark.skipif(real.pytestmark.args[0], reason=real.pytestmark.kwargs["reason"])
-@pytest.mark.parametrize("tool", [real.claude, real.copilot])
+@pytest.mark.parametrize("tool", [real.claude, real.copilot, pi])
 @pytest.mark.parametrize("folder", [".", "team-server"])
 def test_each_tool_reads_the_guide_once(tmp_path, llm, tool, folder):  # noqa: F811
     port, log = llm

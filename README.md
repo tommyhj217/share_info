@@ -1,6 +1,6 @@
 # share-info
 
-Claude Code 와 GitHub Copilot 이 한 작업을 기록해 두고, 다른 에이전트가 그 이력과 지정한 지식을 이어받게 하는 도구입니다.
+Claude Code, GitHub Copilot, pi 가 한 작업을 기록해 두고, 다른 에이전트가 그 이력과 지정한 지식을 이어받게 하는 도구입니다.
 슈퍼바이저가 작업마다 어디까지 됐는지를 **에이전트의 말이 아니라 확인 결과로** 정합니다.
 
 - 파이썬 3.10 이상과 깃만 있으면 됩니다. 다른 패키지를 쓰지 않습니다.
@@ -23,7 +23,36 @@ share-info doctor                                 # 설정 확인
 ```
 
 그다음 그 저장소에서 Claude Code 나 Copilot 을 새로 엽니다. MCP 서버를 써도 되는지 물으면 확인하고 허락하세요.
-VS Code 의 Copilot 은 `share-info init --vscode` 로 켭니다. 회사 정책으로 MCP 가 막혀 있으면 `--no-mcp` 로 켜면 훅과 셸 명령만으로 돌아갑니다.
+VS Code 의 Copilot 은 `share-info init --vscode`, pi 는 `share-info init --pi` 로 켭니다. 함께 적어도 됩니다. 회사 정책으로 MCP 가 막혀 있으면 `--no-mcp` 로 켜면 훅과 셸 명령만으로 돌아갑니다.
+
+## pi 에서 쓰기
+
+`share-info init --pi` 는 확장 하나를 `~/.pi/agent/extensions/share-info.ts` 에 넣고, 이 저장소에서만 켭니다. 켜지 않은 저장소에서는 아무것도 남기지 않습니다. pi 1.12 에서 확인했습니다.
+
+- 저절로 남는 것: 내가 친 요청, 고친 파일 이름, 돌린 명령과 시험 결과, pi 의 마지막 답. Claude Code·Copilot 과 같은 저장 파일에 같은 모양으로 남아 서로 이어받습니다.
+- 저절로 받는 것: 세션을 열면 지식, 정한 것, 실패한 시도, 남은 작업. 실패한 적이 있는 파일을 고치면 그때 한 번 더 알려 줍니다.
+- MCP 설정은 따로 하지 않습니다. 확장이 같은 MCP 서버를 붙입니다.
+- 확장을 새 판으로 바꾸려면 `share-info pi` 를 다시 실행합니다. 옛 판이면 `share-info doctor` 가 알려 줍니다.
+
+### SSH 로 서버의 프로젝트를 고칠 때
+
+**기록은 코드가 있는 컴퓨터에 하나만 둡니다.** VS Code 원격 창의 Copilot 은 서버에서 돌아 서버에 기록하므로, 내 PC 에서 켠 pi 도 같은 서버의 기록을 쓰게 합니다.
+
+```bash
+# 서버의 그 저장소에서 한 번
+share-info init --pi --vscode
+
+# 내 PC 에서 한 번. pi 를 여는 폴더에서
+python -m pip install ./share_info
+share-info pi --ssh 사용자@서버:/home/사용자/프로젝트      # 서버에 기록할 준비가 됐는지도 확인해 줌
+```
+
+- pi 의 파일 도구가 서버의 파일을 고치게 하는 것은 pi 쪽 SSH 확장의 일입니다(pi 공식 예제 `ssh.ts` 의 `--ssh` 등). `--ssh 사용자@서버:/경로` 로 pi 를 열면 위의 `share-info pi --ssh` 없이도 그 주소를 그대로 씁니다. 서버의 폴더를 PC 에 붙여 놓고(SSHFS 등) 여는 것도 됩니다.
+- 확인 명령, 커밋 번호, 프로젝트 구분은 모두 서버의 것입니다. 접속은 비밀번호를 묻지 않는 키 방식이어야 합니다.
+- 연결이 끊기면 기록을 비밀값을 가려 PC 의 `~/.share-info/pi-waiting/` 에 두었다가, 다시 닿으면 있던 순서대로 한 번만 보냅니다. 90일이 지나면 지웁니다.
+- 서버에 share-info 가 없거나 그 저장소에서 켜지 않았으면 기록하지 않고 화면에 알립니다. PC 에 따로 기록을 만들지 않습니다.
+- 기록하는 곳과 다른 컴퓨터의 파일을 고친 것을 알아채면, 섞이지 않게 그 세션의 기록을 멈추고 알립니다.
+- 서버에서 pi 를 바로 켜면(SSH 로 접속한 터미널) `share-info init --pi` 만으로 됩니다.
 
 ## 어떻게 이어지나
 
@@ -80,7 +109,18 @@ share-info changes                                     #    누가 무엇을 바
 - **확정은 사람만** 합니다. 대화에 `지식: …` 이나 `결정: 주제 = …` 로 적거나 `share-info know` 를 씁니다. 에이전트가 적은 것은 제안이고 `share-info confirm K-3` 전까지 사실로 주지 않습니다.
 - 근거 파일이 바뀌면 지우지 않고 `다시 확인` 표시를 붙입니다.
 - 다른 프로젝트에는 `share-info share K-3 --to 프로젝트` 로 나눈 것만 보입니다.
+- 사람이 화면에 친 글만 내 말로 칩니다. 다른 에이전트나 프로그램이 넣은 요청은 `프로그램이나 에이전트가 넣은 요청` 으로 남고, 그 안의 `지식:`, `결정:` 은 확정되지 않습니다.
 - 대화에 `기록 중지` 라고 적으면 그 세션은 더 남기지 않습니다.
+
+## 다른 사람에게 인계하기
+
+```bash
+share-info handover T-3             # 초안. 이미 있는 기록에서 만들고 아무 데도 올리지 않음
+share-info handover T-3 --share     # 나갈 글을 그대로 보고 '예' 라고 해야 팀 서버의 인계에 올라감
+```
+
+초안은 AI 가 새로 쓰지 않습니다. 목표, 한 일, 실패한 것, 정한 것, 남은 일을 기록에서 옮기고, 줄마다 `[사람]`, `[에이전트]`, `[코드]` 를 붙입니다. 커밋하지 않았거나 원격에 올리지 않은 코드는 받는 사람에게 없다고 적습니다.
+에이전트도 `work_handover` 로 초안을 볼 수 있지만 `--share` 는 사람의 터미널에서만 됩니다. 팀 서버가 없으면 `share-info export T-3 -o 파일` 로 건넵니다.
 
 ## 팀과 결정 이력 나누기
 
@@ -128,6 +168,7 @@ share-info team status                 # 기다리는 세션과 못 보낸 까�
 | Claude Code (터미널) | 됨 | 됨 |
 | Claude Code 의 편집기 확장 | 같은 설정 파일을 읽어 문서로는 됨. 돌려 보지 못함 | 문서로는 됨 |
 | Copilot CLI | 됨 | 됨 |
+| pi (터미널), PC 에서 SSH 로 서버의 파일을 고치는 것 포함 | 됨 | 됨 |
 | VS Code Copilot, 새 방식 | 문서로는 됨. 돌려 보지 못함 | 문서로는 됨 |
 | VS Code Copilot, 예전 Local 방식 | 문서로는 일부. 끝났다는 신호가 없어 30분 뒤에 모음 | 문서로는 됨 |
 | Copilot 클라우드 에이전트 (github.com) | **안 됨.** 깃허브의 컴퓨터에서 돌아 이 도구와 회사 안 서버에 닿지 못함 | 안 됨 |
@@ -156,6 +197,9 @@ share-info backup -o 기록.zip            # 모든 기록을 파일 하나로. 
 - 확인 방법을 정하는 파일은 이름과 확인 명령으로 찾습니다. 스크립트가 또 부르는 파일, 깃이 무시하는 파일, 환경 변수로 바꾼 것은 모릅니다.
 - 비밀값은 모양으로 찾아 가립니다. 전부 잡지는 못합니다.
 - 대화에 붙여 넣은 남의 글도 내가 친 글로 셉니다. 그 안의 문장이 '말한 것' 이 될 수 있으니, 확정하기 전에 봐 주세요.
+- pi: 다른 확장이 내가 친 글을 먼저 고쳐 놓으면 그 글을 내 말로 셉니다. `pi --mode rpc` 나 `json` 으로 다른 프로그램이 넣은 글은 사람이 친 것이어도 프로그램의 요청으로 남습니다.
+- pi: SSH 확장 없이 `ssh 서버 '명령'` 만으로 서버의 파일을 고치면 명령과 그 결과는 남지만 어느 파일을 고쳤는지는 모릅니다.
+- 서버의 계정 하나를 여럿이 함께 쓰면 기록도 섞입니다. 사람마다 `SHARE_INFO_HOME` 을 따로 정하세요. 셸 설정 파일에서만 정하면 VS Code 와 터미널이 다른 곳을 볼 수 있습니다.
 - 완료는 '정한 기준이 통과했다' 는 뜻입니다. 기준이 허술하면 완료도 허술합니다.
 
 이 저장소를 고칠 에이전트가 저절로 읽는 안내: [AGENTS.md](AGENTS.md) · 설계와 비교한 도구: [docs/DESIGN.md](docs/DESIGN.md) · 회사망에서 확인할 것: [docs/CHECKLIST.md](docs/CHECKLIST.md)
@@ -165,5 +209,6 @@ share-info backup -o 기록.zip            # 모든 기록을 파일 하나로. 
 ```bash
 python -m pip install -e ".[dev]" && python -m pytest -q
 SHARE_INFO_REAL=1 python -m pytest -q tests/test_real_tools.py    # 실제 Claude Code 와 Copilot CLI + 가짜 모델
+SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py            # 실제 pi 1.12 + 가짜 모델 + 가짜 SSH
 TEAM_SERVER=1 python -m pytest -q tests/test_two_people.py        # 두 사람 + 실제 팀 서버 + 가짜 Azure (uv 필요)
 ```

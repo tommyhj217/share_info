@@ -49,7 +49,9 @@ class H(BaseHTTPRequestHandler):
         msgs=d.get("messages",[]); last=0; txt=""
         for k,m in enumerate(msgs):
             if m["role"]=="user":
-                c=m["content"]; t=c if isinstance(c,str) else " ".join(x.get("text","") for x in c); last,txt=k,t
+                c=m["content"]; t=c if isinstance(c,str) else " ".join(x.get("text","") for x in c)
+                if txt and "[사람]=사람이 정함" in t: continue      # pi 는 작업 이력을 사용자 글 뒤에 따로 넣는다
+                last,txt=k,t
         done=sum(len(m.get("tool_calls") or []) for m in msgs[last+1:] if m["role"]=="assistant"); calls=plan(txt) or plan(wish(d))
         ch=lambda delta,fin=None: "data: "+json.dumps({"id":f"c{i}","object":"chat.completion.chunk","created":1,"model":"fake","choices":[{"index":0,"delta":delta,"finish_reason":fin}]},ensure_ascii=False)+"\n\n"
         if done<len(calls) and d.get("tools"):

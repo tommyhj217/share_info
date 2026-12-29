@@ -4,6 +4,8 @@
       projects/<이름-지문>/project.json   어느 저장소인지
       projects/<이름-지문>/store.sqlite   그 프로젝트의 작업·이력·지식
       shared/store.sqlite                사람이 '나누기' 로 정한 지식만
+      bin/share-info                     SSH 로 접속해 명령만 돌릴 때 찾는 실행 파일 (pi 가 PC 에서 서버의 기록을 쓸 때)
+      pi.json, pi-waiting/               PC 쪽: 어느 폴더가 어느 서버의 것인지, 끊긴 동안 두었다가 보낼 기록
       server.json                        팀 서버 주소와 토큰 (연결했을 때만. 백업에 넣지 않는다)
 
 프로젝트마다 파일을 따로 둔다. 조건 하나를 빠뜨려 다른 프로젝트의 글이 섞이는 일이 생기지 않게 하려는 것이다.
@@ -209,18 +211,18 @@ class Project(Space):
         base, remote = str(common_dir(root)), remote_of(root)
         known = registry()
         for d, i in known:                                              # 같은 원격이라도 따로 두기로 한 것
-            if i.get("separate") and i.get("base") == base:
-                return cls(d, i, root)
+            if i.get("separate") and i.get("base") == base and _same(root, d, i):
+                return cls(d, _born(d, i, root), root)
         plain = [(d, i) for d, i in known if not i.get("separate")]
         for d, i in plain:
             if remote and i.get("remote") == remote:
                 return cls(d, i, root)
         for d, i in plain:
-            if i.get("base") == base and (not remote or not i.get("remote")):
+            if i.get("base") == base and (not remote or not i.get("remote")) and _same(root, d, i):
                 if remote:                                              # 원격이 나중에 생겼다
                     i = {**i, "remote": remote}
                     write_atomic(d / "project.json", json.dumps(i, ensure_ascii=False))
-                return cls(d, i, root)
+                return cls(d, _born(d, i, root), root)
         return None
 
     @classmethod
@@ -238,9 +240,16 @@ class Project(Space):
         name = common.parent.name if common.name == ".git" else common.name
         key = str(common) if separate or not remote else remote
         folder = prepare_home() / "projects" / f"{slug(name)}-{hashlib.sha256(key.encode()).hexdigest()[:10]}"
+        if (folder / "project.json").exists():                           # 같은 자리에 전혀 다른 저장소가 새로 생겼다. 옛 기록에 이어 쓰지 않는다
+            folder = folder.with_name(f"{folder.name}-{_rand.token_hex(3)}")
         info = {"name": name, "base": str(common), "remote": remote, "root": str(root), "separate": separate, "created": now()}
         write_atomic(folder / "project.json", json.dumps(info, ensure_ascii=False))
-        return cls(folder, info, root)
+        return cls(folder, _born(folder, info, root), root)
+
+    def seen(self) -> None:
+        """세션을 열 때의 커밋. 첫 커밋을 고쳐 써서 옛것이 지워져도 같은 저장소인 줄 안다."""
+        if "first" in self.info and (h := git(self.root, "rev-parse", "HEAD")):
+            write_atomic(self.folder / "head", h)
 
     def config(self) -> dict[str, Any]:
         return {**DEFAULTS, **{k: v for k, v in (self.info.get("config") or {}).items() if k in DEFAULTS}}
@@ -270,6 +279,36 @@ class Project(Space):
             db.execute("DELETE FROM outbox WHERE t < ?", (old,))
             db.execute("DELETE FROM sessions WHERE last < ? AND id NOT IN (SELECT session FROM events WHERE session IS NOT NULL)", (old,))
         return n
+
+
+def _same(root: Path, folder: Path, i: dict[str, Any]) -> bool:
+    """폴더 주소로만 가리는 저장소가 정말 그 저장소인가. 지우고 다시 만들었거나, 홈을 함께 쓰는 다른 서버의 같은 경로일 수 있다."""
+    if not i.get("first") or git(root, "cat-file", "-e", f"{i['first']}^{{commit}}") is not None:
+        return True
+    try:
+        return git(root, "cat-file", "-e", f"{(folder / 'head').read_text(encoding='utf-8').strip()}^{{commit}}") is not None
+    except OSError:
+        return False
+
+
+def _born(folder: Path, i: dict[str, Any], root: Path) -> dict[str, Any]:
+    """폴더 주소로 가리는 프로젝트에 첫 커밋을 한 번 적어 둔다. 못 찾으면 빈 글로 두고 다시 찾지 않는다."""
+    if "first" in i or (i.get("remote") and not i.get("separate")) or git(root, "rev-parse", "HEAD") is None:
+        return i
+    i = {**i, "first": (git(root, "rev-list", "--max-parents=0", "HEAD") or "").split("\n")[-1]}
+    write_atomic(folder / "project.json", json.dumps(i, ensure_ascii=False))
+    return i
+
+
+def network_drive(path: Path) -> str:
+    """이 폴더가 네트워크 드라이브면 그 종류 (리눅스에서만 안다)."""
+    try:
+        rows = [x.split() for x in Path("/proc/mounts").read_text(encoding="utf-8").splitlines()]
+    except OSError:
+        return ""
+    at = path.resolve()
+    best = max((r for r in rows if len(r) > 2 and at.is_relative_to(re.sub(r"\\(\d{3})", lambda m: chr(int(m[1], 8)), r[1]))), key=lambda r: len(r[1]), default=None)
+    return best[2] if best and re.match(r"nfs|cifs|smb|fuse\.sshfs|afs|lustre|ceph|glusterfs|fuse\.gluster", best[2]) else ""
 
 
 def registry() -> list[tuple[Path, dict[str, Any]]]:
