@@ -11,7 +11,6 @@ import os
 import shutil
 import subprocess
 import sys
-import textwrap
 import time
 from pathlib import Path
 
@@ -19,7 +18,6 @@ import pytest
 from conftest import git, make_repo
 from test_flow import OK, Client, claude, copilot, ctx
 from test_real_tools import call, llm, requests, text  # noqa: F401
-from test_real_tools import env as tool_env
 
 from share_info import brief, checks, handover, hook, install, knowledge, runner, store, team
 from share_info.store import Project, Refused, ago

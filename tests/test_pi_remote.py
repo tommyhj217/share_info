@@ -433,7 +433,7 @@ def test_moving_while_records_wait(two):
     down = run.box / "끊김"
     cut = lambda: (down.touch(), time.sleep(0.5))  # noqa: E731
     bad = broken(run.a)
-    out = run.rpc(link(), cd(run.a), say("FAKE a1"), bad.start, say("FAKE a2 " + write("a")), cd(run.b), say("FAKE b1 " + write("b")), link("me@two"), cd(run.c), say("FAKE c1"), args=["-e", STUB])
+    run.rpc(link(), cd(run.a), say("FAKE a1"), bad.start, say("FAKE a2 " + write("a")), cd(run.b), say("FAKE b1 " + write("b")), link("me@two"), cd(run.c), say("FAKE c1"), args=["-e", STUB])
     assert prompts(run.b) == ["FAKE b1"] and prompts(run.c) == ["FAKE c1"] and "FAKE a2" in kept(run) and "FAKE b1" not in kept(run)      # a 가 고장 나도 b 는 막히지 않는다
     bad.stop()
     run.rpc(link(), cd(run.b), say("FAKE b2"), cut, say("FAKE b3"), say("/remote disconnect"), say("FAKE pc1 " + write("pc")), args=["-e", STUB])

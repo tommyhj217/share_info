@@ -24,3 +24,6 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff]
+extend = "../pyproject.toml"      # 규칙은 저장소 맨 위와 같게, 파이썬 판은 이 파일의 것으로
