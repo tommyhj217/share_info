@@ -46,3 +46,34 @@ def test_kept(text):
 def test_mac_hangul_is_joined():
     import unicodedata
     assert clean(unicodedata.normalize("NFD", "자전거 규칙"))[0] == "자전거 규칙"
+
+
+def test_masking_twice_is_the_same_as_once():
+    """PC 가 가려 보낸 글을 서버가 또 가린다. 두 번째에 바로 뒤의 날짜나 번호까지 지우면 기록이 사라진다."""
+    once, n = clean("계좌번호: 하나 123-456789-01234, 2026-12-28 09:38:58")
+    assert (once, n) == ("계좌번호: 하나 [가림:계좌], 2026-12-28 09:38:58", 1) and clean(once) == (once, 0)
+    firsts = [t for t, _ in SECRETS + PERSONAL]
+    for a in firsts:
+        for b in firsts + KEEP:
+            for between in (" ", ", ", "\n", " | "):
+                once = clean(a + between + b)[0]
+                assert clean(once) == (once, 0), (a, b)
+
+
+def test_line_ends_and_control_characters():
+    assert clean("가\r\n나\r다\x07라")[0] == "가\n나\n다라"
+
+
+# 가릴지 말지가 갈리는 바로 그 자리. 하나라도 어긋나면 덜 가리거나, 가리지 않아도 될 글을 지운다
+@pytest.mark.parametrize("hide,keep", [
+    ("비밀번호는 a1b2c3", "비밀번호는 a1b2c"), ("비밀번호는 abcde1", "비밀번호는 abcdef"), ("비밀번호는 1234-a", "비밀번호는 1234-5"),
+    ("password: XabX", 'password: "abc"'), ("password: 가나1!ab", "password: 가나다라마"), ("password: sha256Fake1234", "password: sha256Fake123"),
+    ("api_key: abcd1234", "api_key: abc1234"), ("api_key: ABCD1234", "api_key: 12345678"), ("api_key: abcdefghijklmnopqrst", "api_key: abcdefghijklmnopqrs"), ("api_key: XabcdeX1", 'api_key: "abc123"'),
+    ("a" * 18 + "B" * 18 + "1234", "a" * 18 + "B" * 19 + "123"), ("a" * 40 + "B1234", "A" * 40 + "B1234"), ("a1B2/" * 2 + "a1B2" * 8, "a1B2/" * 3 + "a1B2" * 7), ("a1B2/" * 3 + "a1B2" * 11 + "a", "a1B2/" * 4 + "a1B2" * 11),
+    ("901201-1234567", "901301-1234567"), ("000229-3234567", "900132-1234567"),
+    ("4111-1111-1111-1111", "4111-1111-1111-1112"), ("5555 5555 5555 4444", "1111-1111-1111-1117"), ("378282246310005", "378282246310006"),
+])
+def test_edges(hide, keep):
+    out, n = clean("앞 " + hide)
+    assert n == 1 and out.endswith("]") and out.count("[가림:") == 1 and "XX" not in out
+    assert clean("앞 " + keep) == ("앞 " + keep, 0)
