@@ -27,7 +27,7 @@ def base_of(root: Path, base: str = "") -> str:
         got = b and git(root, "merge-base", b, "HEAD")
         if got:
             return got
-    raise Refused(f"견줄 곳을 찾지 못했습니다{f': {base}' if base else ''}. --base 에 브랜치나 커밋을 적어 주세요. 예: --base origin/main")
+    raise Refused(f"견줄 곳을 찾지 못했습니다{f': {base}' if base else ''}. --base 에 브랜치나 커밋을 적어 주세요. 예: --base origin/main. 원격의 기본 브랜치를 알려 두려면 git remote set-head origin -a")
 
 
 def changed(root: Path, base: str) -> dict[str, set[int]]:
