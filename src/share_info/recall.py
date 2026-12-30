@@ -98,7 +98,7 @@ def _show(n: int, x: dict[str, Any], full: bool) -> str:
     return "\n".join(out)
 
 
-def why(prj: Project, query: str, most: int = 8, full: bool = False) -> str:
+def why(prj: Project, query: str, most: int = 8, full: bool = False, every: bool = False) -> str:
     """이 프로젝트의 채팅 이력에서 정한 대목을 오래된 것부터."""
     query = query.strip()
     m = re.fullmatch(r"[dD]-?(\d+)", query)
@@ -113,7 +113,7 @@ def why(prj: Project, query: str, most: int = 8, full: bool = False) -> str:
         if d:
             head = ["지금의 결정 [팀 서버]", team.line(d)]
             query = re.sub(r"\[[^\]]*\]", " ", f"{d['topic']} {d['decision']}")
-    words = list(dict.fromkeys(w for w in knowledge.WORD.findall(query.lower()) if len(w) > 1 or w.isdigit()))
+    words = list(dict.fromkeys(w for w in knowledge.WORD.findall(knowledge.flat(query)) if len(w) > 1 or w.isdigit()))
     if m:
         words = [w for w in words if w not in _STOP][:8]
     if not words and not when:
@@ -127,7 +127,7 @@ def why(prj: Project, query: str, most: int = 8, full: bool = False) -> str:
     if any(hit >= 0.8 for _, hit, _ in found):
         found = [f for f in found if f[1] >= 0.6]                  # 낱말이 다 맞는 대목이 있으면 일부만 맞는 것은 뺀다
     best = sorted(found, key=lambda f: (f[0], f[1], f[2]["t"]), reverse=True)
-    if any(f[0] for f in best):
+    if any(f[0] for f in best) and not every:
         best = [f for f in best if f[0]]                           # 정한 대목이 있으면 그것만. 나머지는 수만 알린다
     shown = sorted((x for _, _, x in best[:most]), key=lambda x: x["t"])
     notes = []
@@ -150,14 +150,14 @@ def why(prj: Project, query: str, most: int = 8, full: bool = False) -> str:
     elif head or notes:
         out += ["", "이 낱말이 나온 채팅은 이 컴퓨터에 남아 있지 않습니다. 다른 컴퓨터에서 정했거나 보관 기간이 지났을 수 있습니다."]
     if len(found) > len(shown):
-        out.append(f"\n그 밖에 이 낱말이 나온 대목 {len(found) - len(shown)}개. 더 보려면 `-n {most * 3}`, 줄이지 않고 보려면 `--full`.")
+        out.append(f"\n그 밖에 이 낱말이 나온 대목 {len(found) - len(shown)}개." + (" 더 보려면 `--all`, 줄이지 않고 보려면 `--full`." if not every else ""))
     return "\n".join([*out, "", kept]).strip()
 
 
 # ---- 새 요청에 이어 주기
 def related(prj: Project, sid: str, text: str, most: int = 4, room: int = 2000) -> str:
     """사용자의 요청과 이어질 이력. 낱말 둘 넘게 겹치거나, 드문 낱말(파일 이름 따위)이 겹칠 때만. 한 세션에서 같은 것은 한 번만."""
-    want = {w for w in knowledge.WORD.findall(text[:3000].lower()) if len(w) > 1 and w not in _STOP and not w.isdigit()}
+    want = {w for w in knowledge.WORD.findall(knowledge.flat(text[:3000])) if len(w) > 1 and w not in _STOP and not w.isdigit()}
     if not want:
         return ""
     told = [json.loads(e["data"])["ids"] for e in prj.all("SELECT data FROM events WHERE session=? AND kind='recalled'", sid)]

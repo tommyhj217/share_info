@@ -7,7 +7,7 @@
 | SI-1 | `share-info init` 뒤 Copilot CLI 를 열고 `/mcp` 로 `share-info` 가 보이는지 | MCP 를 그대로 씀. 안 보이면 SI-2 |
 | SI-2 | 관리자에게 Copilot 의 "MCP servers in Copilot" 정책을 묻기. Business·Enterprise 에서는 기본이 꺼짐이고, 허용 목록만 쓰게 할 수도 있음 | 막혀 있으면 `share-info init --no-mcp` |
 | SI-3 | 훅이 도는지: 세션을 하나 열었다 닫고 `share-info doctor` | '마지막 기록' 에 시각이 나옴 |
-| SI-4 | VS Code Copilot: `share-info init --vscode` 뒤 에이전트 모드에서 도구 목록과 `share-info doctor` | 도구 9개와 '마지막 기록' 이 보임. 훅이 안 돌면 기록은 에이전트가 적은 것만 남음 |
+| SI-4 | VS Code Copilot: `share-info init --vscode` 뒤 에이전트 모드에서 도구 목록과 `share-info doctor` | 도구 10개와 '마지막 기록' 이 보임. 훅이 안 돌면 기록은 에이전트가 적은 것만 남음 |
 | SI-5 | 실제 모델이 `work_start`·`work_note` 를 스스로 부르는지 작업 5개로 보기 | 안 부르면 저장소의 `AGENTS.md` 에 "고치기 전에 work_start" 한 줄 더하기 |
 | SI-6 | `share-info work T-n --with copilot` 을 작은 작업으로 | 기준이 통과하면 스스로 멈춤 |
 | SI-7 | 팀 서버에 연결한 뒤 `share-info digest T-n` | 근거 번호가 붙은 줄이 나옴 |
@@ -35,5 +35,9 @@
 | SI-29 | PC 의 Claude Code 와 다른 리눅스의 Copilot(또는 pi)에 같은 서버를 넣고, 한쪽에서 "이 프로젝트에 여기까지 적고 넘겨줘", 다른 쪽에서 "이어서 해줘" | 뒤의 것이 남은 일을 받고, 웹의 작업 화면에 두 AI 의 이름이 나옴. 안 적으면 모델이 안내를 따르지 않은 것이니 "끝내기 전에 record_save 로 적어줘" 라고 말하고 알려 주기 |
 | SI-30 | VPN 을 끊고 에이전트에게 적게 한 뒤 다시 잇고 `share-info sync` | `team status` 에 기다리는 기록이 나왔다가, 웹에 하나만 생김 |
 | SI-31 | VS Code 의 Copilot 에서 SI-30 을 똑같이 | 실패한 도구를 훅이 알려 주는지는 VS Code 로 확인하지 못함. 안 되면 에이전트가 다시 부르게 하기 |
+| SI-32 | 평소처럼 실제 모델로 작은 일을 하나 시키고 창을 닫기 (Claude Code, Copilot CLI, pi 각각) | 2분 안에 웹의 '업무 이력' 에 요약이 나오고, 한 일·정한 것·남은 일이 채워짐. 제목만 나오면 모델이 표지로 적지 않은 것 |
+| SI-33 | VS Code 의 Copilot 에서 SI-32 를 똑같이 하고, 새 대화를 열어 관련된 일을 묻기 | 업무 이력에 나옴(끝났다는 신호가 없으면 30분 뒤 다음에 열 때). 전의 이력을 말함. 안 되면 VS Code 에서는 `record_save` 로 적기 |
+| SI-34 | `share-info team preview` 를 진짜 세션에서 보기 | 회사 기밀이 없음. 있으면 `~/.share-info/mask.txt` 에 더하거나 `share-info team on --no-auto` |
+| SI-35 | 전에 정한 일을 `share-info why 낱말` 로 | 내가 한 말과 이유가 나옴. 빠지면 `--all` |
 
 정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)

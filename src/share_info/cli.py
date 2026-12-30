@@ -93,6 +93,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("words", nargs="+")
     a.add_argument("-n", type=int, default=8, help="보여 줄 대목의 수")
     a.add_argument("--full", action="store_true", help="글을 줄이지 않고")
+    a.add_argument("--all", action="store_true", help="정하는 말이 없어도 낱말이 나온 대목을 모두")
     a = add("propose", "지식 제안하기")
     a.add_argument("topic")
     a.add_argument("text")
@@ -303,7 +304,7 @@ def run(a: argparse.Namespace) -> int:
     elif c == "find":
         print("\n".join(f"- {x}" for x in knowledge.find(prj, " ".join(a.words))) or "찾지 못했습니다.")
     elif c == "why":
-        print(recall.why(prj, " ".join(a.words), max(1, min(a.n, 100)), a.full))
+        print(recall.why(prj, " ".join(a.words), 100 if a.all else max(1, min(a.n, 100)), a.full, a.all))
     elif c == "propose":
         r = knowledge.add(prj, a.text, by="agent", topic=a.topic, files=a.file)
         print(f"K-{r['id']} {knowledge.STATES[r['state']]}")

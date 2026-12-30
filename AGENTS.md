@@ -18,7 +18,7 @@ Claude Code, GitHub Copilot, pi 가 세션을 열 때 이 파일을 저절로 �
 python -m pip install -e ".[dev]" && python -m pytest -q                          # PC 쪽
 ruff check . && share-info lines -- -m pytest -q                                  # 쓰지 않는 코드, 시험이 지나지 않은 새 줄 (PC 쪽)
 cd team-server && uv sync --frozen && uv run --frozen pytest -q -n 4              # 서버 쪽
-TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tests/test_shared_work.py tests/test_real_tools.py   # 둘을 이어서. claude, copilot, uv 가 있어야 함
+TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tests/test_shared_work.py tests/test_auto_server.py tests/test_real_tools.py   # 둘을 이어서. claude, copilot, uv 가 있어야 함
 SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py    # 실제 pi 와 가짜 SSH. pi 1.12 가 있어야 함
 ```
 
@@ -29,8 +29,10 @@ SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py  
 이유는 `docs/DESIGN.md` 의 '공통 작업 기록', '팀 서버로 보내기', 'pi 와 SSH 원격' 과 `team-server/docs/DESIGN.md` 의 '정한 것과 이유' 에 있습니다.
 
 **공통 기록**
-- 중앙 서버로는 에이전트나 사람이 정리한 요점만 보냅니다. 전체 대화, 명령의 출력, 파일 본문은 보내지 않고 서버도 받지 않습니다.
-- 적지 않은 내용은 저절로 모이지 않습니다. 이 말과 '끝내거나 멈추거나 넘기기 전에 적으라' 는 말을 서버의 안내, 웹, 문서에서 빼지 않습니다.
+- 중앙 서버로는 에이전트나 사람이 정리한 요점과, PC 가 세션의 기록에서 규칙으로 뽑은 업무 요약(`auto.py`)만 보냅니다(요약은 2026-12-30 에 더함). 전체 대화, 명령의 출력, 파일 본문은 보내지 않고 서버도 받지 않습니다.
+- 업무 요약은 세션이 끝나면 묻지 않고 갑니다. 커밋, 고친 파일, 확인 결과, 에이전트의 답에서 표지가 붙은 줄('한 일:' '정한 것:' 따위)만 뽑고, 사용자가 친 말은 `결정: …` 이라고 친 글(제목이 될 수 있음) 밖에는 넣지 않습니다. 새 PC 도구로 `team on` 을 한 뒤에 연 세션만입니다.
+- 업무 요약은 '확인 전' 이고 처음에는 본인만 봅니다. 자동 공유는 본인이 웹에서 한 번 켭니다. 기록마다 승인을 묻게 만들지 않습니다.
+- 표지로 적지 않은 내용은 저절로 모이지 않습니다. 이 말과 '끝내거나 멈추거나 넘기기 전에 적으라' 는 말을 서버의 안내, 웹, 문서에서 빼지 않습니다.
 - 에이전트의 기록은 사람이 더한 구성원에게만 바로 '확인 전' 으로 보입니다. 적은 사람, AI, 시각, 근거를 늘 함께 냅니다.
 - 이어받는 글은 셋으로 나눕니다. 사람이 확정한 것(`confirmed`), 프로그램이 확인한 것(`checked`), 참고할 기록(`notes`). 한 목록에 섞지 않습니다.
 - 에이전트가 '사용자가 말했다' 고 적은 것은 PC 가 친 글과 맞춰 보기 전에는 '사람이 말함' 이 아닙니다. '시험 통과' 라고 적은 것은 확인 결과가 아닙니다. 이유나 근거가 없으면 '확인 필요' 로 둡니다.
@@ -85,7 +87,7 @@ SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py  
 
 **이 저장소**
 - 공개 저장소입니다. 실제 작업 이력, 회사·사람·제품을 짐작할 말, 키를 코드, 문서, 시험 자료, 커밋 글에 넣지 않습니다. 지어낸 자료에는 FAKE 라고 적습니다.
-- AtriMem 은 생각만 참고합니다. 그 코드와 패키지를 가져오지 않습니다. 새 패키지는 꼭 필요할 때만, 사람에게 먼저 묻고 더합니다.
+- AtriMem 의 코드는 읽고 안전한지 본 것만 옮길 수 있습니다(2026-12-30 에 바꿈). 옮기면 Apache-2.0 의 출처와 고지를 함께 넣습니다. 지금까지는 생각만 가져왔습니다. 새 패키지는 꼭 필요할 때만, 사람에게 먼저 묻고 더합니다.
 - main 에 합치는 것은 사람이 정합니다.
 
 ## 새 판으로 올리고 실제 모델로 보기

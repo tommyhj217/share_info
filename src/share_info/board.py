@@ -4,7 +4,7 @@ from __future__ import annotations
 import html
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import brief, recall
 from .today import MINE, sheet
@@ -41,18 +41,18 @@ def _search(names: list[str], esc, name: str = "", q: str = "") -> str:
             + f"</select><input name='q' value='{esc(q)}' placeholder='어떻게 정했었나: 낱말이나 D-번호' aria-label='찾을 낱말' required><button>채팅에서 찾기</button></form>") if names else ""
 
 
-def history(project: str, q: str) -> str:
+def history(project: str, q: str, every: bool = False) -> str:
     esc = lambda s: html.escape(" ".join(str(s).split()))  # noqa: E731
     got, _ = projects()
     prj = got[int(project)] if project.isascii() and project.isdigit() and int(project) < len(got) else None
     if not prj:
         return _frame("찾기", "<p><a href='/'>작업판</a></p><p>그런 프로젝트가 없습니다.</p>")
     try:
-        text = recall.why(prj, q[:300], 20)
+        text = re.sub(r" 더 보려면 `--all`.*", "", recall.why(prj, q[:300], 100 if every else 20, every=every))
     except Refused as ex:
         text = str(ex)
     blocks = "".join(f"<article>{html.escape(x)}</article>" if x.startswith("[") else f"<p class='pre'>{html.escape(x)}</p>" for x in re.split(r"\n(?=\[\d+\] )|\n\n", text) if x.strip())
-    return _frame(f"{esc(q)} 찾기", f"<p><a href='/'>작업판</a></p><h1>{esc(prj.name)}: 어떻게 정했었나</h1>" + _search([p.name for p in got], esc, prj.name, q) + f"<div class='found'>{blocks}</div>")
+    return _frame(f"{esc(q)} 찾기", f"<p><a href='/'>작업판</a></p><h1>{esc(prj.name)}: 어떻게 정했었나</h1>" + _search([p.name for p in got], esc, prj.name, q) + f"<div class='found'>{blocks}</div>" + ("" if every else f"<p><a href='/why?{urlencode({'project': project, 'q': q[:300], 'all': 1}).replace('&', '&amp;')}'>이 낱말이 나온 대목 모두 보기</a></p>"))
 
 
 def _frame(title: str, body: str, refresh: int = 0) -> str:
@@ -92,7 +92,7 @@ def handler(port: int) -> type[BaseHTTPRequestHandler]:
                 self.send_error(404)
                 return
             q = parse_qs(u.query)
-            b = (page(refresh=20) if u.path == "/" else history(q.get("project", [""])[0], q.get("q", [""])[0])).encode("utf-8")
+            b = (page(refresh=20) if u.path == "/" else history(q.get("project", [""])[0], q.get("q", [""])[0], "all" in q)).encode("utf-8")
             self.send_response(200)
             for k, v in (("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(b))), ("Cache-Control", "no-store"),
                          ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")):

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 
 from .redact import clip
@@ -147,9 +148,14 @@ def line(prj: Project, r: sqlite3.Row, own: bool = True) -> str:
 WORD = re.compile(r"[0-9a-z_]+|[가-힣]+")
 
 
+def flat(text: str) -> str:
+    """맥의 파일 이름처럼 자모가 풀린 한글도 같은 글자로 본다."""
+    return unicodedata.normalize("NFC", text).lower()
+
+
 def match(words: list[str], body: str) -> float:
     """찾는 낱말이 얼마나 들어 있나 (0~1). 형태소 분석기 없이, 한글은 조사가 달라도 찾는다."""
-    body = body.lower()
+    words, body = [flat(w) for w in words], flat(body)
     have = set(WORD.findall(body))
 
     def one(w: str) -> float:
@@ -166,7 +172,7 @@ def match(words: list[str], body: str) -> float:
 
 def find(prj: Project, words: str, n: int = 8) -> list[str]:
     """이 프로젝트의 지식·작업 글과 나눠 받은 지식에서 찾는다. 틀림·물러남은 내지 않는다."""
-    q = list(dict.fromkeys(WORD.findall(words.lower())))
+    q = list(dict.fromkeys(WORD.findall(flat(words))))
     if not q:
         return []
     pool: list[tuple[str, str, str]] = []

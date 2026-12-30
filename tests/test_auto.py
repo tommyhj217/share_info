@@ -378,6 +378,7 @@ def test_why_shows_how_it_was_settled(on, srv):
     assert first < second and "앞서 한 말 [에이전트]: 후보는" in got and "사용자가 친 글 [사람]: 응" in got and "정한 것 [에이전트가 적음]: 에이전트 이름은 FAKE비서. 이유: 부르기 쉬워서" in got and "FAKE 에이전트 이름을 정함" in got
     assert "존댓말 (보기에서 고름 [사람])" in recall.why(on, "에이전트 말투") and "90일" in got and "말투" not in got
     assert "찾지 못했습니다" in recall.why(on, "없는낱말") and "정한 말은 찾지 못했고" in recall.why(on, "도구 목록")
+    assert "말투" in recall.why(on, "에이전트", every=True) and "FAKE 도구는 셋입니다" not in recall.why(on, "에이전트") and "FAKE 도구는 셋입니다" in recall.why(on, "에이전트", 100, every=True)
 
 
 def test_why_by_decision_number_uses_my_own_words(on, srv):
@@ -392,6 +393,12 @@ def test_why_by_decision_number_uses_my_own_words(on, srv):
     assert "지금의 결정" in got and "그걸로 가자" in got and "SQLite 를 권합니다" in got
     with pytest.raises(Exception, match="D-77"):
         recall.why(on, "D-77")
+
+
+def test_decomposed_hangul_is_found(prj):
+    from unicodedata import normalize
+    Talk(prj).say(normalize("NFD", "저장 폴더는 data 로 하자"), "네")
+    assert "data" in recall.why(prj, "저장 폴더") and "data" in recall.why(prj, normalize("NFD", "저장 폴더"))
 
 
 def test_why_hides_private_sessions_and_works_from_tools(prj, capsys, monkeypatch):
@@ -423,6 +430,7 @@ def test_the_local_page_finds_it_and_escapes(prj):
     get = lambda path, **h: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=h)).read().decode()  # noqa: E731
     assert "채팅에서 찾기" in get("/") and "FAKE 폴더" in get("/")
     got = get("/why?project=0&q=" + quote("저장 폴더"))
+    assert "모두 보기" in got and "모두 보기" not in get("/why?project=0&all=1&q=" + quote("저장 폴더"))
     assert "data 로 하자" in got and "<script>" not in got and "사용자가 친 글 [사람]" in got
     for odd in ("/why", "/why?project=99&q=x", "/why?project=0&q=%27%3Cb%3E", "/why?project=-1&q=xx"):
         assert "<b>" not in get(odd)
