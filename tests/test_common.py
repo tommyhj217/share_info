@@ -1,5 +1,6 @@
 """PC 쪽의 공통 기록: 무엇이 나가고 무엇이 안 나가나, 끊겼을 때, 구성원에서 빠졌을 때. 팀 서버는 흉내이고 글은 모두 FAKE. 실제 서버와 이어 보는 것은 test_shared_work.py."""
 import json
+import sqlite3
 
 import pytest
 from conftest import git
@@ -7,7 +8,7 @@ from test_team import TOKEN, Fake, Talk, given
 
 from share_info import cli, common, team
 from share_info.mcp import Server as Mcp
-from share_info.store import Project, Refused
+from share_info.store import SCHEMA_VERSION, Project, Refused, now
 from share_info.work import Desk
 
 NAME = "mcp__team-knowledge__"
@@ -134,6 +135,35 @@ def test_a_project_turned_on_by_the_old_version_sends_nothing_by_itself(on, srv)
     assert not srv.bodies() and not srv.sent() and any(not ok and "한 번 더" in s for ok, s in team.status(old))
     team.turn_on(old)
     assert common.since(Project.open(on.root))
+
+
+def test_records_and_waiting_checks_from_the_last_version_still_open(on, srv):
+    """형식 5 의 기록을 새 판이 연다. 옛 작업은 그대로 남고, 기다리던 확인 결과는 전과 같은 곳으로 가고, 옛 작업의 글은 나가지 않는다."""
+    desk = Desk(on)
+    t = desk.create("FAKE 전부터 있던 일")
+    desk.note(t, "next", "FAKE 옛 기록")
+    on.db.execute("DELETE FROM outbox")
+    on.db.execute("INSERT INTO outbox(t,url,path,body) VALUES(?,?,'/api/evidence',?)", (now(), srv.url, json.dumps({"report": "W-1", "FAKE": 1})))
+    on.db.close()
+    db = sqlite3.connect(on.folder / "store.sqlite")
+    for table, cols in {"tasks": ("common", "common_open", "share"), "outbox": ("kind", "task", "session", "note", "held")}.items():
+        for c in cols:
+            db.execute(f"ALTER TABLE {table} DROP COLUMN {c}")
+    db.execute("PRAGMA user_version=5")
+    db.commit()
+    db.close()
+    info = {**on.info, "team": {k: v for k, v in on.info["team"].items() if k not in ("works", "id", "summary")}}
+    (on.folder / "project.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+    new = Project.open(on.root)
+    assert new.one("PRAGMA user_version")[0] == SCHEMA_VERSION and new.one("SELECT title FROM tasks WHERE id=?", t)[0] == "FAKE 전부터 있던 일"
+    Desk(new).note(t, "next", "FAKE 새로 적은 것")
+    team.sync()
+    assert not srv.bodies() and left(new) == 0 and srv.bodies("/api/evidence") == [{"report": "W-1", "FAKE": 1}]
+    team.turn_on(new)                                            # 새 판으로 켠 뒤에도 전부터 있던 작업은 사람이 고를 때까지 그대로다
+    new = Project.open(on.root)
+    Desk(new).note(t, "next", "FAKE 켠 뒤에 적은 것")
+    team.sync(all_now=True)
+    assert not srv.bodies() and left(new) == 0
 
 
 def test_a_failed_save_waits_and_goes_once_with_the_same_number(on, srv):

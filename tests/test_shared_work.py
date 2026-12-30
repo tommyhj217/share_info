@@ -109,7 +109,11 @@ def pcs(server, tmp_path, request):
     a = Pc(server, first[0], "FAKE-A", tmp_path / "a", origin, project)
     a.pid = invite(a, "FAKE-B")
     a.name_of = project
-    return a, Pc(server, "", "FAKE-A", tmp_path / "a2", origin, project), Pc(server, first[1], "FAKE-B", tmp_path / "b", origin, project)
+    all_ = a, Pc(server, "", "FAKE-A", tmp_path / "a2", origin, project), Pc(server, first[1], "FAKE-B", tmp_path / "b", origin, project)
+    yield all_
+    for who in all_:                                             # 한 사람이 쓸 수 있는 토큰은 열 개까지다. 다 쓴 컴퓨터의 것은 끊는다
+        for n in re.findall(r'name="revoke" value="(\d+)"', who.web("/me")):
+            who.post("/me", revoke=n)
 
 
 def test_local_works_are_continued_on_other_computers(server, pcs):
