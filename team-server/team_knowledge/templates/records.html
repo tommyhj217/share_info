@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% from "why.html" import row, fact, tried %}{% block title %}내 기록{% endblock %}{% block main %}<h1>{{ '내 기록' if mine else '팀에 공유된 세션 요약' }}</h1>
-<p class="dim">{% if mine %}내 PC 에서 자동으로 모인 것입니다. 공유하기 전에는 나만 봅니다. 대화와 명령은 PC 에만 있습니다. · <a href="/r?team=1">팀에 공유된 요약 보기</a>{% else %}<a href="/r">내 기록 보기</a>{% endif %}</p>
+<p class="dim">{% if mine %}대화 요약을 켠 프로젝트에서 내 PC 의 끝난 세션을 정리한 것입니다. 에이전트가 직접 적은 기록은 프로젝트의 공통 작업에 있습니다. 공유하기 전에는 나만 봅니다. 대화와 명령은 PC 에만 있습니다. · <a href="/r?team=1">팀에 공유된 요약 보기</a>{% else %}<a href="/r">내 기록 보기</a>{% endif %}</p>
 {% set csrf %}<input type="hidden" name="csrf" value="{{ me.csrf }}">{% endset %}
 {% if mine and http_alone %}<div class="warn">서버 주소가 HTTP 라 PC 에서 서버까지 암호화되지 않습니다. 혼자 시험할 때만 쓰고, 두 번째 사람을 넣기 전에 HTTPS 로 바꿔 주세요. 둘 이상이면 세션을 받지 않습니다.</div>{% endif %}
 {% if mine %}<h2>자동 공유</h2><p class="dim">켠 뒤에 모인 내 것이 바로 팀에 '확인 전' 으로 보입니다. 아무도 읽지 않은 채 보이니, 프로젝트마다 정해 주세요.</p>

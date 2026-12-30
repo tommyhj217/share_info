@@ -27,10 +27,12 @@ pytestmark = pytest.mark.skipif(not os.environ.get("TEAM_SERVER"), reason="TEAM_
 
 
 class Server:
-    def __init__(self, *args):
-        cmd = json.loads(os.environ.get("TEAM_SERVER_CMD") or "null") or ["uv", "run", "--frozen", "python", "tests/serve.py"]
+    def __init__(self, how=""):
+        """how="off" 면 대화 요약을 켜지 않은 처음 상태."""
+        cmd = json.loads(os.environ.get("TEAM_SERVER_CMD") or "null")
+        cmd = [*cmd[:-1], f"{cmd[-1]} {how}"] if cmd else ["uv", "run", "--frozen", "python", "tests/serve.py", *filter(None, [how])]
         clean = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
-        self.p = subprocess.Popen([*cmd, *args], cwd=ROOT / "team-server", env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.p = subprocess.Popen(cmd, cwd=ROOT / "team-server", env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         d = json.loads(self.p.stdout.readline())
         self.url, self.links = d["url"], d["links"]
 

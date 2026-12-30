@@ -2,6 +2,13 @@
 {% if new %}<div class="warn">토큰은 지금 한 번만 보입니다. 비밀번호처럼 다루고, 쓰는 도구 하나를 골라 붙여 넣으세요.</div>
 <h2>Claude Code</h2><pre>claude mcp add --scope user --transport http team-knowledge {{ base_url }}/mcp --header "Authorization: Bearer {{ new }}"</pre>
 <h2>Copilot CLI</h2><pre>copilot mcp add --transport http --header "Authorization: Bearer {{ new }}" team-knowledge {{ base_url }}/mcp</pre>
+<h2>pi</h2><p class="dim"><code>~/.pi/agent/mcp.json</code> 에 넣습니다. 이미 있으면 "mcpServers" 안에 더합니다.</p>
+<pre>{ "mcpServers": { "team-knowledge": {
+  "url": "{{ base_url }}/mcp",
+  "headers": { "Authorization": "Bearer {{ new }}", "X-AI-Client": "pi" },
+  "exposure": "deferred",
+  "toolExposure": { "project_*": "direct", "work_open": "direct", "record_*": "direct" }
+} } }</pre>
 <h2>VS Code 의 Copilot</h2><p class="dim">명령 팔레트에서 "MCP: Open User Configuration" 을 열어 아래를 넣고, 처음 물을 때 토큰을 붙여 넣습니다.</p>
 <pre>{
   "inputs": [{ "type": "promptString", "id": "team-knowledge-token", "description": "팀 지식 토큰", "password": true }],
