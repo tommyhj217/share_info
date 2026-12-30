@@ -28,9 +28,14 @@ KIND = {"progress": "한 일", "next": "남은 일", "blocked": "막힘", "check
 ORIGIN = {"person": "사람이 말함", "claimed": "사람이 말했다고 AI가 적음", "ai": "AI가 적음"}
 CHECK = {"open": "확인 전", "confirmed": "사람이 맞다고 함", "rejected": "틀림"}
 NEED = "확인 필요"
+SAID = {"말한 것": ORIGIN["person"]}                             # 결정 화면의 이름표를 기록의 이름표와 같게
 TITLE, GOAL, TEXT, WHY, MOST, LINES = 120, 1000, 2000, 500, 20, 40
 _WORK = ("SELECT w.*, s.name AS project, m.name AS author, h.name AS holder_name FROM works w JOIN spaces s ON s.id=w.space JOIN members m ON m.id=w.member LEFT JOIN members h ON h.id=w.holder ")
 _NOTE = "SELECT n.*, s.name AS project, m.name AS author FROM notes n JOIN spaces s ON s.id=n.space JOIN members m ON m.id=n.member "
+
+
+class Clash(Refused):
+    """전에 받은 번호인데 글이 다르다."""
 
 
 def _ago(minutes: float) -> str:
@@ -67,7 +72,7 @@ def _note(r: sqlite3.Row) -> dict[str, Any]:
 
 def _decided(v: dict[str, Any]) -> dict[str, Any]:
     """결정과 안 된 시도도 같은 이름의 칸으로."""
-    return {"id": v["id"], "kind": KIND[v["kind"]], "text": v["what"], "who_said": v["what_by"], "state": v["state"], "why": v["why"] or NEED, "why_said": v["why_by"], "basis": v["basis"] or NEED,
+    return {"id": v["id"], "kind": KIND[v["kind"]], "text": v["what"], "who_said": SAID.get(v["what_by"], v["what_by"]), "state": v["state"], "why": v["why"] or NEED, "why_said": SAID.get(v["why_by"], v["why_by"]), "basis": v["basis"] or NEED,
             "files": v["files"], "by": v["by"], "ai": v["ai"], "at": v["at"], **({"work": f"C-{v['work']}"} if v["work"] else {})}
 
 
@@ -257,7 +262,7 @@ def once(db: sqlite3.Connection, who: Actor, key: str, what: str) -> dict[str, A
     if not r:
         return None
     if r["hash"] != what:
-        raise Refused("같은 보내기 번호(key)로 다른 글이 왔습니다. 저장하지 않았습니다. 새 글이면 새 번호를 쓰세요.")
+        raise Clash("같은 보내기 번호(key)로 다른 글이 왔습니다. 저장하지 않았습니다. 새 글이면 새 번호를 쓰세요.")
     return {**json.loads(r["result"]), "again": True, "message": "이미 받은 것이라 새로 적지 않았습니다."}
 
 

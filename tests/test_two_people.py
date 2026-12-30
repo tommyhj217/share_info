@@ -27,10 +27,10 @@ pytestmark = pytest.mark.skipif(not os.environ.get("TEAM_SERVER"), reason="TEAM_
 
 
 class Server:
-    def __init__(self):
+    def __init__(self, *args):
         cmd = json.loads(os.environ.get("TEAM_SERVER_CMD") or "null") or ["uv", "run", "--frozen", "python", "tests/serve.py"]
         clean = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
-        self.p = subprocess.Popen(cmd, cwd=ROOT / "team-server", env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.p = subprocess.Popen([*cmd, *args], cwd=ROOT / "team-server", env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         d = json.loads(self.p.stdout.readline())
         self.url, self.links = d["url"], d["links"]
 
@@ -182,8 +182,17 @@ def test_one_finds_why_the_other_decided(server, pair):
     assert "SQLite" not in b.cli("decisions")
 
 
+def old_way(who):
+    """전의 판으로 켜 둔 프로젝트: 적은 것이 공통 기록으로 바로 가지 않고, 끝난 세션의 요약에서 모여 공유해야 보인다. 공통 기록의 길은 test_shared_work.py 가 본다."""
+    f = who.project().folder / "project.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["team"].pop("works")
+    f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+
 def test_a_failure_one_shared_is_seen_by_the_other_who_opens_the_file(server, pair):
     a, b = pair
+    old_way(a)
     a.hook("SessionStart", source="startup")
     a.hook("UserPromptSubmit", prompt="합계를 고쳐 줘")
     a.edit("app.py")

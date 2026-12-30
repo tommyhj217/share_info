@@ -131,6 +131,9 @@ def _tool(p: Mapping[str, Any], failed: bool) -> dict[str, Any]:
         out["seen"] = [str(v) for v in [pick(args, *_PATH_KEYS)] if v]
     elif base in ASK:
         out["asked"] = _asked(args, result)
+    elif m := re.search(r"(?:^|[_\-.])(record_save|work_open)$", base):      # 팀 서버의 공통 기록 (common.py)
+        text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False) if result else str(pick(p, "error") or "")
+        out.update(common=m[1], args=args, answer=text, stopped=p.get("is_interrupt") is True)
     elif base.endswith("task_report") and args.get("kind") == "done" and out["ok"] is not False:
         m = _REPORT.search(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
         if m:

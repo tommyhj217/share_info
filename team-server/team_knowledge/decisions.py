@@ -21,6 +21,7 @@ from typing import Any
 from . import access
 from .store import Actor, Refused, Store, log, move, name_key, stamp, state_of, text_field
 from .summarize import Known, attempt, cover
+from .usage import summaries
 
 WHAT_BY = {"said": "말한 것", "agreed": "동의함", "inferred": "AI 추정"}
 CLAIMED = "사람이 말했다고 AI가 적음"                                # 에이전트가 MCP 로 적었고, 친 글과 아직 맞춰 보지 못한 것
@@ -57,7 +58,7 @@ def register(store: Store, who: Actor, key: str, name: str, join: bool = False) 
         if r:
             if not access.seen(db, who, r["id"]):
                 raise Refused("이 저장소를 서버의 프로젝트에 잇지 못했습니다. 팀에서 쓰는 프로젝트라면 관리하는 사람에게 웹의 '프로젝트' 화면에서 구성원으로 더해 달라고 한 뒤 다시 실행하세요.")
-            return {"id": f"P-{r['id']}", "name": r["name"], "same_name": False, "summary": bool(r["summary"])}
+            return {"id": f"P-{r['id']}", "name": r["name"], "same_name": False, "summary": bool(r["summary"]) and summaries()}
         s = access.find(db, who, name)
         if s and not join and db.execute("SELECT 1 FROM repos WHERE space=?", (s["id"],)).fetchone():
             return {"name": s["name"], "same_name": True}
@@ -65,7 +66,7 @@ def register(store: Store, who: Actor, key: str, name: str, join: bool = False) 
         access.need(db, who, sid)
         db.execute("INSERT INTO repos(key,space,member,created) VALUES(?,?,?,?)", (key, sid, who.member, stamp()))
         log(db, who, "repo_add", "server", 0, note=s["name"] if s else name)
-        return {"id": f"P-{sid}", "name": s["name"] if s else name, "same_name": False, "summary": bool(s and s["summary"])}
+        return {"id": f"P-{sid}", "name": s["name"] if s else name, "same_name": False, "summary": bool(s and s["summary"]) and summaries()}
 
 
 def space_of(db: sqlite3.Connection, who: Actor, key: str, new: bool = False) -> int:
@@ -74,7 +75,7 @@ def space_of(db: sqlite3.Connection, who: Actor, key: str, new: bool = False) ->
     if r and new:
         access.need(db, who, r["space"], new=True)
     if not r:
-        raise Refused("서버에 등록하지 않은 프로젝트입니다. 저장소에서 `share-info team on` 을 다시 실행하세요.")
+        raise Refused("서버에 등록하지 않았거나 볼 수 없는 프로젝트입니다. 구성원인지 웹의 '프로젝트' 에서 보고, 처음이면 저장소에서 `share-info team on` 을 다시 실행하세요.")
     return int(r["space"])
 
 
@@ -332,16 +333,21 @@ def search(store: Store, who: Actor, query: str = "", project: str = "", field: 
     return out
 
 
+def made(v: dict[str, Any]) -> dict[str, Any]:
+    """에이전트가 MCP 로 적은 것이면 어느 AI 가, 언제, 무엇을 보고."""
+    return {"ai": v["ai"], "at": v["at"], "basis": v["basis"] or "확인 필요"} if v["ai"] else {}
+
+
 def for_agent(v: dict[str, Any]) -> dict[str, Any]:
     """에이전트에게 나가는 꼴. 누가 정했는지를 글에 붙여 떼어 읽지 못하게 한다."""
     if v["kind"] == "fact":
         return {"id": v["id"], "kind": "fact", "project": v["project"], "topic": v["topic"], "decision": f"[{v['what_by']}] {v['what']}", "why": "", "state": v["state"], "files": [], "by": v["by"], "decided": v["decided"],
                 "scope": "나만 보임. 다른 곳에 옮겨 적지 마세요"} | ({"team_knowledge": f"K-{v['entry']}"} if v["entry"] else {})
     if v["kind"] == "tried":
-        return {"id": v["id"], "kind": "tried", "project": v["project"], "did_not_work": v["what"], "why": v["why"], "proof": v["proof"], "state": v["state"], "files": v["files"], "by": v["by"], "decided": v["decided"]} | (
+        return {"id": v["id"], "kind": "tried", "project": v["project"], "did_not_work": v["what"], "why": v["why"], "proof": v["proof"] or v["basis"] or "확인 필요", "state": v["state"], "files": v["files"], "by": v["by"], "decided": v["decided"]} | made(v) | (
             {"scope": "나만 보임. 다른 곳에 옮겨 적지 마세요"} if v["scope"] != "팀" else {}) | ({"also": [f"{a['id']} {a['by']} {a['decided']}" for a in v["also"]]} if v.get("also") else {})
     out = {"id": v["id"], "project": v["project"], "topic": v["topic"], "decision": f"[{v['what_by']}] {v['what']}", "why": f"[{v['why_by']}] {v['why']}".strip(), "state": v["state"],
-           "files": v["files"], "by": v["by"], "decided": v["decided"]}
+           "files": v["files"], "by": v["by"], "decided": v["decided"]} | made(v)
     if v["alternatives"]:
         out["rejected"] = [f"{a['what']}: [{a['why_by']}] {a['why']}".strip() for a in v["alternatives"]]
     if v["scope"] != "팀":
@@ -357,8 +363,9 @@ def cached(store: Store, who: Actor, key: str) -> dict[str, Any]:
     """PC 가 받아 두고 세션 시작과 파일을 열 때 보여 줄 목록. 늘 전부를 새로 준다 (공유를 거둔 것이 남지 않게)."""
     with store.read() as db:
         space = space_of(db, who, key)
+        s = db.execute("SELECT name, summary FROM spaces WHERE id=?", (space,)).fetchone()
     got, same = rows(store, who, space)
-    return {"at": stamp(), "items": [for_agent(v) for v in [*group(got, same)[:2000], *rows(store, who, space, kind="fact")[0][:500]]],
+    return {"at": stamp(), "id": f"P-{space}", "name": s["name"], "summary": bool(s["summary"]) and summaries(), "items": [for_agent(v) for v in [*group(got, same)[:2000], *rows(store, who, space, kind="fact")[0][:500]]],
             "tried": [for_agent(v) for v in group([v for v in rows(store, who, space, kind="tried")[0] if v["scope"] == "팀"])[:500]]}      # 본인이 공유한 것만. 전의 PC 도구가 결정으로 읽지 않게 따로 준다
 
 

@@ -199,6 +199,8 @@ def routes(store: Store, base_url: str) -> list[Route]:
                 return JSONResponse({"error": str(e), "later": True, **({"until": e.until} if e.until else {}), **({"stuck": True} if e.stuck else {})}, 503)
             except Off as e:
                 return JSONResponse({"error": str(e), "off": True}, 409)
+            except works.Clash as e:
+                return JSONResponse({"error": str(e), "clash": True}, 409)
             except Refused as e:
                 return JSONResponse({"error": str(e)}, 409)
             except ValidationError as e:                           # 넣은 값은 되풀이하지 않는다

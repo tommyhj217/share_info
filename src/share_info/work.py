@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 
-from . import checks
+from . import checks, common
 from .redact import clip
 from .store import Project, Refused, ago, file_hash, now, short_time
 
@@ -196,7 +196,9 @@ class Desk:
                 raise Refused(f"T-{tid} 는 끝난 작업이라 더 적지 않습니다.")
             if r["draft"]:
                 raise Refused(f"T-{tid} 는 사람이 아직 승인하지 않은 일이라 적을 수 없습니다.")
-            self.prj.add("notes", t=now(), task=tid, session=r["session"], tool=tool, by=by, kind=kind, text=text, files=json.dumps(file_marks(self.prj, files or []), ensure_ascii=False))
+            marks = file_marks(self.prj, files or [])
+            nid = self.prj.add("notes", t=now(), task=tid, session=r["session"], tool=tool, by=by, kind=kind, text=text, files=json.dumps(marks, ensure_ascii=False))
+            common.note(self.prj, r, nid, kind, text, by, tool, list(marks))
             # 남은 일이 있거나 막혔다고 적으면 '마쳤다' 는 거둔 것이다
             claimed = now() if kind == "done" else None if kind in ("next", "blocked") else r["claimed_done"]
             db.execute("UPDATE tasks SET active=?, blocked=?, claimed_done=? WHERE id=?", (now(), text if kind == "blocked" else None, claimed, tid))
@@ -212,6 +214,7 @@ class Desk:
                 raise Refused(f"T-{r['id']} 는 이미 완료입니다. 다시 열려면 `share-info undo T-{r['id']}` 를 쓰세요.")
             last = self.prj.one("SELECT id FROM live_notes WHERE task=? AND kind IN ('done','next','blocked') ORDER BY id DESC", r["id"])
             db.execute("INSERT INTO undone(note, t) VALUES(?,?)", (nid, now()))
+            common.unsend(self.prj, nid)
             if last and last["id"] == nid and n["kind"] != "next":       # 이 글이 지금 상태를 정했다
                 db.execute("UPDATE tasks SET blocked=NULL, claimed_done=NULL WHERE id=?", (r["id"],))
             self.prj.log("undo", {"note": nid, "by": "person"}, task=r["id"])

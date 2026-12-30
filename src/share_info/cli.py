@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, backup, board, brief, bundle, checks, digest, guide, handover, hook, install, knowledge, lines as touched, mcp, runner, team, today as my
+from . import __version__, backup, board, brief, bundle, checks, common, digest, guide, handover, hook, install, knowledge, lines as touched, mcp, runner, team, today as my
 from .events import agent_here
 from .store import Project, Refused, registry
 from .work import KINDS, Desk, task_id
@@ -146,7 +146,8 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("url", help="https://서버이름")
     add("disconnect", "[사람] 팀 서버 연결 끊기. 토큰과 받아 둔 결정을 지움")
     a = add("team", "[사람] 이 프로젝트를 팀 서버에 켜고 끄기, 상태, 나갈 내용 미리 보기")
-    a.add_argument("do", choices=("on", "off", "status", "preview"))
+    a.add_argument("do", choices=("on", "off", "status", "preview", "send", "clear"), help="send T-번호: 켜기 전부터 있던 작업의 기록을 보고 보내기. clear: 아직 안 나간 기록을 버리기")
+    a.add_argument("task", nargs="?", default="", help="send 에서 작업 번호")
     a.add_argument("--name", default="", help="서버에 보일 프로젝트 이름")
     a.add_argument("--join", action="store_true", help="이름이 같은 프로젝트가 서버에 있을 때, 같은 것이 맞음")
     a.add_argument("--session", default="", help="preview 에서 볼 세션 번호의 일부")
@@ -276,6 +277,7 @@ def run(a: argparse.Namespace) -> int:
         tool = agent_here(os.environ)
         for k, t in got:
             desk.note(task_id(a.task), k, t, tool=tool, files=a.file)
+        team.go(prj)
         print(brief.line(Desk(prj).view(task_id(a.task)))[2:])
     elif c == "verify":
         tid = task_id(a.task)
@@ -284,6 +286,8 @@ def run(a: argparse.Namespace) -> int:
         if not a.quiet:
             desk.note(tid, "done", "") if not desk.row(tid)["closed"] else None
         desk.verify(tid)
+        common.prove(prj, tid)
+        team.go(prj)
         if not a.quiet:
             print(mcp.verdict(prj, tid))
             return 0 if Desk(prj).view(tid).state == "완료" else 1
@@ -343,7 +347,20 @@ def _sync(quiet: bool) -> int:
 def _person(prj: Project, desk: Desk, a: argparse.Namespace) -> None:
     c = a.cmd
     if c == "team":
-        print(team.turn_on(prj, a.name, a.join) if a.do == "on" else team.turn_off(prj))
+        if a.do == "send":
+            text, notes = common.outgoing(prj, task_id(a.task))
+            print(text)
+            if yes(f"\n위 글이 팀 서버의 프로젝트 '{team.on(prj)['name']}' 구성원에게 바로 보입니다. 회사 기밀이나 다른 사람의 정보가 없는지 보셨나요?" + team.plain(prj)):      # type: ignore[index]
+                print(common.send(prj, task_id(a.task), notes))
+                team.go(prj)
+            else:
+                print("보내지 않았습니다.")
+        elif a.do == "clear":
+            print(common.waiting_text(prj) or "아직 안 나간 기록이 없습니다.")
+            if prj.one("SELECT 1 FROM outbox") and yes("\n위 기록을 서버로 보내지 않고 버립니다. 이 컴퓨터의 작업 기록은 그대로 남습니다."):
+                print(f"{common.clear(prj)}개를 버렸습니다.")
+        else:
+            print(team.turn_on(prj, a.name, a.join) if a.do == "on" else team.turn_off(prj))
     elif c == "approve":
         r = prj.one("SELECT * FROM checks WHERE name=?", a.name)
         if not r:

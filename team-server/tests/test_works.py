@@ -253,3 +253,13 @@ def test_server_says_unwritten_things_are_not_collected(two):
     tools = [t for t in a.rpc("tools/list").json()["result"]["tools"] if t["name"] in ("project_list", "project_open", "work_open", "record_save", "record_find")]
     size = sum(len(json.dumps(t, ensure_ascii=False)) for t in tools)
     assert len(tools) == 5 and size < 5000, size
+
+
+@pytest.mark.parametrize("head,want", [({"User-Agent": "undici"}, "fake-cli"), ({"User-Agent": "undici", "X-AI-Client": "pi"}, "pi · fake-cli"), ({"User-Agent": "fake-agent/3.1 (x)"}, "fake-agent 3.1 · fake-cli")])
+def test_which_ai_is_shown_only_when_it_is_known(two, head, want):
+    """옛 규격으로 붙는 도구는 부를 때마다 이름을 대지 않는다. 모르면 연결 이름만 보이고, 짐작하지 않는다."""
+    a, _ = two
+    make(a)
+    r = httpx.post(a.server.url + "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "record_save", "arguments": {"project": NAME, "items": [item("next")]}}},
+                   headers={"Authorization": f"Bearer {a.token}", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18", **head})
+    assert not r.json()["result"].get("isError") and a.call("record_find", project=NAME)["items"][0]["ai"] == want

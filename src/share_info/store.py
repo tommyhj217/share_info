@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 DEFAULTS = {"nudge": True, "nudge_edits": 3, "retention_days": 90, "guard": []}      # guard: 바뀌면 사람이 볼 파일로 사람이 더 정한 것
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, tool TEXT, branch TEXT, started TEXT, last TEXT, last_kind TEXT,
@@ -39,7 +39,7 @@ CREATE INDEX IF NOT EXISTS ev_task ON events(task, n);
 CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL, goal TEXT, by TEXT, created TEXT, after TEXT DEFAULT '',
   holder TEXT, session TEXT, tool TEXT, active TEXT, base_commit TEXT, base_tests TEXT,
   claimed_done TEXT, blocked TEXT, closed TEXT, closed_by TEXT, closed_note TEXT, dropped INTEGER DEFAULT 0, origin TEXT,
-  draft INTEGER DEFAULT 0, priority INTEGER DEFAULT 2, area TEXT DEFAULT '');
+  draft INTEGER DEFAULT 0, priority INTEGER DEFAULT 2, area TEXT DEFAULT '', common INTEGER, common_open TEXT, share INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS criteria(id INTEGER PRIMARY KEY, task INTEGER NOT NULL, text TEXT NOT NULL, chk TEXT, by TEXT, person_ok TEXT);
 CREATE TABLE IF NOT EXISTS checks(name TEXT PRIMARY KEY, command TEXT NOT NULL, state TEXT NOT NULL, by TEXT, t TEXT, timeout INTEGER DEFAULT 900);
 CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, t TEXT, chk TEXT, command TEXT, result TEXT, why TEXT, exit INTEGER, secs REAL,
@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS knowledge(id INTEGER PRIMARY KEY, t TEXT, topic TEXT,
   by TEXT, tool TEXT, state TEXT, replaces INTEGER, targets TEXT DEFAULT '', origin TEXT DEFAULT '', decided TEXT);
 CREATE TABLE IF NOT EXISTS team(id TEXT PRIMARY KEY, pos INTEGER, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS quotes(decision TEXT NOT NULL, part TEXT NOT NULL, t TEXT, text TEXT NOT NULL, PRIMARY KEY(decision, part));
-CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, t TEXT NOT NULL, url TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, tries INTEGER DEFAULT 0, due TEXT, problem TEXT);
+CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, t TEXT NOT NULL, url TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, tries INTEGER DEFAULT 0, due TEXT, problem TEXT,
+  kind TEXT DEFAULT 'evidence', task INTEGER, session TEXT, note INTEGER, held INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS undone(note INTEGER PRIMARY KEY, t TEXT NOT NULL);
 CREATE VIEW IF NOT EXISTS live_notes AS SELECT * FROM notes WHERE id NOT IN (SELECT note FROM undone);
 CREATE TRIGGER IF NOT EXISTS runs_keep BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, '확인 기록은 고칠 수 없습니다'); END;
@@ -60,7 +61,8 @@ CREATE TRIGGER IF NOT EXISTS events_keep BEFORE UPDATE ON events WHEN OLD.task I
   BEGIN SELECT RAISE(ABORT, '이력은 고칠 수 없습니다'); END;
 """
 # 옛 형식의 표에 없던 칸
-ADDED = {"tasks": {"draft": "INTEGER DEFAULT 0", "priority": "INTEGER DEFAULT 2", "area": "TEXT DEFAULT ''"},
+ADDED = {"tasks": {"draft": "INTEGER DEFAULT 0", "priority": "INTEGER DEFAULT 2", "area": "TEXT DEFAULT ''", "common": "INTEGER", "common_open": "TEXT", "share": "INTEGER DEFAULT 0"},
+         "outbox": {"kind": "TEXT DEFAULT 'evidence'", "task": "INTEGER", "session": "TEXT", "note": "INTEGER", "held": "INTEGER DEFAULT 0"},
          "sessions": {"sent": "INTEGER DEFAULT 0", "tries": "INTEGER DEFAULT 0", "due": "TEXT", "problem": "TEXT", "stuck": "INTEGER DEFAULT 0", "stuck_at": "INTEGER DEFAULT 0", "stuck_since": "TEXT", "gave_up": "INTEGER DEFAULT 0"}}
 
 
