@@ -16,7 +16,7 @@ import sqlite3
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from . import decisions, handover, knowledge
+from . import access, decisions, handover, knowledge
 from .backup import KST
 from .store import Actor, Refused, Store, log, move, name_key, stamp, text_field
 
@@ -27,7 +27,8 @@ REPORT = {"progress": "진행", "blocked": "막힘", "done": "다 했다고 함"
 CLAIM = {"done": "다 했다고 함", "blocked": "막혔다고 함"}            # 에이전트가 말했고 사람이 아직 보지 않은 것
 TITLE, BODY, NOTE, MEMO = 120, 10_000, 2_000, 2_000
 _OPEN = "t.state IN ('todo','doing','blocked')"
-_ROW = ("SELECT t.*, x.title, x.body, x.project, x.source, x.masked, m.name AS author, o.name AS owner_name, o.active AS owner_on, f.name AS offered_name, g.name AS giver, "
+_ROW = ("SELECT t.*, x.title, x.body, x.project, x.space, x.source, x.masked, m.name AS author, o.name AS owner_name, "
+        "(x.space IS NULL AND o.active OR EXISTS(SELECT 1 FROM reach y WHERE y.space=x.space AND y.member=t.owner AND y.added>=t.members_only)) AS owner_on, f.name AS offered_name, g.name AS giver, "
         "r.kind AS claim, r.text AS claim_text, r.id AS claim_id FROM tasks t JOIN task_texts x ON x.id=t.text JOIN members m ON m.id=t.member LEFT JOIN members o ON o.id=t.owner "
         "LEFT JOIN members f ON f.id=t.offered LEFT JOIN members g ON g.id=t.offered_by "
         "LEFT JOIN reports r ON r.id=(SELECT max(id) FROM reports WHERE task=t.id AND gone=0 AND (via='mcp' OR kind='more')) AND r.id>t.seen AND r.kind IN ('done','blocked') AND " + _OPEN + " ")
@@ -100,9 +101,9 @@ def attach(store: Store, who: Actor, rid: int, key: str, at: str, commit: str, d
     """본인의 에이전트가 '다 했다' 고 한 보고에 확인 결과를 붙인다. 할 일의 상태는 바꾸지 않는다."""
     with store.write() as db:
         r = db.execute("SELECT task FROM reports WHERE id=? AND member=? AND via='mcp' AND kind='done'", (rid, who.member)).fetchone()
-        if not r:
+        if not r or not db.execute(_ROW + f"WHERE t.id=? AND {_seen(who)}", (r["task"],)).fetchone():
             raise Refused(f"R-{rid} 라는, 이 사용자의 에이전트가 다 했다고 한 보고가 없습니다.")
-        space = decisions.space_of(db, key)
+        space = decisions.space_of(db, who, key)
         if not db.execute("SELECT 1 FROM evidence WHERE report=? AND at=?", (rid, at)).fetchone():       # 답이 끊겨 다시 보낸 것
             db.execute("INSERT INTO evidence(report,space,member,client,at,created,commit_id,dirty,items,cautions) VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (rid, space, who.member, who.client, at, stamp(), commit, None if dirty is None else int(dirty), json.dumps(items, ensure_ascii=False), json.dumps(cautions, ensure_ascii=False)))
@@ -112,13 +113,16 @@ def attach(store: Store, who: Actor, rid: int, key: str, at: str, commit: str, d
 
 # ---- 보기
 def _seen(who: Actor) -> str:
-    return "t.state<>'withdrawn'" + ("" if who.person else " AND t.sensitive=0")
+    """project 는 글(x)에 있다. 전부터 있던 할 일과 프로젝트가 없는 할 일은 전처럼 모두, 프로젝트를 적은 새 할 일은 그 구성원만."""
+    return f"t.state<>'withdrawn' AND {access.row(who, 't', 't.member', 'x.space')}" + ("" if who.person else " AND t.sensitive=0")
 
 
-def _one(db: sqlite3.Connection, who: Actor, tid: int) -> sqlite3.Row:
+def _one(db: sqlite3.Connection, who: Actor, tid: int, write: bool = False) -> sqlite3.Row:
     r = db.execute(_ROW + f"WHERE t.id=? AND {_seen(who)}", (tid,)).fetchone()
     if not r:
         raise Refused(f"W-{tid} 가 없습니다.")
+    if write:
+        access.need(db, who, r["space"])
     return r  # type: ignore[no-any-return]
 
 
@@ -153,9 +157,10 @@ def _rows(db: sqlite3.Connection, who: Actor, where: str, *args: Any) -> list[sq
     return sorted(db.execute(_ROW + f"WHERE {_seen(who)} AND {where}", args), key=_order)
 
 
-def _find(rows: list[sqlite3.Row], query: str, project: str) -> list[sqlite3.Row]:
+def _find(db: sqlite3.Connection, who: Actor, rows: list[sqlite3.Row], query: str, project: str) -> list[sqlite3.Row]:
     words = [w for w in map(name_key, query.split()) if w][:12]
-    return [r for r in rows if (not project.strip() or name_key(r["project"]) == name_key(project))
+    at = access.find(db, who, project) if project.strip() else None
+    return [r for r in rows if (not project.strip() or (r["space"] == at["id"] if at else r["space"] is None and name_key(r["project"]) == name_key(project)))
             and all(any(f in name_key(" ".join([f"W-{r['id']}", r["title"], r["body"], r["project"]])) for f in knowledge._forms(w)) for w in words)]
 
 
@@ -165,7 +170,7 @@ def listing(store: Store, who: Actor, query: str = "", state: str = "open", mine
     if not where:
         raise Refused("state 는 open, proposed, done, all 중 하나입니다.")
     with store.read() as db:
-        rows = _find(_rows(db, who, where + (" AND t.owner=?" if mine else " AND ?=?"), *((who.member,) if mine else (1, 1))), query, project)
+        rows = _find(db, who, _rows(db, who, where + (" AND t.owner=?" if mine else " AND ?=?"), *((who.member,) if mine else (1, 1))), query, project)
     limit, offset = max(1, min(limit, 50)), max(0, offset)
     out: dict[str, Any] = {"today": today().isoformat(), "total": len(rows), "items": [brief(r, today()) for r in rows[offset:offset + limit]]}
     if offset + limit < len(rows):
@@ -179,7 +184,7 @@ def _reports(db: sqlite3.Connection, tid: int) -> list[dict[str, Any]]:
 
 
 def _handovers(db: sqlite3.Connection, who: Actor, tid: int) -> list[dict[str, Any]]:
-    return [handover.brief(h) for h in db.execute(handover._ROW + "WHERE h.task=? AND h.status<>'withdrawn' AND (? OR h.sensitive=0) ORDER BY h.id DESC", (tid, who.person))]
+    return [handover.brief(h) for h in db.execute(handover._ROW + f"WHERE h.task=? AND h.status<>'withdrawn' AND {handover._seen(who)} ORDER BY h.id DESC", (tid,))]
 
 
 def read(store: Store, who: Actor, tid: int) -> dict[str, Any]:
@@ -198,23 +203,43 @@ def _text(title: str, body: str, project: str, source: str = "") -> tuple[dict[s
     return {k: v[0] for k, v in got.items()}, sum(v[1] for v in got.values())
 
 
-def _write(db: sqlite3.Connection, who: Actor, tid: int | None, t: dict[str, str], hits: int) -> int:
-    xid = db.execute("INSERT INTO task_texts(task,title,body,project,source,member,created,masked) VALUES(?,?,?,?,?,?,?,?)", (tid, *(t[k] for k in ("title", "body", "project", "source")), who.member, stamp(), hits)).lastrowid
+def _place(db: sqlite3.Connection, who: Actor, t: dict[str, str], new: bool = True) -> int | None:
+    """적은 이름의 프로젝트. 이름을 그 프로젝트의 것으로 맞춘다. 비우면 팀 모두가 보는 할 일이다."""
+    if not t["project"]:
+        if who.token:
+            raise Refused("볼 프로젝트를 정해 둔 토큰입니다. project 를 적어 주세요.")
+        return None
+    s = access.named(db, who, t["project"])
+    access.need(db, who, s["id"], new)
+    t["project"] = s["name"]
+    return int(s["id"])
+
+
+def _write(db: sqlite3.Connection, who: Actor, tid: int | None, t: dict[str, str], hits: int, space: int | None) -> int:
+    xid = db.execute("INSERT INTO task_texts(task,title,body,project,source,member,created,masked,space) VALUES(?,?,?,?,?,?,?,?,?)", (tid, *(t[k] for k in ("title", "body", "project", "source")), who.member, stamp(), hits, space)).lastrowid
     assert xid
     return xid
 
 
-def _make(db: sqlite3.Connection, who: Actor, t: dict[str, str], hits: int, state: str, action: str, priority: int = 2, due: str | None = None, owner: int | None = None, offered: int | None = None,
+def _make(db: sqlite3.Connection, who: Actor, t: dict[str, str], hits: int, space: int | None, state: str, action: str, priority: int = 2, due: str | None = None, owner: int | None = None, offered: int | None = None,
           sensitive: int = 0, note: str = "") -> int:
     if priority not in PRIORITY:
         raise Refused("순서는 1(먼저), 2(보통), 3(나중) 중 하나입니다.")
-    xid = _write(db, who, None, t, hits)
-    tid = db.execute("INSERT INTO tasks(text,state,priority,due,owner,offered,offered_by,member,client,created,sensitive) VALUES(?,'withdrawn',?,?,?,?,?,?,?,?,?)",
-                     (xid, priority, due, owner, offered, who.member if offered else None, who.member, who.client, stamp(), sensitive)).lastrowid
+    for m in (owner, offered):
+        _can_do(db, m, space)
+    xid = _write(db, who, None, t, hits, space)
+    tid = db.execute("INSERT INTO tasks(text,state,priority,due,owner,offered,offered_by,member,client,created,sensitive,members_only) VALUES(?,'withdrawn',?,?,?,?,?,?,?,?,?,?)",
+                     (xid, priority, due, owner, offered, who.member if offered else None, who.member, who.client, stamp(), sensitive, int(space is not None))).lastrowid
     assert tid
     db.execute("UPDATE task_texts SET task=? WHERE id=?", (tid, xid))
     move(db, who, action, "task", tid, {"state": "withdrawn"}, {"state": state}, note)
     return tid
+
+
+def _can_do(db: sqlite3.Connection, m: int | None, space: int | None, only: int = 1) -> None:
+    """맡을 사람이 그 프로젝트를 볼 수 있어야 한다."""
+    if m and not access.reachable(db, m, space, only if space else 0):
+        raise Refused("맡기려는 사람이 이 프로젝트의 구성원이 아닙니다. 먼저 구성원으로 더하거나 다른 사람을 고르세요.")
 
 
 def propose(store: Store, who: Actor, title: str, body: str, project: str = "", priority: int = 2, due: str = "", owner: str = "", source: str = "") -> dict[str, Any]:
@@ -223,18 +248,18 @@ def propose(store: Store, who: Actor, title: str, body: str, project: str = "", 
     t, hits = _text(title, body, project, source)
     d = day(due)
     with store.write() as db:
-        m = None
+        m, space = None, _place(db, who, t)
         if owner.strip():
             m = db.execute("SELECT id FROM members WHERE name_key=? AND active=1", (name_key(owner),)).fetchone()
             if not m:
                 raise Refused("owner 에 적은 팀원이 없습니다. 모르면 비워 두세요. 담당자는 사람이 정합니다.")
         for r in _rows(db, who, "t.state IN ('todo','doing','blocked','proposed')"):
-            if name_key(r["title"]) == name_key(t["title"]) and name_key(r["project"]) == name_key(t["project"]):
+            if name_key(r["title"]) == name_key(t["title"]) and r["space"] == space:
                 if r["state"] == "proposed" and r["member"] == who.member and r["body"] == t["body"]:      # 연결이 끊겨 두 번 보낸 것
                     return {"id": f"W-{r['id']}", "changed": False, "message": "같은 제안이 이미 기다리고 있어 새로 올리지 않았습니다."}
                 raise Refused(f"같은 제목의 할 일이 이미 있습니다: W-{r['id']} ({STATE[r['state']]}). task_read 로 읽어 보세요. 다른 일이면 제목을 다르게 적으세요.")
-        tid = _make(db, who, t, hits, "proposed", "task_propose", priority, d, offered=m["id"] if m else None)
-    return {"id": f"W-{tid}", "changed": True, "masked": hits, "message": "제안으로 올렸습니다. 사람이 웹 화면에서 받아들여야 할 일이 되고, 담당자와 마감일도 그때 정해집니다."
+        tid = _make(db, who, t, hits, space, "proposed", "task_propose", priority, d, offered=m["id"] if m else None)
+    return {"id": f"W-{tid}", "changed": True, "masked": hits, "message": "제안으로 올렸습니다. 사람이 웹 화면에서 받아들여야 할 일이 되고, 담당자와 마감일도 그때 정해집니다." + ("" if space else " 프로젝트를 적지 않아 팀 모두가 봅니다.")
             + (f" 비밀값이나 개인정보로 보이는 {hits}곳을 가리고 저장했습니다." if hits else "")}
 
 
@@ -251,7 +276,7 @@ def report(store: Store, who: Actor, tid: int, kind: str, text: str) -> dict[str
         raise Refused("kind 는 progress, blocked, done 중 하나입니다.")
     text, hits = text_field("보고(text)", text, NOTE)
     with store.write() as db:
-        r = _one(db, who, tid)
+        r = _one(db, who, tid, write=True)
         if r["owner"] != who.member:
             raise Refused(f"W-{tid} 는 아직 받지 않은 일입니다. 사용자가 웹 화면에서 받기를 눌러야 보고할 수 있습니다." if r["offered"] == who.member and r["state"] != "proposed"
                           else f"W-{tid} 의 담당자는 이 사용자가 아닙니다. 담당인 일에만 보고할 수 있습니다.")
@@ -269,7 +294,7 @@ def report(store: Store, who: Actor, tid: int, kind: str, text: str) -> dict[str
 # ---- 인계와 잇기
 def linkable(db: sqlite3.Connection, who: Actor, tid: int) -> int:
     """인계를 붙일 수 있나. 에이전트는 토큰 주인이 담당인 열린 일에만 (남의 일의 담당자를 인계로 옮기지 못하게)."""
-    r = _one(db, who, tid)
+    r = _one(db, who, tid, write=True)
     if r["state"] not in OPEN:
         raise Refused(f"W-{tid} 는 '{STATE[r['state']]}' 이라 인계를 붙일 수 없습니다.")
     if not who.person and r["owner"] != who.member:
@@ -279,12 +304,12 @@ def linkable(db: sqlite3.Connection, who: Actor, tid: int) -> int:
 
 def seen_link(db: sqlite3.Connection, who: Actor, tid: int | None) -> int | None:
     """이어진 할 일이 이 사람이나 에이전트에게 보이면 그 번호."""
-    return tid if tid and db.execute(f"SELECT 1 FROM tasks t WHERE t.id=? AND {_seen(who)}", (tid,)).fetchone() else None
+    return tid if tid and db.execute(f"SELECT 1 FROM tasks t JOIN task_texts x ON x.id=t.text WHERE t.id=? AND {_seen(who)}", (tid,)).fetchone() else None
 
 
 def take(db: sqlite3.Connection, who: Actor, tid: int, hid: int) -> None:
     """인계를 가져간 사람이 담당자가 된다. '인계 가져감' 바로 다음 줄로 적혀, 그것을 되돌릴 때 함께 되돌아간다 (store.undo)."""
-    r = db.execute(f"SELECT * FROM tasks t WHERE t.id=? AND {_OPEN}", (tid,)).fetchone()
+    r = db.execute(f"SELECT t.* FROM tasks t JOIN task_texts x ON x.id=t.text WHERE t.id=? AND {_OPEN} AND {access.row(who, 't', 't.member', 'x.space')}", (tid,)).fetchone()
     if r and (r["owner"] != who.member or r["offered"]):
         move(db, who, "take", "task", tid, {k: r[k] for k in ("owner", "offered", "offered_by")}, {"owner": who.member, "offered": None, "offered_by": None}, note=f"H-{hid} 와 함께")
 
@@ -293,8 +318,10 @@ def link(store: Store, who: Actor, hid: int, tid: int | None) -> None:
     if not who.person:
         raise Refused("잇기는 사람이 웹 화면에서만 바꿉니다.")
     with store.write() as db:
-        h = handover._row(db, who, hid)
+        h = handover._row(db, who, hid, write=True)
         if tid != h["task"]:
+            if tid and h["space"] and (at := _one(db, who, tid)["space"]) and at != h["space"]:
+                raise Refused("서로 다른 프로젝트의 인계와 할 일은 잇지 않습니다.")
             move(db, who, "link", "handover", hid, {"task": h["task"]}, {"task": linkable(db, who, tid) if tid else None}, note=f"W-{tid}" if tid else "")
 
 
@@ -303,11 +330,14 @@ def from_handover(store: Store, who: Actor, hid: int) -> int:
     if not who.person:
         raise Refused("할 일 만들기는 사람이 웹 화면에서만 합니다.")
     with store.write() as db:
-        h = handover._row(db, who, hid)
+        h = handover._row(db, who, hid, write=True)
         if seen_link(db, who, h["task"]) or h["status"] == "withdrawn":
             raise Refused("이미 할 일에 이어져 있거나 거둔 인계입니다.")
         t, hits = _text(h["summary"][:TITLE], f"목표\n{h['goal']}\n\n남은 일\n{h['remaining']}"[:BODY], h["project"])
-        tid = _make(db, who, t, hits, "todo", "task_add", owner=h["claimed_by"], sensitive=h["sensitive"], note=f"H-{hid} 로 만듦")
+        if h["members_only"] and not h["space"]:
+            raise Refused("프로젝트가 없는 인계라 나만 봅니다. 할 일로 만들면 팀 모두가 보게 되니, 프로젝트를 정한 할 일을 따로 만들어 주세요.")
+        access.need(db, who, h["space"], new=True)
+        tid = _make(db, who, t, hits, h["space"], "todo", "task_add", owner=h["claimed_by"], sensitive=h["sensitive"], note=f"H-{hid} 로 만듦")
         move(db, who, "link", "handover", hid, {"task": h["task"]}, {"task": tid}, note=f"W-{tid}")
         return tid
 
@@ -324,7 +354,7 @@ def version(db: sqlite3.Connection, tid: int) -> int:
 
 
 def _held(db: sqlite3.Connection, who: Actor, tid: int, seen: int) -> sqlite3.Row:
-    r = _one(db, who, tid)
+    r = _one(db, who, tid, write=True)
     if version(db, tid) != seen:
         raise Refused(f"보고 계신 동안 W-{tid} 가 바뀌었습니다. 지금 내용을 다시 보고 해 주세요. 방금 적은 것은 저장하지 않았습니다.")
     return r
@@ -348,8 +378,8 @@ def add(store: Store, who: Actor, title: str, body: str = "", project: str = "",
     t, hits = _text(title, body, project)
     d = day(due)
     with store.write() as db:
-        to = _to(who, _member(db, owner))
-        return _make(db, who, t, hits, "todo", "task_add", priority, d, to.get("owner"), to["offered"])
+        to, space = _to(who, _member(db, owner)), _place(db, who, t)
+        return _make(db, who, t, hits, space, "todo", "task_add", priority, d, to.get("owner"), to["offered"])
 
 
 def edit(store: Store, who: Actor, tid: int, seen: int, title: str, body: str, project: str, priority: int, due: str) -> None:
@@ -361,8 +391,14 @@ def edit(store: Store, who: Actor, tid: int, seen: int, title: str, body: str, p
         r = _held(db, who, tid, seen)
         t, hits = _text(title, body, project, r["source"])
         old = {k: r[k] for k in ("text", "priority", "due")}
+        space = r["space"]
+        if t["project"] != r["project"]:                           # 다른 프로젝트로 옮기면 거기에도 새로 올릴 수 있어야 하고, 맡은 사람도 볼 수 있어야 한다
+            space = _place(db, who, t)
+            for m in (r["owner"], r["offered"]):
+                _can_do(db, m, space)
+            old |= {"members_only": r["members_only"]}
         same = all(t[k] == r[k] for k in ("title", "body", "project"))
-        new = {"text": r["text"] if same else _write(db, who, tid, t, hits), "priority": priority, "due": d}
+        new = {"text": r["text"] if same else _write(db, who, tid, t, hits, space), "priority": priority, "due": d} | ({"members_only": int(space is not None)} if "members_only" in old else {})
         if new != old:
             changed = [n for k, n in (("text", "글"), ("priority", "순서"), ("due", "마감일")) if new[k] != old[k]]
             move(db, who, "task_edit", "task", tid, {k: old[k] for k in old if new[k] != old[k]}, {k: new[k] for k in old if new[k] != old[k]}, note=", ".join(changed) + (f" → {d or '없음'}" if "마감일" in changed else ""))
@@ -379,6 +415,7 @@ def answer(store: Store, who: Actor, tid: int, seen: int, ok: bool, owner: int |
             raise Refused("이미 처리한 제안입니다.")
         old = {k: r[k] for k in ("state", "owner", "offered", "offered_by", "due")}
         if ok:
+            _can_do(db, _member(db, owner), r["space"], r["members_only"])
             move(db, who, "task_accept", "task", tid, old, {"state": "todo", "owner": None, **_to(who, _member(db, owner)), "due": d})
         else:
             if reason:
@@ -394,6 +431,7 @@ def assign(store: Store, who: Actor, tid: int, seen: int, owner: int | None) -> 
             raise Refused("열린 할 일만 맡길 수 있습니다.")
         old = {k: r[k] for k in ("owner", "offered", "offered_by")}
         m = _member(db, owner)
+        _can_do(db, m, r["space"], r["members_only"])
         new = {**old, **({"offered": None, "offered_by": None} if m and m == r["owner"] else _to(who, m))}
         if (new["owner"], new["offered"]) != (old["owner"], old["offered"]):
             to = db.execute("SELECT name FROM members WHERE id=?", (m,)).fetchone()
@@ -405,7 +443,7 @@ def respond(store: Store, who: Actor, tid: int, ok: bool, reason: str = "") -> N
     _person(who)
     reason, hits = text_field("이유", reason, 300, one_line=True, empty=True)
     with store.write() as db:
-        r = _one(db, who, tid)
+        r = _one(db, who, tid, write=True)
         if r["offered"] != who.member or r["state"] not in OPEN:
             raise Refused(f"W-{tid} 는 지금 나에게 맡겨진 일이 아닙니다.")
         old = {k: r[k] for k in ("owner", "offered", "offered_by")}
@@ -438,7 +476,7 @@ def comment(store: Store, who: Actor, tid: int, text: str, more: bool = False) -
     _person(who)
     text, hits = text_field("글", text, NOTE, empty=more)
     with store.write() as db:
-        _one(db, who, tid)
+        _one(db, who, tid, write=True)
         _say(db, who, tid, "more" if more else "progress", text or "사람이 보고 아직 덜 됐다고 함", hits)
 
 
@@ -450,11 +488,12 @@ def page(store: Store, who: Actor, tid: int) -> dict[str, Any]:
         mine = decisions._pairs(r["title"])
         near = [{"tid": x["id"], "title": x["title"], "state": STATE[x["state"]]} for x in _rows(db, who, "t.id<>? AND t.state IN ('todo','doing','blocked','proposed')", tid)
                 if decisions._like(mine, decisions._pairs(x["title"])) >= 0.6][:3] if r["state"] == "proposed" else []
-        texts = [dict(x) for x in db.execute("SELECT x.*, m.name AS by FROM task_texts x JOIN members m ON m.id=x.member WHERE x.task=? AND x.id<>? ORDER BY x.id DESC", (tid, r["text"]))]
+        texts = [dict(x) for x in db.execute("SELECT x.*, m.name AS by FROM task_texts x JOIN members m ON m.id=x.member JOIN tasks t ON t.id=x.task "
+                                         f"WHERE x.task=? AND x.id<>? AND {access.row(who, 't', 't.member', 'x.space')} ORDER BY x.id DESC", (tid, r["text"]))]
         reports = _reports(db, tid)
         return {**_full(r, now), "proof": next((x["proof"] for x in reports if x["id"] == r["claim_id"]), None), "body": r["body"], "source": r["source"], "masked": r["masked"], "priority_n": r["priority"], "owner_id": r["owner"] or 0, "offered_id": r["offered"] or 0, "mine": r["owner"] == who.member,
                 "for_me": r["offered"] == who.member and r["state"] in OPEN, "seen": version(db, tid), "reports": reports, "handovers": hands, "near": near, "texts": texts,
-                "leaks": bool(r["sensitive"] and any(not h.get("sensitive") for h in hands)), "mentions": knowledge.mentions(db, " ".join([r["title"], r["body"], r["project"]]))}
+                "leaks": bool(r["sensitive"] and any(not h.get("sensitive") for h in hands)), "mentions": knowledge.mentions(db, who, " ".join([r["title"], r["body"], r["project"]]))}
 
 
 def people(store: Store) -> list[dict[str, Any]]:
@@ -462,10 +501,8 @@ def people(store: Store) -> list[dict[str, Any]]:
         return [dict(r) for r in db.execute("SELECT id, name FROM members WHERE active=1 AND password IS NOT NULL ORDER BY name")]
 
 
-def projects(store: Store) -> list[str]:
-    with store.read() as db:
-        got = [r[0] for r in db.execute("SELECT name FROM spaces WHERE kind='project' UNION SELECT project FROM handovers WHERE status<>'withdrawn' UNION SELECT x.project FROM tasks t JOIN task_texts x ON x.id=t.text WHERE t.state<>'withdrawn'")]
-    return sorted({name_key(p): p for p in got if p}.values())
+def projects(store: Store, who: Actor) -> list[str]:
+    return access.names(store, who)
 
 
 OWNER = {"": "모두", "me": "나", "none": "담당자 없음"}
@@ -473,7 +510,7 @@ OWNER = {"": "모두", "me": "나", "none": "담당자 없음"}
 
 def _whose(owner: str, who: Actor) -> tuple[str, tuple[Any, ...]]:
     if owner == "none":
-        return " AND (t.owner IS NULL OR t.owner IN (SELECT id FROM members WHERE active=0))", ()
+        return " AND coalesce(owner_on,0)=0", ()
     m = who.member if owner == "me" else int(owner) if owner.isdigit() and len(owner) < 9 else None
     return (" AND t.owner=?", (m,)) if m else ("", ())
 
@@ -483,7 +520,7 @@ def board(store: Store, who: Actor, query: str = "", state: str = "open", owner:
     more, args = _whose(owner, who)
     now = today()
     with store.read() as db:
-        rows = _find(_rows(db, who, where + more, *args), query, project)
+        rows = _find(db, who, _rows(db, who, where + more, *args), query, project)
     if state in ("done", "dropped", "all"):
         rows.sort(key=lambda r: (r["ended"] or "", r["id"]), reverse=True)
     return {"total": len(rows), "items": [_full(r, now) for r in rows[offset:offset + 50]], "next": offset + 50 if offset + 50 < len(rows) else 0}
@@ -546,7 +583,7 @@ def memo_do(store: Store, who: Actor, mid: int, do: str) -> int | None:
         if do == "task":
             one = " ".join(r["text"].split())
             t, hits = _text(one[:TITLE], r["text"] if len(one) > TITLE or "\n" in r["text"] else "", "")
-            tid = _make(db, who, t, hits or r["masked"], "todo", "task_add", owner=who.member)
+            tid = _make(db, who, t, hits or r["masked"], None, "todo", "task_add", owner=who.member)
         db.execute("UPDATE memos SET text='', gone=1 WHERE id=?", (mid,))
         log(db, who, "memo_task" if tid else "memo_drop", "memo", mid)
         return tid
@@ -566,18 +603,18 @@ def home(store: Store, who: Actor) -> dict[str, Any]:
         near = [r for r in mine if group(r) < 4]
         count = lambda q, *a: db.execute(q, a).fetchone()[0]  # noqa: E731
         changed = [{"what": "바뀐 결정", "href": f"/d/{r['id']}", "text": r["topic"]} for r in db.execute(
-            "SELECT DISTINCT d.id, d.topic FROM decisions d JOIN changes c ON c.kind='decision' AND c.target=d.id AND c.action='replace' WHERE d.shared=1 AND d.gone=0 AND d.replaced_by IS NOT NULL AND c.ts>=? ORDER BY d.id DESC", (since,))]
+            "SELECT DISTINCT d.id, d.topic FROM decisions d JOIN changes c ON c.kind='decision' AND c.target=d.id AND c.action='replace' WHERE d.shared=1 AND d.gone=0 AND d.replaced_by IS NOT NULL AND c.ts>=? AND " + access.row(who, "d") + " ORDER BY d.id DESC", (since,))]
         changed += [{"what": "확정된 지식", "href": f"/k/{r['id']}", "text": r["topic"]} for r in db.execute(
-            "SELECT DISTINCT e.id, e.topic FROM entries e JOIN changes c ON c.kind='entry' AND c.target=e.id AND c.action='approve' WHERE e.confirmed IS NOT NULL AND c.ts>=? "
+            "SELECT DISTINCT e.id, e.topic FROM entries e JOIN changes c ON c.kind='entry' AND c.target=e.id AND c.action='approve' WHERE e.confirmed IS NOT NULL AND c.ts>=? AND " + access.row(who, "e") + " "
             "AND json_extract(c.after,'$.confirmed')=e.confirmed ORDER BY e.id DESC", (since,))]
         changed += [{"what": "끝난 할 일", "href": f"/w/{r['id']}", "text": r["title"]} for r in _rows(db, who, "t.state='done' AND t.ended>=?", since)]
         return {"day": f"{now.month}월 {now.day}일 {'월화수목금토일'[now.weekday()]}요일", "mine": [_full(r, now) for r in near[:10]], "rest": len(mine) - len(near[:10]),
                 "given": [_full(r, now) for r in _rows(db, who, _OPEN + " AND t.offered=?", who.member)],
                 "sent": [_full(r, now) for r in _rows(db, who, _OPEN + " AND t.offered_by=? AND t.offered<>?", who.member, who.member)],
-                "count": {"know": count("SELECT count(*) FROM entries WHERE proposed IS NOT NULL"), "task": count("SELECT count(*) FROM tasks WHERE state='proposed'"),
+                "count": {"know": count("SELECT count(*) FROM entries e WHERE proposed IS NOT NULL AND " + access.row(who, "e")), "task": len(_rows(db, who, "t.state='proposed'")),
                           "claim": sum(r["claim"] == "done" for r in mine), "stuck": sum(r["claim"] == "blocked" for r in mine),
                           "nobody": len(_rows(db, who, _OPEN + _whose("none", who)[0] + " AND t.offered IS NULL")),
-                          "why": count("SELECT count(*) FROM decisions d JOIN reasons w ON w.id=d.reason WHERE d.member=? AND d.kind='decision' AND d.gone=0 AND d.state<>'rejected' AND d.replaced_by IS NULL AND w.why_by='none'", who.member)},
+                          "why": count("SELECT count(*) FROM decisions d JOIN reasons w ON w.id=d.reason WHERE d.member=? AND d.kind='decision' AND d.gone=0 AND d.state<>'rejected' AND d.replaced_by IS NULL AND w.why_by='none' AND " + access.row(who, "d"), who.member)},
                 "changed": changed[:6], "changed_more": max(0, len(changed) - 6)}
 
 

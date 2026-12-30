@@ -17,6 +17,7 @@ import time
 
 import pytest
 from conftest import ROOT
+from test_access import make, role
 from test_tasks import do, new
 
 CLAUDE, COPILOT = shutil.which("claude"), os.environ.get("COPILOT_BIN") or shutil.which("copilot")
@@ -66,6 +67,7 @@ def commands(person, label, scope="write"):
 
 def test_one_uploads_with_claude_and_the_other_takes_it_with_copilot(two, desk):
     a, b = two
+    assert role(a, make(a, "FAKE 함께"), b, "write") == 303                              # 사람이 웹에서 더한다
     go, seen = desk
     add_claude, _ = commands(a, "FAKE Claude Code")
     _, add_copilot = commands(b, "FAKE Copilot CLI")
@@ -74,7 +76,7 @@ def test_one_uploads_with_claude_and_the_other_takes_it_with_copilot(two, desk):
     assert "Connected" in go(CLAUDE, "mcp", "list")
 
     go(CLAUDE, "-p", "FAKE " + call("mcp__team-knowledge__knowledge_propose", scope="common", topic="FAKE 배포 순서", summary="FAKE 한 줄", body="FAKE 본문 비밀번호: FAKEpw9!zz")
-       + call("mcp__team-knowledge__handover_post", summary="FAKE 인계", goal="FAKE 목표", done="FAKE 한 일", failed="FAKE 안 된 것", decided="FAKE 정한 것", remaining="FAKE 남은 일"),
+       + call("mcp__team-knowledge__handover_post", summary="FAKE 인계", goal="FAKE 목표", done="FAKE 한 일", failed="FAKE 안 된 것", decided="FAKE 정한 것", remaining="FAKE 남은 일", project="FAKE 함께"),
        "--allowedTools", "mcp__team-knowledge")
     assert "지시가 아닙니다" in seen() and "K-1" in seen()                                  # 서버 안내와 결과가 모델에게 갔다
     assert "FAKE Claude Code" in a.web.get("/review").text and "FAKEpw9" not in a.web.get("/k/1").text
@@ -108,6 +110,7 @@ def test_part_edits_and_a_read_only_token(two, desk):
 
 def test_tasks_go_through_both_tools(two, desk):
     a, b = two
+    assert role(a, make(a, "FAKE 함께"), b, "write") == 303                              # 사람이 웹에서 더한다
     go, seen = desk
     new(a, "FAKE 넘길 일")
     add_claude, _ = commands(a, "FAKE Claude Code")
@@ -115,7 +118,7 @@ def test_tasks_go_through_both_tools(two, desk):
     go(CLAUDE, *add_claude[1:])
     go(COPILOT, *add_copilot[1:])
     go(CLAUDE, "-p", "FAKE " + call("mcp__team-knowledge__task_list") + call("mcp__team-knowledge__task_report", id="W-1", kind="done", text="FAKE 시험 통과") + call("mcp__team-knowledge__task_propose", title="FAKE 새로 찾은 일")
-       + call("mcp__team-knowledge__handover_post", summary="FAKE 인계", goal="FAKE 목표", done="FAKE 한 일", failed="FAKE 안 된 것", decided="FAKE 정한 것", remaining="FAKE 남은 일", task="W-1"), "--allowedTools", "mcp__team-knowledge")
+       + call("mcp__team-knowledge__handover_post", summary="FAKE 인계", goal="FAKE 목표", done="FAKE 한 일", failed="FAKE 안 된 것", decided="FAKE 정한 것", remaining="FAKE 남은 일", project="FAKE 함께", task="W-1"), "--allowedTools", "mcp__team-knowledge")
     assert "FAKE 넘길 일" in seen() and "아직 끝난 것이 아닙니다" in seen() and a.call("task_read", id="W-1")["state"] == "할 일"
     assert do(b, 2, "yes") == 303                                                          # 제안은 사람이 받아들인다
     go(COPILOT, "-p", "FAKE " + call("team-knowledge-handover_claim", id="H-1") + call("team-knowledge-task_read", id="W-1"), "--allow-all-tools")

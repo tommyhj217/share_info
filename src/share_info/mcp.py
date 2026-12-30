@@ -12,7 +12,7 @@ import sys
 import uuid
 from typing import Any, Callable
 
-from . import __version__, brief, handover, knowledge
+from . import __version__, brief, handover, knowledge, team
 from .store import Project, Refused, cli_name, repo_root
 from .work import KINDS, Desk, files_of, task_id
 
@@ -87,6 +87,7 @@ class Server:
     def work_note(self, task: str, kind: str, text: str, files: list[str] | None = None) -> str:
         prj, tid = self.project(), task_id(task)
         Desk(prj).note(tid, kind, text, holder=self.holder, tool=self.tool, files=files)
+        team.go(prj)
         v = Desk(prj).view(tid)
         return f"적었습니다. {brief.line(v)[2:]}"
 

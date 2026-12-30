@@ -22,7 +22,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 10
+VERSION = 11
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -120,6 +120,69 @@ CREATE TRIGGER handovers_text BEFORE UPDATE OF project, summary, goal, done, fai
   WHEN NOT (NEW.gone=1 AND NEW.project||NEW.summary||NEW.goal||NEW.done||NEW.failed||NEW.decided||NEW.remaining='' AND NEW.member=OLD.member AND NEW.created=OLD.created)
   BEGIN SELECT RAISE(ABORT, 'append only'); END;
 CREATE TRIGGER handovers_gone BEFORE UPDATE ON handovers WHEN OLD.gone=1 BEGIN SELECT RAISE(ABORT, 'append only'); END;
+""", 11: """
+ALTER TABLE spaces ADD COLUMN open INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE spaces ADD COLUMN created TEXT NOT NULL DEFAULT '';
+ALTER TABLE spaces ADD COLUMN summary INTEGER NOT NULL DEFAULT 0;
+UPDATE spaces SET open=1 WHERE kind='project';
+CREATE TABLE access(space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, role TEXT NOT NULL CHECK(role IN ('read','write','manage','none')),
+  by INTEGER REFERENCES members, changed TEXT NOT NULL, PRIMARY KEY(space, member));
+CREATE VIEW reach AS SELECT s.id AS space, m.id AS member, coalesce(a.role,'write') AS role, (s.kind<>'project' OR a.role IS NOT NULL) AS added
+  FROM spaces s CROSS JOIN members m LEFT JOIN access a ON a.space=s.id AND a.member=m.id
+  WHERE m.active=1 AND (s.kind<>'project' OR a.role<>'none' OR a.role IS NULL AND s.open=1);
+ALTER TABLE tokens ADD COLUMN limited INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE token_spaces(token INTEGER NOT NULL REFERENCES tokens, space INTEGER NOT NULL REFERENCES spaces, PRIMARY KEY(token, space));
+ALTER TABLE entries ADD COLUMN members_only INTEGER NOT NULL DEFAULT 1;
+UPDATE entries SET members_only=0;
+ALTER TABLE records ADD COLUMN members_only INTEGER NOT NULL DEFAULT 1;
+UPDATE records SET members_only=0;
+ALTER TABLE decisions ADD COLUMN members_only INTEGER NOT NULL DEFAULT 1;
+UPDATE decisions SET members_only=0;
+ALTER TABLE imports ADD COLUMN space INTEGER REFERENCES spaces;
+ALTER TABLE imports ADD COLUMN members_only INTEGER NOT NULL DEFAULT 1;
+UPDATE imports SET members_only=0, space=(SELECT e.space FROM revisions r JOIN entries e ON e.id=r.entry WHERE r.import=imports.id LIMIT 1);
+ALTER TABLE handovers ADD COLUMN space INTEGER REFERENCES spaces;
+ALTER TABLE handovers ADD COLUMN members_only INTEGER NOT NULL DEFAULT 1;
+UPDATE handovers SET members_only=0, space=(SELECT s.id FROM spaces s WHERE s.kind='project' AND s.name_key=key_of(handovers.project)) WHERE gone=0;
+ALTER TABLE task_texts ADD COLUMN space INTEGER REFERENCES spaces;
+UPDATE task_texts SET space=(SELECT s.id FROM spaces s WHERE s.kind='project' AND s.name_key=key_of(task_texts.project));
+ALTER TABLE tasks ADD COLUMN members_only INTEGER NOT NULL DEFAULT 1;
+UPDATE tasks SET members_only=0;
+CREATE TABLE works(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, title TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'doing' CHECK(state IN ('doing','done','stopped')),
+  claimed INTEGER REFERENCES notes, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL, app TEXT NOT NULL, created TEXT NOT NULL, last TEXT NOT NULL, masked INTEGER NOT NULL,
+  holder INTEGER REFERENCES members, holder_ai TEXT NOT NULL DEFAULT '', held TEXT, gone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX works_space ON works(space, state);
+CREATE TABLE notes(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, work INTEGER REFERENCES works, kind TEXT NOT NULL CHECK(kind IN ('progress','next','blocked','check','done')),
+  text TEXT NOT NULL, why TEXT NOT NULL, basis TEXT NOT NULL, files TEXT NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('person','claimed','ai')), member INTEGER NOT NULL REFERENCES members,
+  via TEXT NOT NULL CHECK(via IN ('mcp','web')), client TEXT NOT NULL, app TEXT NOT NULL, at TEXT NOT NULL, created TEXT NOT NULL, masked INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','confirmed','rejected')), closed_by INTEGER REFERENCES notes, replaced_by INTEGER REFERENCES notes, gone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX notes_space ON notes(space, work);
+CREATE TRIGGER notes_text BEFORE UPDATE OF space, work, kind, text, why, basis, files, member, via, client, app, at, created ON notes
+  WHEN NOT (NEW.gone=1 AND NEW.text||NEW.why||NEW.basis='' AND NEW.files='[]' AND NEW.member=OLD.member AND NEW.created=OLD.created AND NEW.space=OLD.space AND NEW.work IS OLD.work)
+  BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER notes_gone BEFORE UPDATE ON notes WHEN OLD.gone=1 AND OLD.text='' BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER notes_stay BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER works_text BEFORE UPDATE OF space, title, goal, member, client, app, created ON works BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER works_stay BEFORE DELETE ON works BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TABLE proofs(id INTEGER PRIMARY KEY, work INTEGER NOT NULL REFERENCES works, space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL,
+  at TEXT NOT NULL, created TEXT NOT NULL, commit_id TEXT NOT NULL, dirty INTEGER, items TEXT NOT NULL, cautions TEXT NOT NULL);
+CREATE TRIGGER proofs_keep BEFORE UPDATE ON proofs BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER proofs_stay BEFORE DELETE ON proofs BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TABLE sends(member INTEGER NOT NULL REFERENCES members, key TEXT NOT NULL, hash TEXT NOT NULL, result TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(member, key));
+ALTER TABLE decisions ADD COLUMN work INTEGER REFERENCES works;
+ALTER TABLE decisions ADD COLUMN basis TEXT NOT NULL DEFAULT '';
+ALTER TABLE decisions ADD COLUMN client TEXT NOT NULL DEFAULT '';
+ALTER TABLE decisions ADD COLUMN app TEXT NOT NULL DEFAULT '';
+ALTER TABLE decisions ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reasons ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE handovers ADD COLUMN app TEXT NOT NULL DEFAULT '';
+ALTER TABLE changes ADD COLUMN app TEXT NOT NULL DEFAULT '';
+CREATE VIEW wrote AS SELECT space, member, created FROM records WHERE shared=1 UNION ALL SELECT space, member, created FROM decisions WHERE shared=1
+  UNION ALL SELECT e.space, r.member, r.created FROM revisions r JOIN entries e ON e.id=r.entry UNION ALL SELECT space, member, created FROM handovers WHERE space IS NOT NULL
+  UNION ALL SELECT space, member, created FROM task_texts WHERE space IS NOT NULL;
+INSERT INTO access(space, member, role, by, changed) SELECT space, member, 'manage', NULL, created FROM (SELECT w.space, w.member, min(w.created) AS created
+  FROM (SELECT * FROM wrote UNION ALL SELECT space, member, created FROM repos UNION ALL SELECT space, member, created FROM records) w
+  JOIN spaces s ON s.id=w.space AND s.kind='project' JOIN members m ON m.id=w.member AND m.active=1 GROUP BY w.space);
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
@@ -130,7 +193,7 @@ TRIGGERS = {
                       "BEGIN SELECT RAISE(ABORT, 'append only'); END",
     "handovers_stay": "CREATE TRIGGER handovers_stay BEFORE DELETE ON handovers BEGIN SELECT RAISE(ABORT, 'append only'); END",
 }
-TABLES = {"entry": "entries", "handover": "handovers", "decision": "decisions", "record": "records", "task": "tasks", "report": "reports"}         # 되돌릴 수 있는 것
+TABLES = {"entry": "entries", "handover": "handovers", "decision": "decisions", "record": "records", "task": "tasks", "report": "reports", "note": "notes", "work": "works"}         # 되돌릴 수 있는 것
 
 
 class Refused(Exception):
@@ -143,6 +206,9 @@ class Actor:
     via: str                 # mcp · web · server
     client: str = ""         # 토큰 이름. 웹이면 빈 글
     read_only: bool = False  # 읽기 전용 토큰
+    token: int = 0           # 볼 프로젝트를 정해 둔 토큰이면 그 번호
+    app: str = ""            # 요청이 스스로 밝힌 AI 프로그램의 이름과 판. 표시에만 쓰고 권한에는 쓰지 않는다
+    key: str = ""            # 이 보내기의 번호. 다시 와도 한 번만 저장하려고 쓴다
 
     @property
     def person(self) -> bool:
@@ -222,6 +288,7 @@ class Store:
         db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA secure_delete=ON")
+        db.create_function("key_of", 1, name_key, deterministic=True)
         return db
 
     @contextmanager
@@ -250,8 +317,8 @@ def log(db: sqlite3.Connection, who: Actor, action: str, kind: str, target: int,
         note: str = "", undo_of: int | None = None) -> int:
     def dump(d: dict[str, Any] | None) -> str | None:
         return None if d is None else json.dumps(d, ensure_ascii=False, sort_keys=True)
-    cur = db.execute("INSERT INTO changes(ts,member,via,client,action,kind,target,before,after,note,undo_of) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                     (stamp(), who.member, who.via, who.client, action, kind, target, dump(before), dump(after), note, undo_of))
+    cur = db.execute("INSERT INTO changes(ts,member,via,client,action,kind,target,before,after,note,undo_of,app) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (stamp(), who.member, who.via, who.client, action, kind, target, dump(before), dump(after), note, undo_of, who.app))
     assert cur.lastrowid
     return cur.lastrowid
 
@@ -302,12 +369,13 @@ def undo(store: Store, who: Actor, seq: int) -> int:
     """변경 하나를 되돌린다. 그 뒤에 또 바뀌었으면 나중 것부터 되돌리게 한다."""
     if not who.person:
         raise Refused("되돌리기는 사람이 웹 화면에서만 할 수 있습니다.")
+    from . import access
     with store.write() as db:
         c = db.execute("SELECT * FROM changes WHERE seq=?", (seq,)).fetchone()
         if not c:
             raise Refused(f"변경 {seq}번이 없습니다.")
-        from .decisions import may_undo, visible
-        if not visible(db, who.member, c["kind"], c["target"]):
+        from .decisions import may_undo
+        if not db.execute(f"SELECT 1 FROM changes c WHERE c.seq=? AND {shown(who)}", (seq,)).fetchone():
             raise Refused(f"변경 {seq}번이 없습니다.")
         if c["after"] is None:
             raise Refused("사람과 토큰에 관한 기록은 여기서 되돌리지 않습니다. 새로 만들거나 서버에서 다시 켜세요.")
@@ -318,7 +386,11 @@ def undo(store: Store, who: Actor, seq: int) -> int:
             raise Refused(f"그 뒤에 또 바뀌었거나 이미 되돌린 변경입니다. 가장 나중 변경은 {last}번입니다.")
         if with_handover(c):
             raise Refused(f"인계를 가져가면서 함께 바뀐 담당자입니다. {c['note'].split()[0]} 의 '인계 가져감' 을 되돌리면 함께 돌아갑니다. 담당자만 바꾸려면 할 일 화면에서 바꿔 주세요.")
+        for space in spaces_of(db, c["kind"], c["target"]):
+            access.need(db, who, space)
         got = undo_in(db, who, c)
+        for space in spaces_of(db, c["kind"], c["target"]):     # 되돌리면 다른 프로젝트로 옮겨 가는 글이면 거기에도 쓸 수 있어야 한다
+            access.need(db, who, space)
         if c["kind"] == "handover":
             pair = db.execute("SELECT * FROM changes WHERE seq=?", (seq + 1,)).fetchone()
             if pair and with_handover(pair) and pair["note"].split()[0] == f"H-{c['target']}" and can_undo(db, pair):       # 그새 담당자를 또 바꿨으면 그대로 둔다
@@ -326,15 +398,37 @@ def undo(store: Store, who: Actor, seq: int) -> int:
         return got
 
 
+def shown(who: Actor) -> str:
+    """변경 기록 한 줄(c)을 이 사람에게 보여도 되나. 가리키는 것이 보일 때만이다. 모르는 종류는 보이지 않는다."""
+    from .access import can, row
+    m = int(who.member or 0)
+    task = f"SELECT t.id FROM tasks t JOIN task_texts x ON x.id=t.text WHERE {row(who, 't', 't.member', 'x.space')}"
+    at = lambda table, more="1=1", own="": f"EXISTS(SELECT 1 FROM {table} o WHERE o.id=c.target AND {row(who, 'o', own)} AND ({more}))"  # noqa: E731
+    mine = f"o.member={m} OR o.shared=1 AND o.gone=0"
+    return ("(CASE c.kind "
+            f"WHEN 'entry' THEN {at('entries')} WHEN 'decision' THEN {at('decisions', mine)} WHEN 'record' THEN {at('records', mine)} WHEN 'import' THEN {at('imports')} "
+            f"WHEN 'handover' THEN {at('handovers', own='o.member')} WHEN 'task' THEN c.target IN ({task}) WHEN 'report' THEN EXISTS(SELECT 1 FROM reports o WHERE o.id=c.target AND o.task IN ({task})) "
+            f"WHEN 'note' THEN EXISTS(SELECT 1 FROM notes o WHERE o.id=c.target AND {can(who, 'o.space', '1')}) WHEN 'work' THEN EXISTS(SELECT 1 FROM works o WHERE o.id=c.target AND {can(who, 'o.space', '1')}) "
+            f"WHEN 'project' THEN {can(who, 'c.target')} WHEN 'memo' THEN c.member={m} WHEN 'member' THEN 1 WHEN 'token' THEN 1 "
+            f"WHEN 'server' THEN c.action NOT IN ('auto_share','repo_add','field_set') OR c.member={m} ELSE 0 END)")
+
+
+def spaces_of(db: sqlite3.Connection, kind: str, target: int) -> list[int]:
+    """그 기록이 든 공간. 프로젝트가 없으면 빈 목록."""
+    if kind in ("task", "report"):
+        tid = "?" if kind == "task" else "(SELECT task FROM reports WHERE id=?)"
+        r = db.execute(f"SELECT x.space FROM tasks t JOIN task_texts x ON x.id=t.text WHERE t.id={tid}", (target,)).fetchone()
+    else:
+        r = db.execute(f"SELECT space FROM {TABLES[kind]} WHERE id=?", (target,)).fetchone()
+    return [r["space"]] if r and r["space"] else []
+
+
 def changes(store: Store, who: Actor, kind: str = "", target: int = 0, before: int = 0, limit: int = 50) -> list[dict[str, Any]]:
-    """남이 공유하지 않은 결정과 요약, 남의 메모에 관한 줄은 빼고 준다."""
+    """볼 수 없는 프로젝트의 것, 남이 공유하지 않은 결정과 요약, 남의 메모에 관한 줄은 빼고 준다."""
     from .decisions import may_undo
     with store.read() as db:
         rows = db.execute(
             "SELECT c.*, m.name AS who, u.seq AS undone FROM changes c LEFT JOIN members m ON m.id=c.member LEFT JOIN changes u ON u.undo_of=c.seq "
             "WHERE (?='' OR c.kind=? AND c.target=?) AND (?=0 OR c.seq<?) "
-            "AND (c.kind<>'decision' OR EXISTS(SELECT 1 FROM decisions d WHERE d.id=c.target AND (d.member=? OR d.shared=1 AND d.gone=0))) "
-            "AND (c.kind<>'record' OR EXISTS(SELECT 1 FROM records r WHERE r.id=c.target AND (r.member=? OR r.shared=1 AND r.gone=0))) "
-            "AND (c.kind<>'memo' OR c.member=?) AND (c.action NOT IN ('auto_share','repo_add') OR c.member=?) GROUP BY c.seq ORDER BY c.seq DESC LIMIT ?",
-            (kind, kind, target, before, before, who.member, who.member, who.member, who.member, limit)).fetchall()
+            f"AND {shown(who)} GROUP BY c.seq ORDER BY c.seq DESC LIMIT ?", (kind, kind, target, before, before, limit)).fetchall()
         return [{**dict(r), "can_undo": can_undo(db, r) and may_undo(db, who, r) and not with_handover(r)} for r in rows]

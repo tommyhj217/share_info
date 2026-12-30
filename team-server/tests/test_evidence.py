@@ -72,7 +72,7 @@ def test_only_my_agents_done_report(two):
     progress = int(a.call("task_report", id=f"W-{tid}", kind="progress", text="FAKE 하는 중")["report"][2:])
     for pc, r in ((pb, rid), (pa, progress), (pa, 999)):
         assert "보고가 없습니다" in send(pc, r, RUN, status=409)["error"]
-    assert "등록하지 않은" in send(pa, rid, RUN, status=409, project="f" * 64)["error"]
+    assert "등록하지 않았거나 볼 수 없는" in send(pa, rid, RUN, status=409, project="f" * 64)["error"]
     for bad in ({"items": [{**RUN, "result": "great"}]}, {"items": [{**RUN, "output": "x"}]}, {"items": [RUN] * 21}, {"commit": "not-a-commit"}):
         assert pa.req("POST", "/api/evidence", json={"project": pa.key, "report": rid, "at": "x", **bad}).status_code == 400
     assert "checks" not in str(a.call("task_read", id=f"W-{tid}"))

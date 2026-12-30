@@ -22,7 +22,7 @@ def fit(a, tmp_path, *pages):
     for name, path, word in pages:
         page = a.web.get(path)
         assert page.status_code == 200 and word in page.text, path
-        for wide in (390, 1100):
+        for wide in (390, 1100) if CHROME else ():
             f = tmp_path / f"{name}-{wide}.html"
             f.write_text(f'<!doctype html><meta charset="utf-8"><body style="margin:0"><iframe style="border:0;width:{wide}px;height:1400px" srcdoc="{html.escape(page.text.replace('<details>', '<details open>'))}"></iframe><pre></pre>'
                          "<script>onload=()=>{const d=document.querySelector('iframe').contentDocument.documentElement;document.querySelector('pre').textContent=JSON.stringify([d.scrollWidth,d.clientWidth])}</script>", encoding="utf-8")
@@ -32,9 +32,11 @@ def fit(a, tmp_path, *pages):
             assert got[0] <= got[1] == wide, (name, got)
             if os.environ.get("TK_SHOTS"):
                 subprocess.run([*chrome, f"--screenshot={out / f'{name}-{wide}.png'}", f.as_uri()], capture_output=True, timeout=60)
+    if not CHROME:
+        pytest.skip("화면은 열어 봤고, 폭은 크롬이 있어야 잰다")
 
 
-@pytest.mark.skipif(not CHROME, reason="크롬이 필요")
+@pytest.mark.together
 def test_decision_pages_fit(team, tmp_path):
     _, a, b = team
     pa, pb = Pc(a), Pc(b)
@@ -71,7 +73,19 @@ def fill(a, b):
     return ("today", "/", "FAKE"), ("review", "/review", "FAKE"), ("usage", "/usage", "AI 사용량"), ("tasks", "/w", "FAKE"), ("task", "/w/1", "FAKE"), ("proposal", "/w/7", "FAKE"), ("month", "/w/month", "FAKE"), ("handover", "/h/2", "완전히 지우기")
 
 
-@pytest.mark.skipif(not CHROME, reason="크롬이 필요")
+@pytest.mark.together
 @pytest.mark.parametrize("part", [0, 1, 2, 3])
 def test_task_pages_fit(two, tmp_path, part):
     fit(two[0], tmp_path, *fill(*two)[part * 2:part * 2 + 2])
+
+
+@pytest.mark.together
+def test_work_pages_fit(two, tmp_path):
+    a, b = two
+    a.post("/p", name=f"FAKE {LONG}"[:40])
+    c = a.call("work_open", project="P-1", title=f"FAKE {LONG}"[:120], goal=LONG)["id"]
+    a.call("record_save", project="P-1", work=c, items=[{"kind": k, "text": f"FAKE {k} {LONG}", "why": LONG, "basis": LONG, "files": [f"src/{LONG}.py"]} for k in ("progress", "next", "blocked", "check", "done", "decision", "tried")])
+    b.call("record_save", project="P-1", work=c, items=[{"kind": "next", "text": "FAKE 남은 일"}])
+    a.post("/d/1/do", do="confirmed")
+    a.post("/n/1/do", do="rejected")
+    fit(a, tmp_path, ("projects", "/p", "FAKE"), ("project", "/p/1", "공통 작업"), ("work", f"/c/{c[2:]}", "확정된 결정"), ("waiting", "/review", "다 했다고 한 공통 작업"))

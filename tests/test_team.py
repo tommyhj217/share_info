@@ -843,3 +843,14 @@ def test_hook_command_has_no_quotes_on_windows(monkeypatch):
         monkeypatch.setattr(sys, "platform", "linux")
         with pytest.raises(Refused, match="띄어쓰기"):
             install._plain("C:/Program Files/Python/python.exe")
+
+
+def test_losing_the_project_wipes_what_was_received(on, srv, monkeypatch):
+    """구성원에서 빠지면 전에 받아 둔 팀의 결정도 더 보여 주지 않는다. 서버가 잠깐 안 되는 것이면 그대로 둔다."""
+    srv.items = [{"id": "D-1", "topic": "FAKE", "decision": "[말한 것] FAKE", "why": "", "state": "확인 전", "files": ["a.py"], "by": "FAKE", "decided": "2026-01-01"}]
+    team.sync()
+    was = srv.reply
+    for code, out, left in ((503, {"error": "FAKE 잠깐", "later": True}, 1), (409, {"error": "등록하지 않은 프로젝트입니다."}, 0)):
+        monkeypatch.setattr(srv, "reply", lambda path, body, code=code, out=out: (code, out) if path.startswith("/api/decisions") else was(path, body))
+        said = team.sync()
+        assert on.one("SELECT count(*) FROM team")[0] == left and ("받아 둔 것을 지웠습니다" in said) is not bool(left)

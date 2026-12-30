@@ -8,6 +8,8 @@ import pytest
 from test_decisions import nowhere
 from test_tasks import do as act, new
 
+pytestmark = pytest.mark.together
+
 WORD = "FAKE지울글자"
 
 
@@ -16,7 +18,7 @@ def wipe(p, hid=1):
 
 
 def full(p, **kw):
-    return p.hand(f"{WORD} 요약", project=f"{WORD} 과제", **{k: f"{WORD} {k}" for k in ("goal", "done", "failed", "decided", "remaining")}, **kw)
+    return p.hand(f"{WORD} 요약", project="FAKE 과제", **{k: f"{WORD} {k}" for k in ("goal", "done", "failed", "decided", "remaining")}, **kw)
 
 
 def test_only_the_writer_erases_and_the_text_is_gone(server, two):

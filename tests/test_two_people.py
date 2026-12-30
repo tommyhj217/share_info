@@ -27,8 +27,10 @@ pytestmark = pytest.mark.skipif(not os.environ.get("TEAM_SERVER"), reason="TEAM_
 
 
 class Server:
-    def __init__(self):
-        cmd = json.loads(os.environ.get("TEAM_SERVER_CMD") or "null") or ["uv", "run", "--frozen", "python", "tests/serve.py"]
+    def __init__(self, how=""):
+        """how="off" 면 대화 요약을 켜지 않은 처음 상태."""
+        cmd = json.loads(os.environ.get("TEAM_SERVER_CMD") or "null")
+        cmd = [*cmd[:-1], f"{cmd[-1]} {how}"] if cmd else ["uv", "run", "--frozen", "python", "tests/serve.py", *filter(None, [how])]
         clean = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
         self.p = subprocess.Popen(cmd, cwd=ROOT / "team-server", env=clean, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         d = json.loads(self.p.stdout.readline())
@@ -134,7 +136,17 @@ def pair(server, tmp_path, request):
     project = re.sub(r"\W", "-", request.node.name)[:30]
     origin = make_repo(tmp_path / "origin")
     first, server.links = server.links, ["", ""]               # 처음 한 번만 초대 링크로 들어온다
-    yield [Person(server, x, n, tmp_path, origin, project) for x, n in zip(first, ("FAKE-A", "FAKE-B"))]
+    a = Person(server, first[0], "FAKE-A", tmp_path, origin, project)
+    invite(a, "FAKE-B")                                        # 새 프로젝트는 만든 사람만 본다. 사람이 웹에서 더해야 다음 사람이 잇는다
+    yield [a, Person(server, first[1], "FAKE-B", tmp_path, origin, project)]
+
+
+def invite(boss, name, role="write"):
+    """가장 나중에 만든 프로젝트에 이 사람을 더한다."""
+    pid = max(map(int, re.findall(r'href="/p/(\d+)"', boss.web("/p"))))
+    member = re.search(rf'<b>{name}</b>.*?name="member" value="(\d+)"', boss.web(f"/p/{pid}"), re.S)[1]
+    boss.post(f"/p/{pid}/do", do="role", member=member, role=role)
+    return pid
 
 
 def pick(page):
@@ -172,8 +184,17 @@ def test_one_finds_why_the_other_decided(server, pair):
     assert "SQLite" not in b.cli("decisions")
 
 
+def old_way(who):
+    """전의 판으로 켜 둔 프로젝트: 적은 것이 공통 기록으로 바로 가지 않고, 끝난 세션의 요약에서 모여 공유해야 보인다. 공통 기록의 길은 test_shared_work.py 가 본다."""
+    f = who.project().folder / "project.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["team"].pop("works")
+    f.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+
 def test_a_failure_one_shared_is_seen_by_the_other_who_opens_the_file(server, pair):
     a, b = pair
+    old_way(a)
     a.hook("SessionStart", source="startup")
     a.hook("UserPromptSubmit", prompt="합계를 고쳐 줘")
     a.edit("app.py")

@@ -1,4 +1,4 @@
-"""사람이 쓰는 웹 화면. 승인 · 거절 · 되돌리기 · 민감 표시 · 문서 가져오기 · 토큰 만들기는 여기에만 있다.
+"""사람이 쓰는 웹 화면. 승인 · 거절 · 되돌리기 · 민감 표시 · 문서 가져오기 · 토큰 만들기 · 프로젝트 구성원은 여기에만 있다.
 
 로그인은 비밀번호로 만든 세션 쿠키만 본다. Authorization 머리말(MCP 토큰)은 읽지 않는다.
 글은 모두 글자 그대로 보여 준다(자동 이스케이프, 마크다운·HTML 해석 없음).
@@ -22,7 +22,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import api, azure, decisions, handover, importer, knowledge, members, store as st, tasks, usage
+from . import access, api, azure, decisions, handover, importer, knowledge, members, store as st, tasks, usage, works
 from .backup import KST, Daily
 from .store import Actor, Refused, Store
 
@@ -33,11 +33,14 @@ ACTIONS = {"propose": "제안 올림", "approve": "승인", "reject": "거절", 
            "collect": "자동으로 모음", "share": "팀에 공유", "unshare": "공유 거둠", "discard": "글을 지움", "confirm": "결정을 확정", "wrong": "틀린 결정으로 표시", "reopen": "확인 전으로 돌림",
            "why": "이유를 적음", "revise": "내 말로 바꿈", "why_said": "내 말로 이유를 더함", "lift": "팀 지식으로 올림", "replace": "결정이 바뀜", "pair_same": "같은 결정으로 묶음", "pair_different": "다른 결정으로 둠", "auto_share": "자동 공유 바꿈", "repo_add": "프로젝트 등록", "field_set": "분야 정함",
            "task_propose": "할 일 제안", "task_add": "할 일 만듦", "task_edit": "할 일 고침", "task_accept": "제안을 받아들임", "task_refuse": "제안을 받지 않음", "task_state": "상태 바꿈", "assign": "담당자 바꿈", "offer": "맡김",
-           "accept": "맡은 일을 받음", "give_back": "맡은 일을 돌려줌", "take": "담당자가 바뀜", "report": "보고", "evidence": "확인 결과를 붙임", "link": "할 일과 이음", "memo_add": "메모 적음", "memo_drop": "메모 지움", "memo_task": "메모를 할 일로 옮김"}
+           "accept": "맡은 일을 받음", "give_back": "맡은 일을 돌려줌", "take": "담당자가 바뀜", "report": "보고", "evidence": "확인 결과를 붙임", "link": "할 일과 이음", "memo_add": "메모 적음", "memo_drop": "메모 지움", "memo_task": "메모를 할 일로 옮김",
+           "project_add": "프로젝트 만듦", "project_name": "프로젝트 이름 바꿈", "project_shut": "구성원만 보게 닫음", "member_role": "구성원 권한 바꿈", "member_remove": "구성원에서 제거", "summary_on": "대화 요약 켬", "summary_off": "대화 요약 끔",
+           "note": "기록 적음", "note_change": "기록을 바꿈", "note_close": "끝냈다고 함", "note_ok": "맞다고 확인", "note_no": "틀렸다고 표시", "said": "사람이 친 글과 맞춰 봄", "work_new": "공통 작업 시작", "work_take": "작업을 맡음",
+           "work_state": "작업의 상태 바꿈", "proof": "돌린 확인을 붙임"}
 MultiPartParser.spool_max_size = importer.MOST_BYTES * 2       # 받은 파일이 가리기 전에 임시 파일로 디스크에 닿지 않게 메모리에만 둔다
 env = Environment(loader=FileSystemLoader(Path(__file__).with_name("templates")), autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True)
 env.filters["when"] = lambda s: datetime.fromisoformat(s).astimezone(KST).strftime("%Y-%m-%d %H:%M") if s else ""
-env.globals.update(ACTIONS=ACTIONS, FIELDS=handover.FIELDS, STATUS=handover.STATUS, SCOPES=members.SCOPES, leftovers=importer.leftovers, CLIENT=importer.CLIENT, TASK=tasks.STATE, PRIORITY=tasks.PRIORITY)
+env.globals.update(ACTIONS=ACTIONS, FIELDS=handover.FIELDS, STATUS=handover.STATUS, SCOPES=members.SCOPES, leftovers=importer.leftovers, CLIENT=importer.CLIENT, TASK=tasks.STATE, PRIORITY=tasks.PRIORITY, ROLES=access.ROLES)
 
 
 def _text(r: dict[str, Any]) -> list[str]:
@@ -144,13 +147,13 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     # ---- 오늘과 확인할 것
     def home(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         return show("today.html", me, t=tasks.home(store, web(me)), hands=handover.listing(store, web(me)), memos=tasks.memos(store, web(me)), count=decisions.waiting(store, web(me)),
-                    problem=azure.problem() or api.alone_only(store, base_url) or usage.reached(store), used=usage.today(store), most=usage.limit())
+                    problem=api.alone_only(store, base_url) or (azure.problem() or usage.reached(store) if api.summaries() else ""), used=usage.today(store), most=usage.limit())
 
     def ai(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         return show("usage.html", me, u=usage.page(store, web(me)))
 
     def review(req: Request, me: members.Session, form: dict[str, str]) -> Response:
-        return show("review.html", me, items=knowledge.waiting(store), tasks=tasks.waiting(store, web(me)), handovers=handover.listing(store, web(me))["items"], alerts=handover.alerts(store), count=decisions.waiting(store, web(me)))
+        return show("review.html", me, works=works.waiting(store, web(me)), items=knowledge.waiting(store, web(me)), tasks=tasks.waiting(store, web(me)), handovers=handover.listing(store, web(me))["items"], alerts=handover.alerts(store, web(me)), count=decisions.waiting(store, web(me)))
 
     def memo(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         if "id" not in req.path_params:
@@ -170,7 +173,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
             return RedirectResponse("/w", 303)
         ask = {k: req.query_params.get(k, "")[:300] for k in ("q", "state", "owner", "project")}
         got = tasks.board(store, web(me), ask["q"], ask["state"] or "open", ask["owner"], ask["project"], _off(req))
-        return show("tasks.html", me, ask=ask, got=got, people=tasks.people(store), projects=tasks.projects(store))
+        return show("tasks.html", me, ask=ask, got=got, people=tasks.people(store), projects=tasks.projects(store, web(me)))
 
     def w_month(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         owner = req.query_params.get("owner", "")[:20]
@@ -178,7 +181,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
 
     def w_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         tid = req.path_params["id"]
-        return show("task.html", me, t=tasks.page(store, web(me), tid), people=tasks.people(store), projects=tasks.projects(store), log=st.changes(store, web(me), "task", tid))
+        return show("task.html", me, t=tasks.page(store, web(me), tid), people=tasks.people(store), projects=tasks.projects(store, web(me)), log=st.changes(store, web(me), "task", tid))
 
     def w_do(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         tid, do, who, seen = req.path_params["id"], form.get("do", ""), web(me), _num(form, "seen")
@@ -286,11 +289,11 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
 
     # ---- 인계
     def h_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
-        return show("handovers.html", me, items=handover.listing(store, web(me), "all", limit=50)["items"], alerts=handover.alerts(store))
+        return show("handovers.html", me, items=handover.listing(store, web(me), "all", limit=50)["items"], alerts=handover.alerts(store, web(me)))
 
     def h_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         hid = req.path_params["id"]
-        return show("handover.html", me, h=handover.read(store, web(me), hid), own=handover.owned(store, web(me), hid), hid=hid, mentions=handover.alerts(store).get(hid, []), log=st.changes(store, web(me), "handover", hid))
+        return show("handover.html", me, h=handover.read(store, web(me), hid), own=handover.owned(store, web(me), hid), hid=hid, mentions=handover.alerts(store, web(me)).get(hid, []), log=st.changes(store, web(me), "handover", hid))
 
     def h_mark(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         hid = req.path_params["id"]
@@ -309,7 +312,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     # ---- 문서 가져오기
     def bring(req: Request, me: members.Session, form: dict[str, str]) -> Response:
         if req.method == "GET":
-            return show("import.html", me, past=importer.past(store))
+            return show("import.html", me, past=importer.past(store, web(me)))
         key, plan = importer.preview(store, web(me), form.get("scope", ""), form.get("name", ""), req.state.files)
         return show("preview.html", me, key=key, plan=plan, GO=importer.GO)
 
@@ -322,7 +325,50 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
         if req.method == "POST":
             done, left = importer.undo(store, web(me), req.path_params["id"])
             said = f"{done}건을 되돌렸습니다." + (f" 이미 처리했거나 그 뒤에 바뀐 {left}건은 그대로 두었습니다. 필요하면 글마다 되돌려 주세요." if left else "")
-        return show("imported.html", me, i=importer.one(store, req.path_params["id"]), said=said)
+        return show("imported.html", me, i=importer.one(store, web(me), req.path_params["id"]), said=said)
+
+    # ---- 프로젝트와 구성원
+    def p_list(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        if req.method == "POST":
+            return RedirectResponse(f"/p/{access.add(store, web(me), form.get('name', ''))}", 303)
+        q = req.query_params.get("q", "")[:300]
+        return show("projects.html", me, q=q, items=access.listing(store, web(me), q))
+
+    def p_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        pid = req.path_params["id"]
+        return show("project.html", me, p=access.page(store, web(me), pid), summaries=api.summaries(), works=works.listing(store, web(me), pid), log=st.changes(store, web(me), "project", pid))
+
+    def p_do(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        pid, do = req.path_params["id"], form.get("do", "")
+        if do == "role":
+            access.set_role(store, web(me), pid, _num(form, "member"), form.get("role", ""))
+        elif do == "shut":
+            access.shut(store, web(me), pid)
+        elif do in ("summary_on", "summary_off"):
+            access.set_summary(store, web(me), pid, do == "summary_on")
+        elif do == "name":
+            access.rename(store, web(me), pid, form.get("name", ""))
+        else:
+            raise Refused("무엇을 할지 알 수 없습니다.")
+        return RedirectResponse(f"/p/{pid}", 303)
+
+    # ---- 공통 작업과 기록
+    def c_page(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        cid = req.path_params["id"]
+        return show("work.html", me, w=works.page(store, web(me), cid), log=st.changes(store, web(me), "work", cid))
+
+    def c_do(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        cid, do = req.path_params["id"], form.get("do", "")
+        if do == "say":
+            works.write(store, web(me), cid, form.get("kind", ""), form.get("text", ""), form.get("why", ""))
+        else:
+            works.set_state(store, web(me), cid, do)
+        return RedirectResponse(f"/c/{cid}", 303)
+
+    def n_do(req: Request, me: members.Session, form: dict[str, str]) -> Response:
+        rid, do = req.path_params["id"], form.get("do", "")
+        cid = works.erase(store, web(me), rid) if do == "discard" else works.judge(store, web(me), rid, do)
+        return RedirectResponse(f"/c/{cid}" if cid else "/p", 303)
 
     # ---- 변경 기록 · 내 연결
     def changes(req: Request, me: members.Session, form: dict[str, str]) -> Response:
@@ -340,8 +386,9 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
                 members.revoke(store, me.member, int(form["revoke"]))
                 return RedirectResponse("/me", 303)
             label = form.get("label", "")
-            new = members.issue(store, me.member, label, int(form["days"]) if form.get("days", "").isdigit() else 90, form.get("scope", "write"))
-        return show("me.html", me, new=new, tokens=members.tokens(store, me.member))
+            new = members.issue(store, me.member, label, int(form["days"]) if form.get("days", "").isdigit() else 90, form.get("scope", "write"),
+                                [int(x) for x in form["picked"].split(",") if x.isdigit()] if form.get("limit") == "1" else None)
+        return show("me.html", me, new=new, projects=access.listing(store, web(me)), tokens=members.tokens(store, me.member))
 
     def health(req: Request) -> Response:
         with store.read() as db:
@@ -357,5 +404,7 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
         Route("/import", person(bring), methods=["GET", "POST"]), Route("/import/go", person(bring_go), methods=["POST"]), Route("/import/{id:int}", person(bring_one), methods=["GET", "POST"]),
         Route("/d", person(d_list)), Route("/d/{id:int}", person(d_page)), Route("/d/{id:int}/do", person(d_do), methods=["POST"]), Route("/pairs", person(pairs), methods=["GET", "POST"]),
         Route("/r", person(r_list)), Route("/r/do", person(r_do), methods=["POST"]),
+        Route("/p", person(p_list), methods=["GET", "POST"]), Route("/p/{id:int}", person(p_page)), Route("/p/{id:int}/do", person(p_do), methods=["POST"]),
+        Route("/c/{id:int}", person(c_page)), Route("/c/{id:int}/do", person(c_do), methods=["POST"]), Route("/n/{id:int}/do", person(n_do), methods=["POST"]),
         Route("/usage", person(ai)), Route("/changes", person(changes)), Route("/changes/{seq:int}/undo", person(undo), methods=["POST"]), Route("/me", person(mine), methods=["GET", "POST"]),
     ]

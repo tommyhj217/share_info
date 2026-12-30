@@ -4,6 +4,7 @@
 
 민감한 글(sensitive)은 웹에 로그인한 사람에게만 보인다. 에이전트에게는 없는 글과 똑같이 답한다.
 - 목록 · 찾기 · 건수 · 공간 이름 · 비슷한 주제에서 빠지고, 번호로 읽거나 고치려 하면 '없습니다' 라고 한다.
+- 볼 수 없는 프로젝트의 글도 사람과 에이전트 모두에게 없는 글과 똑같이 답한다 (access.py).
 - 에이전트가 같은 주제로 올리면 거절하지 않는다(거절하면 있다는 것이 드러난다). 새 글처럼 받아 짝(behind)으로 두고,
   사람이 그 민감한 글의 고침으로 옮기거나 거절한다.
 """
@@ -13,8 +14,9 @@ import re
 import sqlite3
 from typing import Any
 
+from . import access
 from .mask import tidy
-from .store import TABLES, Actor, Refused, Store, move, name_key, stamp, state_of, text_field
+from .store import Actor, Refused, Store, move, name_key, stamp, state_of, text_field
 
 KINDS = {"common": "공통", "field": "분야", "project": "프로젝트"}
 TOPIC, SUMMARY, BODY = 80, 160, 40_000
@@ -43,13 +45,17 @@ def brief(r: sqlite3.Row) -> dict[str, Any]:
             "state": "확정" if r["n"] == r["confirmed"] else "제안(확인 전)", "by": r["author"], "updated": r["created"][:10]}
 
 
-def space_id(db: sqlite3.Connection, kind: str, name: str, make: bool) -> int | None:
+def space_id(db: sqlite3.Connection, who: Actor, kind: str, name: str, make: bool) -> int | None:
+    """있는 공간의 번호. 프로젝트는 볼 수 있는 것에서만 찾고, make 면 없을 때 새로 만든다(만든 사람만 보임)."""
     if kind not in KINDS:
         raise Refused("scope 는 common, field, project 중 하나입니다.")
     if kind == "common" and name.strip():
         raise Refused("공통(common) 지식에는 분야나 프로젝트 이름을 적지 않습니다.")
     if kind != "common" and not name.strip():
         raise Refused(f"{KINDS[kind]} 이름(name)을 적어 주세요.")
+    if kind == "project":
+        found = access.find(db, who, name)
+        return int(found["id"]) if found else access.create(db, who, name) if make else None
     name = "공통" if kind == "common" else text_field(f"{KINDS[kind]} 이름", name, 40, one_line=True)[0]
     row = db.execute("SELECT id FROM spaces WHERE kind=? AND name_key=?", (kind, name_key(name))).fetchone()
     if row:
@@ -59,13 +65,15 @@ def space_id(db: sqlite3.Connection, kind: str, name: str, make: bool) -> int | 
 
 def _seen(who: Actor) -> str:
     """이 사람이나 에이전트에게 보이는 글만 고르는 조건."""
-    return "1=1" if who.person else "e.sensitive=0"
+    return access.row(who, "e") + ("" if who.person else " AND e.sensitive=0")
 
 
-def _entry(db: sqlite3.Connection, who: Actor, eid: int) -> sqlite3.Row:
+def _entry(db: sqlite3.Connection, who: Actor, eid: int, write: bool = False) -> sqlite3.Row:
     e = db.execute(f"SELECT * FROM entries e WHERE id=? AND {_seen(who)}", (eid,)).fetchone()
     if not e:
         raise Refused(f"K-{eid} 가 없습니다.")
+    if write:
+        access.need(db, who, e["space"])
     return e  # type: ignore[no-any-return]
 
 
@@ -103,15 +111,19 @@ def propose(store: Store, who: Actor, scope: str, topic: str, summary: str, body
         raise Refused("태그는 8개까지 됩니다.")
     tag_text = ", ".join(dict.fromkeys(take("태그", t, 30, one_line=True).replace(",", " ") for t in tags or []))
     with store.write() as db:
-        sid = space_id(db, scope, name, make=True)
+        first = scope == "project" and space_id(db, who, scope, name, make=False) is None
+        sid = space_id(db, who, scope, name, make=True)
         assert sid
-        if scope != "common" and not db.execute("SELECT 1 FROM entries WHERE space=? AND sensitive=0", (sid,)).fetchone():
+        access.need(db, who, sid)
+        if scope == "field" and not db.execute("SELECT 1 FROM entries WHERE space=? AND sensitive=0", (sid,)).fetchone():
             # 민감한 글만 있던 공간이면 전에 적은 이름 꼴(띄어쓰기·대소문자)이 새어 나가지 않게 지금 적은 꼴로 바꾼다
             db.execute("UPDATE spaces SET name=? WHERE id=?", (text_field("이름", name, 40, one_line=True)[0], sid))
         e = find(db, sid, topic)
         behind = None
         if e and e["sensitive"]:
             behind, e = e["id"], db.execute("SELECT * FROM entries WHERE behind=?", (e["id"],)).fetchone()
+        if not e or e["members_only"]:
+            access.need(db, who, sid, new=True)
         head = (e["proposed"] or e["confirmed"]) if e else None
         if head and base_revision != head and not _same(db, e["id"], head, summary, body, tag_text, source):
             raise Refused(f"이 주제에는 이미 글이 있습니다: K-{e['id']} (최신 {head}판, {'확인 전 제안' if e['proposed'] else '확정'}). 한 주제에는 글 하나입니다. "
@@ -119,7 +131,10 @@ def propose(store: Store, who: Actor, scope: str, topic: str, summary: str, body
         if not head and base_revision is not None:
             raise Refused("고칠 글이 없습니다. 새 주제면 base_revision 을 빼고 올리세요.")
         e = e or create(db, sid, topic, behind)
-        return _put(db, who, e, summary, body, tag_text, source, hits)
+        out = _put(db, who, e, summary, body, tag_text, source, hits)
+        if first:
+            out["message"] += f" '{name.strip()}' 은(는) 처음 보는 이름이라 새 프로젝트(P-{sid})를 만들었고, 지금은 이 사용자만 봅니다. 함께 볼 사람은 사용자가 웹의 '프로젝트' 화면에서 더합니다. 있던 프로젝트를 뜻했다면 사용자에게 알리세요."
+        return out
 
 
 def find(db: sqlite3.Connection, space: int, topic: str) -> sqlite3.Row | None:
@@ -165,7 +180,7 @@ def edit(store: Store, who: Actor, entry: int, base_revision: int, text: str, ol
     """있는 글의 한 대목을 바꾸거나(old 있음) 끝에 덧붙인다(old 없음). 나머지는 읽은 판 그대로 두고, 올리기와 똑같이 제안이 된다."""
     assert who.member
     with store.write() as db:
-        e = _entry(db, who, entry)
+        e = _entry(db, who, entry, write=True)
         head = e["proposed"] or e["confirmed"]
         if not head:
             raise Refused(f"K-{entry} 에는 고칠 글이 없습니다. knowledge_propose 로 올리세요.")
@@ -214,7 +229,7 @@ def search(store: Store, who: Actor, query: str = "", scope: str = "", name: str
         where, args = "1=1", []
         if scope:
             if scope == "common" or name.strip():
-                where, args = "e.space=?", [space_id(db, scope, name, make=False) or 0]
+                where, args = "e.space=?", [space_id(db, who, scope, name, make=False) or 0]
             elif scope in KINDS:
                 where, args = "s.kind=?", [scope]
             else:
@@ -289,7 +304,7 @@ def decide(store: Store, who: Actor, entry: int, revision: int, ok: bool, reason
 
 
 def _waiting_one(db: sqlite3.Connection, who: Actor, entry: int, revision: int) -> sqlite3.Row:
-    e = _entry(db, who, entry)
+    e = _entry(db, who, entry, write=True)
     if e["proposed"] != revision:
         raise Refused("보고 계신 동안 제안이 바뀌었거나 이미 처리됐습니다. 지금 내용을 다시 확인해 주세요.")
     return e
@@ -300,8 +315,11 @@ def hide(store: Store, who: Actor, kind: str, target: int, on: bool) -> int:
     if not who.person:
         raise Refused("민감 표시는 사람이 웹 화면에서만 바꿀 수 있습니다.")
     with store.write() as db:
-        if not db.execute(f"SELECT 1 FROM {TABLES[kind]} WHERE id=?" + (" AND gone=0" if kind == "handover" else ""), (target,)).fetchone():
-            raise Refused("그런 글이 없습니다.")
+        from . import handover, tasks
+        if kind == "entry":
+            _entry(db, who, target, write=True)
+        else:
+            (handover._row if kind == "handover" else tasks._one)(db, who, target, write=True)
         old = state_of(db, kind, target, ("sensitive",))
         if old["sensitive"] == int(on):
             raise Refused("이미 그렇게 되어 있습니다.")
@@ -323,17 +341,17 @@ def merge(store: Store, who: Actor, entry: int, revision: int) -> int:
         return int(main["id"])
 
 
-def mentions(db: sqlite3.Connection, text: str, but: int = 0) -> list[dict[str, Any]]:
+def mentions(db: sqlite3.Connection, who: Actor, text: str, but: int = 0) -> list[dict[str, Any]]:
     """글에 민감한 글의 주제나 번호가 들어 있나. 사람에게만 알린다(에이전트에게 알리면 그것으로 알아낼 수 있다)."""
     key = name_key(text)
-    return [{"eid": e["id"], "topic": e["topic"]} for e in db.execute("SELECT id, topic, topic_key FROM entries WHERE sensitive=1 AND id<>? AND behind IS NULL", (but,))
+    return [{"eid": e["id"], "topic": e["topic"]} for e in db.execute(f"SELECT id, topic, topic_key FROM entries e WHERE sensitive=1 AND id<>? AND behind IS NULL AND {_seen(who)}", (but,))
             if len(e["topic_key"]) >= 2 and e["topic_key"] in key or re.search(rf"(?i)(?<![a-z0-9])k-{e['id']}(?!\d)", text)]
 
 
-def waiting(store: Store) -> list[dict[str, Any]]:
+def waiting(store: Store, who: Actor) -> list[dict[str, Any]]:
     with store.read() as db:
         return [{**brief(r), "client": r["client"], "import": r["import"], "masked": r["masked"], "source": r["source"], "edit": r["confirmed"] is not None, "eid": r["id"],
-                 "sensitive": r["sensitive"], "behind": r["behind"]} for r in db.execute(_ROW + "WHERE r.n=e.proposed ORDER BY r.created, e.id")]
+                 "sensitive": r["sensitive"], "behind": r["behind"]} for r in db.execute(_ROW + f"WHERE r.n=e.proposed AND {_seen(who)} ORDER BY r.created, e.id")]
 
 
 def page(store: Store, who: Actor, entry: int) -> dict[str, Any]:
@@ -345,4 +363,4 @@ def page(store: Store, who: Actor, entry: int) -> dict[str, Any]:
         now = by.get(e["proposed"]) or by.get(e["confirmed"])
         return {"id": entry, "topic": e["topic"], "where": place(revs[0]["kind"], revs[0]["space"]), "revs": revs, "confirmed": by.get(e["confirmed"]), "proposed": by.get(e["proposed"]),
                 "sensitive": e["sensitive"], "behind": e["behind"], "similar": [x for x in _similar(db, who, entry, e["topic"]) if x["id"] != f"K-{e['behind']}"],
-                "mentions": [] if e["sensitive"] or not now else mentions(db, " ".join((e["topic"], now["summary"], now["body"], now["tags"], now["source"])), e["behind"] or 0)}
+                "mentions": [] if e["sensitive"] or not now else mentions(db, who, " ".join((e["topic"], now["summary"], now["body"], now["tags"], now["source"])), e["behind"] or 0)}

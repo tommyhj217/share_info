@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import brief, knowledge, team
+from . import brief, common, knowledge, team
 from .events import by_agent, normalize, relative, to_log
 from .redact import clip, secrets
 from .store import Project, Refused, ago, cli_name, home, now, unreadable
@@ -83,6 +83,7 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
         started = _started(payload, e)
         if started:
             Desk(prj).link(sid, started)
+            common.link(prj, sid, started)
             task = started
     if s and s["ended"] and kind not in ("start", "prompt"):
         prj.db.execute("UPDATE sessions SET last=max(last,?) WHERE id=?", (t, sid))     # 끝난 뒤 늦게 온 기록이 세션을 다시 열지 않게
@@ -103,6 +104,14 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
                 kicks.append(True)
         except Exception as ex:                                    # 확인 결과를 못 붙여도 보고와 기록은 그대로 간다
             failed(ex)
+    told = ""
+    if e.get("common"):
+        try:
+            told, go = common.after(prj, sid, e["tool"], task, e, t)
+            if go:
+                kicks.append(True)
+        except Exception as ex:                                    # 공통 기록에 못 두어도 이 컴퓨터의 기록은 그대로 간다
+            failed(ex)
     if kind == "start":
         prj.purge()
         prj.seen()
@@ -110,15 +119,19 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
         if late:
             return pi                                              # 대화에 넣을 때가 지났다. 확장이 다시 묻는다
         more = f"\n## 나눌 요구 [사람]\n{clip(wish, 6000)}\n" if wish else ""
-        old = team.at_start(prj, sid)
+        old = common.at_start(prj) + team.at_start(prj, sid)
         return {**_context(brief.session(prj, sid, task, room=len(old)) + old + more, "SessionStart", e["tool"]), **pi}
     if tag:
         said = remember(prj, tag.group(2), tag.group(3).strip(), e["tool"], sid, t if late else "")
+        if team.queued(prj):
+            kicks.append(True)
         if e.get("event_id"):
             prj.log("noted", {"eid": e["event_id"]}, session=sid, t=t)
         return {**_context(said, "UserPromptSubmit", e["tool"]), "systemMessage": said}
     if late:
         return {}
+    if told:
+        return _context(told, "PostToolUseFailure" if kind == "toolfail" else "PostToolUse", e["tool"])
     if kind == "tool" and (e.get("files") or e.get("seen")):
         files = (row or {}).get("files") or [relative(f, prj.root, e["cwd"]) for f in e.get("seen") or []]
         got = [x for x in (_lesson(prj, sid, files) if e.get("files") else "", team.tried_on(prj, sid, files, bool(e.get("files"))), team.for_files(prj, sid, files)) if x]
@@ -201,7 +214,9 @@ def remember(prj: Project, what: str, body: str, tool: str, sid: str = "", late:
     if what == "결정" and sid:                                     # 팀 서버로는 AI 를 거치지 않고 이 글이 그대로 간다
         text = rest if sep else body
         m = _WHY.search(text)
-        prj.log("decided", {"topic": r["topic"], "what": clip(text[: m.start()] if m and m.start() else text, 1000), "why": clip(m[1], 1500) if m and m.start() else ""}, session=sid)
+        d = {"topic": r["topic"], "what": clip(text[: m.start()] if m and m.start() else text, 1000), "why": clip(m[1], 1500) if m and m.start() else ""}
+        prj.log("decided", d, session=sid)
+        common.decided(prj, sid, tool, **d, t=late)
     return f"사용자가 정한 {what}을 적었습니다 (K-{r['id']} {r['topic']}). 이 프로젝트의 다음 세션도 받습니다."
 
 
@@ -223,7 +238,7 @@ def _nudge(prj: Project, sid: str, task: int | None, t: str) -> dict[str, Any]:
     cfg = prj.config()
     if not cfg["nudge"]:
         return {}
-    last = prj.one("SELECT max(t) FROM events WHERE session=? AND kind='nudge'", sid)[0] or ""       # type: ignore[index]
+    last = prj.one("SELECT max(t) FROM events WHERE session=? AND kind IN ('nudge','recorded')", sid)[0] or ""       # type: ignore[index]
     if task:
         last = max(last, prj.one("SELECT max(t) FROM notes WHERE task=?", task)[0] or "")            # type: ignore[index]
     files: set[str] = set()
@@ -238,6 +253,8 @@ def _nudge(prj: Project, sid: str, task: int | None, t: str) -> dict[str, Any]:
         ask = f"T-{task} 에 한 일과 남은 일이 적혀 있지 않습니다. `work_note` 로 progress 와 next 를 적고, 끝났으면 `work_verify` 를 부르세요 (셸: `{c} note T-{task} …`, `{c} verify T-{task}`)."
     else:
         ask = f"어느 작업인지 정하지 않았습니다. `work_start` 로 작업을 잡고 `work_note` 로 한 일과 남은 일을 적으세요 (셸: `{c} start \"제목\"`)."
+    if common.since(prj):
+        ask += " 적지 않은 내용은 팀 서버에도 모이지 않아 다른 컴퓨터의 AI 가 이어받지 못합니다."
     return {"decision": "block", "reason": f"파일 {len(files)}개를 고쳤지만 {ask} 확인하지 못한 것은 확인하지 못했다고 적고 끝내세요."}
 
 

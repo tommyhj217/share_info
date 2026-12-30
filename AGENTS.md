@@ -8,7 +8,7 @@ Claude Code, GitHub Copilot, pi 가 세션을 열 때 이 파일을 저절로 �
 | 곳 | 하는 일 | 문서 |
 |---|---|---|
 | `src/share_info/` | PC 에 까는 도구. 훅으로 작업을 기록하고, 이력·지식·결정을 다음 세션에 이어 주고, 완료를 확인 결과로 판정. 파이썬 3.10 이상, 다른 패키지 없음 | [README](README.md) · [설계와 이유](docs/DESIGN.md) · [확인할 것](docs/CHECKLIST.md) · [매일 쓰는 순서](docs/WORKING.md) |
-| `team-server/` | 팀이 함께 쓰는 서버. 지식·인계·할 일·결정 이력. 파이썬 3.13, SQLite 파일 하나 | [README](team-server/README.md) · [설계와 이유](team-server/docs/DESIGN.md) · [확인하지 못한 것](team-server/docs/UNCONFIRMED.md) |
+| `team-server/` | 여러 컴퓨터와 여러 AI, 팀이 함께 쓰는 서버. 공통 작업 기록·지식·인계·할 일·결정 이력. 파이썬 3.13, SQLite 파일 하나 | [README](team-server/README.md) · [설계와 이유](team-server/docs/DESIGN.md) · [확인하지 못한 것](team-server/docs/UNCONFIRMED.md) |
 
 파일마다 맡은 일은 `docs/DESIGN.md` 의 '코드 지도' 와 각 파일의 첫 줄에 있습니다. `src/share_info/mask.py` 와 `team-server/team_knowledge/mask.py` 는 같은 파일이라 함께 고칩니다.
 
@@ -18,7 +18,7 @@ Claude Code, GitHub Copilot, pi 가 세션을 열 때 이 파일을 저절로 �
 python -m pip install -e ".[dev]" && python -m pytest -q                          # PC 쪽
 ruff check . && share-info lines -- -m pytest -q                                  # 쓰지 않는 코드, 시험이 지나지 않은 새 줄 (PC 쪽)
 cd team-server && uv sync --frozen && uv run --frozen pytest -q -n 4              # 서버 쪽
-TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tests/test_real_tools.py   # 둘을 이어서. claude, copilot, uv 가 있어야 함
+TEAM_SERVER=1 SHARE_INFO_REAL=1 python -m pytest -q tests/test_two_people.py tests/test_shared_work.py tests/test_real_tools.py   # 둘을 이어서. claude, copilot, uv 가 있어야 함
 SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py    # 실제 pi 와 가짜 SSH. pi 1.12 가 있어야 함
 ```
 
@@ -26,10 +26,21 @@ SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py  
 
 ## 지켜야 할 결정
 
-이유는 `docs/DESIGN.md` 의 '팀 서버로 보내기', 'pi 와 SSH 원격' 과 `team-server/docs/DESIGN.md` 의 '정한 것과 이유' 에 있습니다.
+이유는 `docs/DESIGN.md` 의 '공통 작업 기록', '팀 서버로 보내기', 'pi 와 SSH 원격' 과 `team-server/docs/DESIGN.md` 의 '정한 것과 이유' 에 있습니다.
+
+**공통 기록**
+- 중앙 서버로는 에이전트나 사람이 정리한 요점만 보냅니다. 전체 대화, 명령의 출력, 파일 본문은 보내지 않고 서버도 받지 않습니다.
+- 적지 않은 내용은 저절로 모이지 않습니다. 이 말과 '끝내거나 멈추거나 넘기기 전에 적으라' 는 말을 서버의 안내, 웹, 문서에서 빼지 않습니다.
+- 에이전트의 기록은 사람이 더한 구성원에게만 바로 '확인 전' 으로 보입니다. 적은 사람, AI, 시각, 근거를 늘 함께 냅니다.
+- 이어받는 글은 셋으로 나눕니다. 사람이 확정한 것(`confirmed`), 프로그램이 확인한 것(`checked`), 참고할 기록(`notes`). 한 목록에 섞지 않습니다.
+- 에이전트가 '사용자가 말했다' 고 적은 것은 PC 가 친 글과 맞춰 보기 전에는 '사람이 말함' 이 아닙니다. '시험 통과' 라고 적은 것은 확인 결과가 아닙니다. 이유나 근거가 없으면 '확인 필요' 로 둡니다.
+- 있던 로컬 기록은 저절로 올리지 않습니다. 켠 뒤에 시작한 작업만 나가고, 전의 작업은 사람이 나갈 글을 보고 `team send` 로 보냅니다.
+- 서버가 받았다고 답하기 전에는 보관함에서 지우지 않습니다. 보내기 번호가 같으면 한 번만 저장하고, 서버가 받지 않은 것은 버리지 않고 멈춰 두고 알립니다.
+- 시험은 코드가 있는 컴퓨터에서만 돌립니다. 서버는 결과만 받습니다.
 
 **대화와 비밀**
-- 세션 요약은 PC 가 아니라 서버를 거쳐 Azure OpenAI 가 합니다. 다른 AI 는 쓰지 않고, 키는 서버의 `.env` 에만 둡니다.
+- 대화를 보내는 세션 요약은 처음에 꺼져 있습니다. 서버의 `TK_AI_SUMMARY` 와 프로젝트의 '대화 요약' 을 사람이 둘 다 켜야 돕니다. 요약이 없어도 다른 기능은 모두 됩니다.
+- 켜면 세션 요약은 PC 가 아니라 서버를 거쳐 Azure OpenAI 가 합니다. 다른 AI 는 쓰지 않고, 키는 서버의 `.env` 에만 둡니다.
 - 서버는 대화를 저장하지 않습니다. 저장 파일, 로그, 오류 글, 임시 파일, 백업 어디에도 남기지 않습니다.
 - 사용자가 한 말의 원래 문장은 PC 에만 둡니다. 서버에는 정리한 글과 '말한 것' 같은 표시만 갑니다.
 - 비밀값과 개인정보는 보내기 전과 저장하기 전에 가립니다.
@@ -39,7 +50,7 @@ SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py  
 
 **기록하는 곳 (pi 와 SSH)**
 - 세 도구는 같은 저장 파일과 같은 규칙을 씁니다. pi 확장(`pi_extension.ts`)은 넘기기만 하고, 정하는 것은 모두 `hook.py` 에 둡니다.
-- 기록은 코드가 있는 컴퓨터에 하나만 둡니다. PC 의 pi 가 SSH 로 서버의 파일을 고치면 서버의 기록을 씁니다. 서버를 짐작하지 않고, 어긋나면 기록을 멈추고 알립니다.
+- 자세한 이력(요청, 고친 파일, 돌린 명령, 확인 결과)은 코드가 있는 컴퓨터에 하나만 둡니다. 다른 컴퓨터가 이어받을 요점만 공통 서버에도 둡니다(2026-12-30 에 바꿈). PC 의 pi 가 SSH 로 서버의 파일을 고치면 서버의 기록을 씁니다. 서버를 짐작하지 않고, 어긋나면 기록을 멈추고 알립니다.
 - pi-ssh-remote 를 쓰면 그 확장의 실제 연결·폴더를 따라갑니다. 분명하지 않으면 멈추고 알립니다. 그 확장의 코드는 가져오지 않습니다.
 - 세션이 바뀌거나 끝나거나 자리를 옮기면 대기 중인 이력, MCP, 연결을 모두 놓습니다. 뒤늦게 온 답을 다음 자리에 쓰지 않습니다.
 - 적었다는 답을 받기 전에는 기록을 버리거나 보낸 것으로 치지 않습니다.
@@ -56,11 +67,17 @@ SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py  
 - 대화에서 말한 사실, 규칙, 쓰는 법은 표시가 없어도 모읍니다. AI 만 말한 것, 한 번의 지시, 지금만의 상태, 묻거나 짐작한 말은 모으지 않습니다.
 - 모은 지식은 나만 봅니다. 팀에는 본인이 웹에서 올릴 때만 제안으로 갑니다.
 
+**프로젝트와 구성원**
+- 새 프로젝트는 만든 사람만 봅니다. 다른 사람은 사람이 웹에서 구성원으로 더해야 봅니다. 구성원과 권한을 바꾸는 길을 MCP 도구와 `/api` 에 만들지 않습니다.
+- 글을 읽거나 찾거나 세는 SQL 에는 모두 `access.row` 나 `access.can` 을 붙이고, 쓰는 함수는 저장하는 트랜잭션 안에서 `access.need` 를 부릅니다. 토큰이나 세션에 권한을 담아 두지 않습니다.
+- 볼 수 없는 것은 없는 것과 똑같이 답합니다. 제거된 사람은 쓰던 토큰, 번호, 건수, 변경 기록, 본인이 올린 글까지 막습니다.
+- 권한이 생기기 전부터 있던 프로젝트는 그때까지의 글만 전처럼 모두 봅니다. 그 뒤의 글은 구성원만 봅니다.
+
 **사람이 하는 일**
-- 모인 기록은 처음에 본인만 봅니다. 자동 공유한 결정은 바로 보이되 '확인 전' 이고, 확정은 사람이 웹에서만 합니다.
+- 대화 요약에서 모인 기록은 처음에 본인만 봅니다. 자동 공유한 결정은 바로 보이되 '확인 전' 이고, 확정은 사람이 웹에서만 합니다.
 - 해 봤지만 안 된 것도 본인이 공유한 것만 팀원에게 갑니다. 같은 파일을 여는 때에만, 근거와 '확인 전' 표시를 붙여 알리고 막지는 않습니다.
-- 할 일은 에이전트가 제안과 보고만 합니다. '다 했다' 는 보고에는 PC 가 본 확인 결과를 붙이되, 모두 통과해도 상태는 사람이 바꿉니다. 맡긴 일은 그 사람이 받기를 눌러야 그 사람의 일입니다. 인계를 가져가면 이어진 할 일의 담당자도 함께 바뀝니다. 빠른 메모는 쓴 사람만 봅니다.
-- 인계는 기록에서 옮긴 초안까지만 도구가 만들고, 올리는 것은 사람이 터미널에서 나갈 글을 보고 정합니다. 팀 서버에 올라온 인계는 확인을 기다리지 않고 바로 보이고, 올린 본인이 웹에서 지울 수 있습니다.
+- 할 일은 에이전트가 제안과 보고만 합니다. 공통 작업의 끝도 사람이 웹에서 정합니다. '다 했다' 는 보고에는 PC 가 본 확인 결과를 붙이되, 모두 통과해도 상태는 사람이 바꿉니다. 맡긴 일은 그 사람이 받기를 눌러야 그 사람의 일입니다. 인계를 가져가면 이어진 할 일의 담당자도 함께 바뀝니다. 빠른 메모는 쓴 사람만 봅니다.
+- 인계는 기록에서 옮긴 초안까지만 도구가 만들고, 올리는 것은 사람이 터미널에서 나갈 글을 보고 정합니다. 팀 서버에 올라온 인계는 확인을 기다리지 않고 그 프로젝트의 구성원에게 바로 보이고, 올린 본인이 웹에서 지울 수 있습니다.
 - 승인, 확정, 공유, 상태 바꾸기를 MCP 도구로 만들지 않습니다.
 
 **완료**
@@ -74,6 +91,7 @@ SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi.py tests/test_pi_remote.py  
 ## 새 판으로 올리고 실제 모델로 보기
 
 ```bash
+# PC 를 먼저, 서버를 나중에 올린다. 새 PC 도구는 옛 서버와도 되지만, 옛 PC 도구는 대화 요약을 끈 새 서버에 보낼 것이 없다고 알지 못해 계속 다시 보낸다
 # 서버: share_info/team-server 에서. 저장 형식이 바뀌었으면 before-… 백업을 먼저 만들고 스스로 옮김
 git pull && docker compose up -d --build
 docker compose exec -T team-knowledge python -m team_knowledge samples            # FAKE 대화를 실제 모델에 보내 기대와 견줌. 저장하지 않음

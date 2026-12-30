@@ -23,12 +23,14 @@ PW = "fake-Password-1"
 # 서버가 밖으로 붙으려 하면 적는다 (이름 찾기 포함)
 GUARD = ("import sys,os\ndef h(e,a):\n    if e=='socket.connect' and a[1][:2]!=('127.0.0.1',int(os.environ.get('TK_FAKE_AZURE') or 0)) or e=='socket.getaddrinfo' and a[0] not in ('127.0.0.1','0.0.0.0','localhost',None):\n"
          "        open(os.environ['TK_NET_LOG'],'a').write(repr((e,a[1:] if e=='socket.connect' else a[0]))+'\\n')\nsys.addaudithook(h)\n"
-         "from team_knowledge.__main__ import main\nsys.exit(main())\n")
+         "from team_knowledge.__main__ import main\nfor f in os.environ.get('TK_TEST_WITH','').split(';'):\n    f and exec(open(f,encoding='utf-8').read(),{'__name__':f})\nsys.exit(main())\n")
 
 
 class Server:
-    def __init__(self, folder: Path, **env: str) -> None:
-        self.folder = folder
+    def __init__(self, folder: Path, together: bool = False, talk: bool = True, **env: str) -> None:
+        """talk: 요약을 켠 서버에서 새 프로젝트의 요약도 켠다 (tests/talk.py). together: 프로젝트가 생길 때마다 팀원 모두를 사람이 구성원으로 더해 둔 팀. 권한이 아니라 다른 기능을 보는 시험이 쓴다 (tests/together.py)."""
+        self.folder, self.together = folder, together
+        env["TK_TEST_WITH"] = ";".join(str(Path(__file__).with_name(f)) for f, on in (("talk.py", talk and env.get("TK_AI_SUMMARY")), ("together.py", together)) if on)
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
@@ -117,12 +119,22 @@ class Person:
         return self.post(f"/k/{kid[2:]}/decide", revision=revision, do=do, **kw)
 
     def hand(self, summary: str = "FAKE 인계", **kw: object) -> dict:
+        if self.server.together and "project" not in kw:          # 함께 보려면 프로젝트가 있어야 한다. 이어진 할 일에 프로젝트가 있으면 그것을 따른다
+            kw["project"] = "" if kw.get("task") and self.call("task_read", id=kw["task"])["project"] else "FAKE-함께"
         return self.call("handover_post", **{"summary": summary, "goal": "FAKE 목표", "done": "FAKE 한 일", "failed": "FAKE 실패", "decided": "FAKE 정한 것", "remaining": "FAKE 남은 일", **kw})
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "together: 팀원 모두가 구성원인 프로젝트로 시험한다")
+
+
+def everyone(request) -> bool:
+    return bool(request.node.get_closest_marker("together"))
+
+
 @pytest.fixture
-def server(tmp_path):
-    s = Server(tmp_path)
+def server(tmp_path, request):
+    s = Server(tmp_path, everyone(request))
     s.start()
     yield s
     s.stop()
@@ -142,9 +154,9 @@ def fake():
 
 
 @pytest.fixture
-def team(tmp_path, fake):
-    """가짜 Azure 를 붙인 서버와 두 사람."""
-    s = Server(tmp_path, **fake.env, TK_FAKE_AZURE=str(fake.port))
+def team(tmp_path, fake, request):
+    """가짜 Azure 를 붙이고 대화 요약을 켠 서버와 두 사람."""
+    s = Server(tmp_path, everyone(request), **fake.env, TK_FAKE_AZURE=str(fake.port))
     s.start()
     yield s, s.person("FAKE-가"), s.person("FAKE-나")
     s.stop()

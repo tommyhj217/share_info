@@ -56,6 +56,11 @@ def setting_problem() -> str:
     return ""
 
 
+def summaries() -> bool:
+    """대화를 받아 AI 로 요약하는 기능을 서버에서 켰나. 처음에는 꺼져 있다."""
+    return os.environ.get("TK_AI_SUMMARY", "").strip().lower() in ("1", "on", "true", "yes")
+
+
 def _midnight(days: int = 0) -> str:
     return stamp(datetime.combine(datetime.now(KST).date() + timedelta(days=days), time(), KST))
 

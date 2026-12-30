@@ -8,6 +8,8 @@ from test_decisions import SQLITE, Pc
 
 from team_knowledge.summarize import Check, Line
 
+pytestmark = pytest.mark.together
+
 ASK = ("U", "합계를 고쳐 줘")
 NOTE = ("N", "해 봤지만 안 됨: 반올림으로 맞추기. 까닭: 합계가 1원 어긋남 (파일: src/store.py)")
 TRY = {"what": "반올림으로 맞추기", "why": "합계가 1원 어긋남", "lines": [1], "files": ["src/store.py"]}

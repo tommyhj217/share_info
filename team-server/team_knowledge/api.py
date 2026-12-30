@@ -1,5 +1,6 @@
 """/api/… : PC 의 share-info 가 부르는 곳. MCP 와 같은 토큰을 쓴다.
 
+대화를 받아 요약하는 길(/api/sessions, /api/digest)은 처음에 꺼져 있다. 서버 설정(TK_AI_SUMMARY)과 프로젝트에서 둘 다 켜야 받는다.
 세션의 대화(lines)는 이 파일의 함수 안에서 메모리로만 지나간다. 저장 파일, 로그, 오류 글, 임시 파일, 백업 어디에도 적지 않는다.
 요약을 저장한 뒤에만 성공이라고 답하므로, 서버가 도중에 꺼지면 PC 가 두었다가 다시 보낸다.
 """
@@ -7,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -17,14 +19,22 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from . import azure, decisions, members, summarize, tasks, usage
+from . import azure, decisions, members, summarize, tasks, usage, works
 from .mask import clean
+from .mcp_app import Save
 from .store import Actor, Refused, Store, name_key, stamp, text_field
 
 log = logging.getLogger("team_knowledge")
 MOST_BYTES = 4 * 1024 * 1024
 MOST_CHARS = 240_000             # 한 번에 모델에 보낼 글. PC 가 이보다 작게 줄여 보낸다
 AT_ONCE = 2
+summaries = usage.summaries
+OFF = "이 서버는 대화를 받아 요약하지 않습니다. 정한 것, 이유, 안 된 것, 남은 일은 에이전트가 record_save 로 적습니다."
+OFF_HERE = "이 프로젝트는 대화 요약이 꺼져 있습니다. 관리하는 사람이 웹의 '프로젝트' 화면에서 켤 수 있습니다."
+
+
+class Off(Refused):
+    """꺼 둔 기능. PC 는 다시 보내지 않고 세션을 그대로 둔다."""
 
 
 class _In(BaseModel):
@@ -82,12 +92,36 @@ class CheckIn(_In):
 class EvidenceIn(_In):
     """'다 했다' 는 보고에 붙는 확인 결과. PC 의 share-info 가 기록에서 만든다."""
     project: str = Field(max_length=64)
-    report: int = Field(ge=1, le=1_000_000_000)
+    report: int = Field(0, ge=0, le=1_000_000_000)
+    work: int = Field(0, ge=0, le=1_000_000_000)                   # 할 일의 보고 대신 공통 작업(C-번호)에
+    key: str = Field("", max_length=200)
     at: str = Field(max_length=40)
     commit: str = Field("", pattern="^[0-9a-f]{0,40}$")
     dirty: bool | None = None
     items: list[CheckIn] = Field(default_factory=list, max_length=20)
     cautions: list[str] = Field(default_factory=list, max_length=5)
+
+
+class RecordsIn(_In):
+    """PC 의 보관함에서 오는 기록. 에이전트가 부르려던 record_save 그대로이거나, 로컬 작업의 메모를 옮긴 것이다."""
+    key: str = Field(min_length=8, max_length=200)
+    at: str = Field(max_length=40)
+    app: str = Field("", max_length=200)
+    repo: str = Field("", max_length=64)                           # 저장소의 지문. 비우면 call.project 의 이름으로 찾는다
+    title: str = Field("", max_length=1000)
+    goal: str = Field("", max_length=8000)
+    call: Save
+
+
+class Matched(_In):
+    id: str = Field(pattern=r"^[RD]-\d{1,9}$")
+    what: bool = False
+    why: bool = False
+
+
+class SaidBack(_In):
+    project: str = Field(max_length=64)
+    ids: list[Matched] = Field(max_length=100)
 
 
 class DigestIn(_In):
@@ -118,7 +152,7 @@ def take(store: Store, who: Actor, p: SessionIn) -> dict[str, Any]:
     if again := decisions.had(store, who, p.session, p.after):
         return again
     with store.read() as db:
-        decisions.space_of(db, p.project)                          # 모르는 프로젝트면 모델을 부르기 전에 멈춘다
+        decisions.space_of(db, who, p.project, new=True)                          # 모르는 프로젝트면 모델을 부르기 전에 멈춘다
     if p.upto <= p.after or sum(len(x.text) for x in p.lines) > MOST_CHARS:
         raise Refused("보낸 범위가 맞지 않거나 너무 큽니다.")
     lines = [summarize.Line(x.who, clean(x.text)[0], _time(x.t or p.ended), x.k) for x in p.lines]      # PC 가 가렸어도 Azure 로 보내기 전에 한 번 더
@@ -163,6 +197,10 @@ def routes(store: Store, base_url: str) -> list[Route]:
                 return JSONResponse(got, headers={"Cache-Control": "no-store"})
             except azure.NotNow as e:
                 return JSONResponse({"error": str(e), "later": True, **({"until": e.until} if e.until else {}), **({"stuck": True} if e.stuck else {})}, 503)
+            except Off as e:
+                return JSONResponse({"error": str(e), "off": True}, 409)
+            except works.Clash as e:
+                return JSONResponse({"error": str(e), "clash": True}, 409)
             except Refused as e:
                 return JSONResponse({"error": str(e)}, 409)
             except ValidationError as e:                           # 넣은 값은 되풀이하지 않는다
@@ -178,13 +216,49 @@ def routes(store: Store, base_url: str) -> list[Route]:
     async def hello(req: Request, who: Actor, _: None) -> Any:
         def get() -> dict[str, Any]:
             with store.read() as db:
-                return {"name": db.execute("SELECT name FROM members WHERE id=?", (who.member,)).fetchone()[0], "read_only": who.read_only, "problem": azure.problem() or alone_only(store, base_url) or usage.reached(store)}
+                return {"name": db.execute("SELECT name FROM members WHERE id=?", (who.member,)).fetchone()[0], "read_only": who.read_only, "summary": summaries(),
+                        "problem": alone_only(store, base_url) or (azure.problem() or usage.reached(store) if summaries() else "")}
         return await anyio.to_thread.run_sync(get)
 
     async def project(req: Request, who: Actor, p: ProjectIn) -> Any:
         return await anyio.to_thread.run_sync(decisions.register, store, who, p.key, p.name, p.join)
 
+    def wanted(who: Actor, key: str) -> None:
+        if not summaries():
+            raise Off(OFF)
+        with store.read() as db:
+            if not db.execute("SELECT summary FROM spaces WHERE id=?", (decisions.space_of(db, who, key),)).fetchone()["summary"]:
+                raise Off(OFF_HERE)
+
+    async def secure() -> None:
+        if why := await anyio.to_thread.run_sync(alone_only, store, base_url):
+            raise azure.NotNow(why.replace("세션을", "기록을"))
+
+    async def records(req: Request, who: Actor, p: RecordsIn) -> Any:
+        await secure()
+        me = replace(who, app=" ".join(clean(p.app)[0].split())[:60])
+
+        def put() -> dict[str, Any]:
+            space = 0
+            if p.repo:
+                with store.read() as db:
+                    space = decisions.space_of(db, who, p.repo)
+            return works.save(store, me, p.call.project, [i.model_dump() for i in p.call.items], p.call.work, p.key, p.call.release, _time(p.at), space, p.title, p.goal)
+        return await anyio.to_thread.run_sync(put)
+
+    async def matched(req: Request, who: Actor, p: SaidBack) -> Any:
+        await secure()
+        return await anyio.to_thread.run_sync(works.said, store, who, p.project, [x.model_dump() for x in p.ids])
+
+    async def brief(req: Request, who: Actor, _: None) -> Any:
+        def get() -> dict[str, Any]:
+            with store.read() as db:
+                space = decisions.space_of(db, who, req.query_params.get("project", "")[:64])
+            return works.open_project(store, who, f"P-{space}")
+        return await anyio.to_thread.run_sync(get)
+
     async def session(req: Request, who: Actor, p: SessionIn) -> Any:
+        await anyio.to_thread.run_sync(wanted, who, p.project)
         if why := await anyio.to_thread.run_sync(alone_only, store, base_url):
             raise azure.NotNow(why)
         async with gate:
@@ -195,9 +269,13 @@ def routes(store: Store, base_url: str) -> list[Route]:
             raise azure.NotNow(why)
         items = [{**i.model_dump(), "name": " ".join(clean(i.name)[0].split())[:60], "at": _time(i.at or p.at)} for i in p.items]
         cautions = [" ".join(clean(c[:1000])[0].split())[:300] for c in p.cautions]
+        if p.work:
+            return await anyio.to_thread.run_sync(works.prove, store, who, p.project, p.work, p.key or f"proof:{p.project}:{p.work}:{p.at}", _time(p.at), p.commit, p.dirty, items, cautions)
         return await anyio.to_thread.run_sync(tasks.attach, store, who, p.report, p.project, _time(p.at), p.commit, p.dirty, items, cautions)
 
     async def digest(req: Request, who: Actor, p: DigestIn) -> Any:
+        if not summaries():
+            raise Off(OFF)
         if why := await anyio.to_thread.run_sync(alone_only, store, base_url):
             raise azure.NotNow(why)
         if sum(len(x.text) for x in p.lines) > MOST_CHARS:
@@ -209,4 +287,5 @@ def routes(store: Store, base_url: str) -> list[Route]:
         return await anyio.to_thread.run_sync(decisions.cached, store, who, req.query_params.get("project", "")[:64])
 
     return [Route("/api/hello", call(None, hello)), Route("/api/decisions", call(None, known)), Route("/api/project", call(ProjectIn, project), methods=["POST"]),
-            Route("/api/sessions", call(SessionIn, session), methods=["POST"]), Route("/api/evidence", call(EvidenceIn, evidence), methods=["POST"]), Route("/api/digest", call(DigestIn, digest), methods=["POST"])]
+            Route("/api/sessions", call(SessionIn, session), methods=["POST"]), Route("/api/evidence", call(EvidenceIn, evidence), methods=["POST"]), Route("/api/digest", call(DigestIn, digest), methods=["POST"]),
+            Route("/api/records", call(RecordsIn, records), methods=["POST"]), Route("/api/said", call(SaidBack, matched), methods=["POST"]), Route("/api/brief", call(None, brief))]

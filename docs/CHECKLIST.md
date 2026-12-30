@@ -32,5 +32,8 @@
 | SI-26 | pi 에서 `/remote ssh …`, `/remote cd 첫 프로젝트`, 작은 수정, `/remote cd 둘째 프로젝트`, 작은 수정, `/remote disconnect` | 상태 줄이 '기록 중 (서버)' 로 바뀌었다가 끊으면 사라짐. 서버의 두 저장소에서 `share-info history` 를 보면 저마다 제 것만 있음 |
 | SI-27 | `기록 중지` 라고 친 뒤 한 번 더 요청하고, `/new` 로 새 세션 | 멈춘 뒤의 요청이 이력에 없고 상태 표시가 사라짐. 새 세션은 다시 기록됨 |
 | SI-28 | [WORKING.md 의 '직접 확인하기'](WORKING.md#직접-확인하기) W-1 ~ W-7 | 안내 글이 한 번만 실리고, 시험 없는 새 줄을 `share-info lines` 가 막음 |
+| SI-29 | PC 의 Claude Code 와 다른 리눅스의 Copilot(또는 pi)에 같은 서버를 넣고, 한쪽에서 "이 프로젝트에 여기까지 적고 넘겨줘", 다른 쪽에서 "이어서 해줘" | 뒤의 것이 남은 일을 받고, 웹의 작업 화면에 두 AI 의 이름이 나옴. 안 적으면 모델이 안내를 따르지 않은 것이니 "끝내기 전에 record_save 로 적어줘" 라고 말하고 알려 주기 |
+| SI-30 | VPN 을 끊고 에이전트에게 적게 한 뒤 다시 잇고 `share-info sync` | `team status` 에 기다리는 기록이 나왔다가, 웹에 하나만 생김 |
+| SI-31 | VS Code 의 Copilot 에서 SI-30 을 똑같이 | 실패한 도구를 훅이 알려 주는지는 VS Code 로 확인하지 못함. 안 되면 에이전트가 다시 부르게 하기 |
 
 정책의 근거: [Copilot 의 MCP](https://docs.github.com/en/copilot/concepts/context/mcp), [MCP 허용 목록](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-mcp-usage/configure-mcp-server-access)

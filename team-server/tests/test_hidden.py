@@ -2,6 +2,10 @@
 import json
 import re
 
+import pytest
+
+pytestmark = pytest.mark.together
+
 SECRET, SPACE = "FAKE비밀주제", "FAKE숨은과제"
 
 
@@ -49,11 +53,12 @@ def test_proposing_to_a_hidden_topic_looks_like_a_new_topic(two):
     mark(a, "/k/1/decide")
     a.know(SECRET, body="FAKE 원래 본문", scope="project", name="fake큰과제", ok=True)
     mark(a, "/k/2/decide")
+    assert a.post("/p", name="FAKE 새 과제").status_code == 303                           # 이미 있는 프로젝트끼리 견준다. 구성원은 프로젝트의 이름을 서로 안다
     new = b.raw("knowledge_propose", scope="project", name="FAKE 새 과제", topic="처음 올리는 글", summary="FAKE 요약", body="FAKE 새 본문")
     hid = b.raw("knowledge_propose", scope="project", name="Fake 큰과제", topic=SECRET, summary="FAKE 요약", body="FAKE 새 본문")
     assert text(hid) == text(new).replace("K-3", "K-4")                                    # 글자 하나까지 같은 답 (번호만 다음 것)
     got = b.call("knowledge_read", id="K-4", proposal=True)
-    assert got["where"] == "프로젝트:Fake 큰과제" and got["revision"] == 1                   # 전에 적힌 공간 이름의 꼴도 새지 않는다
+    assert got["where"] == "프로젝트:FAKE 큰 과제" and got["revision"] == 1                  # 프로젝트의 이름은 구성원이 정한 그대로다
     assert "고칠 글이 없습니다" in b.refused("knowledge_propose", scope="project", name="fake큰과제", topic=f"{SECRET}X", summary="s", body="b", base_revision=1)
     assert "K-4 (최신 1판" in a.refused("knowledge_propose", scope="project", name="fake큰과제", topic=SECRET, summary="s", body="b")
     # 한 주제에 글 하나는 사람 쪽에서 지킨다: 따로 승인할 수 없고, 옮기거나 거절한다
@@ -118,7 +123,7 @@ def test_read_only_token(two):
     a.know("FAKE 글", ok=True)
     a.hand()
     a.token = re.search(r"tkmcp_[\w\-]+", a.post("/me", label="fake-읽기", days=90, scope="read").text)[0]
-    assert [t["name"] for t in a.rpc("tools/list").json()["result"]["tools"]] == ["knowledge_search", "knowledge_read", "decision_search", "decision_read", "task_list", "task_read", "handover_list", "handover_read"]
+    assert [t["name"] for t in a.rpc("tools/list").json()["result"]["tools"]] == ["knowledge_search", "knowledge_read", "decision_search", "decision_read", "task_list", "task_read", "handover_list", "handover_read", "project_list", "project_open", "record_find"]
     assert a.call("knowledge_read", id="K-1") and a.call("knowledge_search", query="글")["total"] == 1 and a.call("handover_read", id="H-1") and a.call("handover_list")["total"] == 1
     for tool, args in (("knowledge_propose", {"scope": "common", "topic": "t", "summary": "s", "body": "b"}), ("knowledge_replace", {"id": "K-1", "base_revision": 1, "old_text": "FAKE", "new_text": "x"}),
                        ("knowledge_append", {"id": "K-1", "base_revision": 1, "text": "x"}), ("handover_claim", {"id": "H-1"}), ("handover_post", {})):

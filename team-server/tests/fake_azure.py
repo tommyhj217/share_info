@@ -96,7 +96,7 @@ class Azure:
 
     @property
     def env(self) -> dict[str, str]:
-        return {"AZURE_OPENAI_ENDPOINT": f"http://127.0.0.1:{self.port}", "AZURE_OPENAI_API_KEY": "FAKE-azure-key", "AZURE_OPENAI_DEPLOYMENT_SUMMARY": "fake-deploy", "AZURE_OPENAI_HOST": "127.0.0.1"}
+        return {"AZURE_OPENAI_ENDPOINT": f"http://127.0.0.1:{self.port}", "AZURE_OPENAI_API_KEY": "FAKE-azure-key", "AZURE_OPENAI_DEPLOYMENT_SUMMARY": "fake-deploy", "AZURE_OPENAI_HOST": "127.0.0.1", "TK_AI_SUMMARY": "1"}
 
     def close(self) -> None:
         self.server.shutdown()
