@@ -90,7 +90,7 @@ def test_old_leftovers_fade_and_ended_ones_go(me):
     assert set(me.texts()) == {"FAKE 할 것", "FAKE 막힌 것"}
     me.do(f"/i/{me.item('FAKE 할 것')}/do", "end")
     assert me.texts() == ["FAKE 막힌 것"]
-    me.send(thing("next", "FAKE 할 것"))                         # 같은 세션을 다시 보내도 끝난 채다
+    me.send(thing("next", "FAKE 할 것"), thing("blocked", "FAKE 막힌 것"))      # 같은 세션을 다시 보내도 끝난 채다
     assert me.texts() == ["FAKE 막힌 것"]
 
 
@@ -102,3 +102,13 @@ def test_many_sessions_page_by_page(me):
     assert "FAKE 것 44" in first and "FAKE 것 04" not in first
     second = me.page(more.replace("&amp;", "&"))
     assert all(f"FAKE 것 {n:02}" in second for n in range(5)) and "FAKE 것 05" not in second and json.dumps(second).count("before=") == 0
+
+
+def test_left_work_ends_when_replaced_or_done(me):
+    """세션에서 남은 일을 다시 적으면 앞의 것은 끝난 것이고, 다른 세션에서 같은 말로 했다고 적어도 끝난다."""
+    me.send(thing("next", "FAKE 하나"), thing("next", "FAKE 둘"))
+    me.send(thing("next", "FAKE 둘"), thing("next", "FAKE 셋"))
+    left = lambda: {x["text"] for x in me.api("brief", project=KEY)["items"] if x["kind"] == "next"}  # noqa: E731
+    assert left() == {"FAKE 둘", "FAKE 셋"}
+    me.send(thing("done", "FAKE 둘", at=at()), n=2)
+    assert left() == {"FAKE 셋"}

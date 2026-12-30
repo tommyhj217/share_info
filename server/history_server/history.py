@@ -59,6 +59,11 @@ def _time(v: Any) -> str:
     return min(v, stamp())
 
 
+def _name(kind: str, text: str) -> str:
+    """같은 종류의 같은 말이면 같은 것."""
+    return hashlib.sha256(f"{kind}:{name_key(text)}".encode()).hexdigest()[:32]
+
+
 def read(d: dict[str, Any]) -> dict[str, Any]:
     """받은 글을 저장할 모양으로. 가리고 길이를 본다. 모르는 칸(대화, 명령의 출력 따위)이 있으면 받지 않는다."""
     known = {"project", "session", "tool", "title", "started", "ended", "items", "commits", "checks", "files"}
@@ -73,7 +78,7 @@ def read(d: dict[str, Any]) -> dict[str, Any]:
         text, why = _str(x, "text", TEXT, False), _str(x, "why", TEXT)
         topic = text.partition(" = ")[0] if " = " in text and x["kind"] in ("decision", "fact") else ""
         items.append({"kind": x["kind"], "topic": name_key(topic), "text": text, "why": why, "files": json.dumps(_files(x.get("files") or [], 20), ensure_ascii=False),
-                      "said": int(x.get("said") is True), "why_said": int(bool(why) and x.get("why_said") is True), "at": _time(x.get("at")), "key": hashlib.sha256(f"{x['kind']}:{name_key(text)}".encode()).hexdigest()[:32]})
+                      "said": int(x.get("said") is True), "why_said": int(bool(why) and x.get("why_said") is True), "at": _time(x.get("at")), "key": _name(x["kind"], text)})
     commits = [{"id": x["id"], "title": _str(x, "title", TEXT)} for x in _list(d, "commits", 50) if re.fullmatch(r"[0-9a-f]{7,40}", str(x.get("id")))]
     checks = [{"name": _str(x, "name", 80, False), "result": x["result"], "at": _time(x.get("at"))} for x in _list(d, "checks", 30) if x.get("result") in CHECK]
     return {"key": d["session"], "tool": d["tool"], "title": _str(d, "title", TEXT, False), "started": _time(d.get("started")), "ended": _time(d.get("ended")), "items": items,
@@ -113,6 +118,12 @@ def take(store: Store, me: Me, d: dict[str, Any]) -> dict[str, Any]:
             new += 1
             if x["topic"]:
                 _replace(db, me, pid, iid, x)
+            if x["kind"] == "done":                            # 남은 일로 적었던 것을 같은 말로 '했다' 고 적으면 끝난 것이다
+                db.execute("UPDATE items SET state='end' WHERE project=? AND person=? AND kind IN ('next','blocked') AND state='' AND gone='' AND at<=? AND key IN (?,?)", (pid, me.id, x["at"], *(_name(k, x["text"]) for k in ("next", "blocked"))))
+        now_left = {x["key"] for x in s["items"]}
+        for k, r in have.items():                              # 남은 일은 그 세션에서 마지막으로 적은 것이 지금 것이다
+            if r["kind"] in ("next", "blocked") and k not in now_left and not r["state"] and not r["edited"] and not r["gone"]:
+                db.execute("UPDATE items SET state='end' WHERE id=?", (r["id"],))
         if new or not old:
             db.execute("UPDATE sessions SET stored=? WHERE id=?", (now, sid))
             log(db, me.id, "이력 받음", f"S-{sid} +{new}")
