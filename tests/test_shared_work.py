@@ -260,6 +260,6 @@ def test_a_save_cut_in_the_middle_arrives_once(server, pcs, tmp_path, llm, which
     assert server.line.cut and me.wait(lambda: me.waiting() == 1) and "이 컴퓨터에 두었습니다" in text(requests(log)[-1])
     assert a.mcp("record_find", project=f"P-{a.pid}")["total"] == (mode == "lose")
     server.line.mode = "ok"
-    me.cli("sync")
+    said = me.cli("sync")
     got = a.mcp("record_find", project=f"P-{a.pid}")
-    assert got["total"] == 1 and me.waiting() == 0 and got["items"][0]["by"] == me.name
+    assert got["total"] == 1 and me.waiting() == 0 and got["items"][0]["by"] == me.name, said

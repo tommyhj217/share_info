@@ -1,6 +1,7 @@
 """PC 쪽의 공통 기록: 무엇이 나가고 무엇이 안 나가나, 끊겼을 때, 구성원에서 빠졌을 때. 팀 서버는 흉내이고 글은 모두 FAKE. 실제 서버와 이어 보는 것은 test_shared_work.py."""
 import json
 import sqlite3
+import threading
 
 import pytest
 from conftest import git
@@ -332,3 +333,22 @@ def test_offline_everything_local_still_works(on, srv):
     assert "다시 보냅니다" in team.sync() and left(on) == 1 and desk.view(t).next == "FAKE"
     with pytest.raises(Refused):
         common.outgoing(on, 99)
+
+
+def test_a_person_who_syncs_waits_for_the_one_already_sending(on, srv):
+    """도구가 닫히며 뜬 보내기가 아직 도는 순간에 사람이 부른 sync 도 그냥 돌아서지 않는다. 뒤에서 뜬 것은 기다리지 않는다."""
+    Desk(on).note(Desk(on).create("FAKE 일"), "next", "FAKE 기다리던 것")
+    held, let = threading.Event(), threading.Event()
+
+    def other():
+        with team._only_one() as mine:
+            assert mine
+            held.set()
+            let.wait(10)
+    t = threading.Thread(target=other)
+    t.start()
+    assert held.wait(5) and "보내는 중" in team.sync() and not srv.bodies()
+    threading.Timer(0.6, let.set).start()
+    said = team.sync(all_now=True)
+    t.join()
+    assert "보내는 중" not in said and [b["call"]["items"][0]["text"] for b in srv.bodies()] == ["FAKE 기다리던 것"] and left(on) == 0
