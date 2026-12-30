@@ -15,6 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from . import web
 from .backup import Daily
 from .store import Store
+from .wiki import Writer
 
 # Referrer-Policy 를 no-referrer 로 두면 브라우저가 폼에 Origin: null 을 보내 same_origin 검사에 걸린다
 HEADERS = {
@@ -50,18 +51,19 @@ class Front:
         await self.app(scope, receive, out)
 
 
-def create(store: Store, base_url: str, port: int, daily: Daily) -> ASGIApp:
+def create(store: Store, base_url: str, port: int, daily: Daily, writer: Writer) -> ASGIApp:
     u = urlsplit(base_url)
     if u.scheme not in ("http", "https") or not u.netloc or u.path or u.query:
         raise SystemExit("TK_BASE_URL 은 http://서버주소:8080 처럼 적어 주세요. 뒤에 경로를 붙이지 않습니다.")
 
     @asynccontextmanager
     async def life(_: Starlette) -> AsyncIterator[None]:
-        t = threading.Thread(target=daily.run, name="backup", daemon=True)
-        t.start()
+        ts = [threading.Thread(target=x.run, name=type(x).__name__, daemon=True) for x in (daily, writer)]
+        for t in ts:
+            t.start()
         yield
-        daily.stop.set()
-        t.join(10)                                             # 만들던 백업이 있으면 마치고 끈다
+        daily.stop.set(), writer.stop.set()
+        ts[0].join(10)                                         # 만들던 백업이 있으면 마치고 끈다. 쓰던 위키는 다음에 다시 쓴다
 
     async def missing(_: Request, __: Exception) -> Response:
         return PlainTextResponse("그런 화면이 없습니다.", 404)

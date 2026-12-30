@@ -3,7 +3,7 @@
 {% if problem %}<div class="warn">{{ problem }}</div>{% endif %}
 {% if items %}<form class="bar" method="get" action="/find"><input class="grow" name="q" placeholder="모든 프로젝트에서 찾기: 낱말, 파일, 커밋 번호" aria-label="찾을 낱말"><button>찾기</button></form>
 <div class="grid">{% for p in items %}<section class="panel"><div class="panel-head"><h2><a href="/p/{{ p.id }}">{{ p.name }}</a></h2>{% if p.new %}<span class="badge badge-accent">동료가 새로 공개 {{ p.new }}</span>{% endif %}</div>
-<ul class="nums"><li><b>{{ p.sessions }}</b>세션</li><li><b>{{ p.know }}</b>지식</li><li><b>{{ p.left }}</b>남은 일</li><li><b>{{ p.open }}</b>내가 공개함</li><li><b>{{ p.people }}</b>명</li></ul>
+<ul class="nums"><li><b>{{ p.know }}</b>지식</li><li><b>{{ p.left }}</b>남은 일</li><li><b>{{ p.sessions }}</b>세션</li><li><b>{{ p.open }}</b>내가 공개함</li><li><b>{{ p.people }}</b>명</li></ul>
 <ul class="short">{% for s in p.recent %}<li>{% if s.id %}<a href="/s/{{ s.id }}">{{ s.title|short }}</a>{% else %}<a href="/p/{{ p.id }}">{{ s['items'][0].text|short }}</a>{% endif %} <span class="by">{{ s.by if not s.mine }} {{ s.ai }} · {{ s.ended|ago }}</span></li>{% else %}<li class="muted">켰지만 아직 쌓인 것이 없습니다. 이 저장소에서 에이전트 세션을 새로 열어 일하면 나옵니다.</li>{% endfor %}</ul></section>{% endfor %}</div>
 {% else %}<div class="empty"><h2>아직 쌓인 것이 없습니다</h2><p>PC 의 저장소에서 아래를 한 번 하면, 다음에 여는 Claude Code · Copilot · pi 세션부터 저절로 쌓입니다.</p><pre>share-info connect {{ base_url }}
 cd 내-프로젝트

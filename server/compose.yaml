@@ -10,6 +10,16 @@ services:
       # HTTPS. 인증서와 키를 certs 폴더에 두고 .env 에 두 줄을 적는다
       TK_TLS_CERT: ${TK_TLS_CERT:-}
       TK_TLS_KEY: ${TK_TLS_KEY:-}
+      # 위키를 쓰는 Azure OpenAI
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
+      AZURE_OPENAI_HOST: ${AZURE_OPENAI_HOST:-}
+      AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-}
+      AZURE_OPENAI_CA: ${AZURE_OPENAI_CA:-}
+      TK_AI_DAILY_TOKENS: ${TK_AI_DAILY_TOKENS:-1000000}
+      TK_WIKI_QUIET: ${TK_WIKI_QUIET:-60}
+      TK_WIKI_REST: ${TK_WIKI_REST:-600}
     volumes:
       - data:/data
       - ./certs:/certs:ro

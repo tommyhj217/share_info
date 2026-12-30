@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% from "_parts.html" import thing %}{% block title %}팀 지식{% endblock %}{% block main %}<h1>팀 지식</h1>
+<p class="hint">프로젝트가 달라도 쓸모 있는 것을 모읍니다. 요점이나 세션에서 '팀 전체에 공개' 를 누른 것만 나오고, 이 서버에 계정이 있는 모두가 봅니다.</p>
+{% for name, xs in rows|groupby('project_name') %}<section class="panel"><h2>{{ name }}</h2><ul class="things">{% for x in xs %}{{ thing(x, me, '/team', true) }}{% endfor %}</ul></section>{% else %}<div class="empty"><p>아직 없습니다.</p></div>{% endfor %}{% endblock %}

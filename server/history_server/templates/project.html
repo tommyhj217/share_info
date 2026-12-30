@@ -1,15 +1,23 @@
 {% extends "base.html" %}{% from "_parts.html" import entry, thing, hid %}{% block title %}{{ p.name }}{% endblock %}{% block main %}
 {% set here = '/p/' ~ p.id ~ ('?show=' ~ tab if tab) %}
 <div class="page-head"><h1>{{ p.name }}</h1><a class="btn primary" href="/p/{{ p.id }}/set">설정과 구성원 {{ who|length }}명</a></div>
-<nav class="view-switch" aria-label="보기">{% for k, name in (('', '이력'), ('know', '지식 ' ~ counts.know), ('left', '남은 일 ' ~ counts.left)) %}<a href="/p/{{ p.id }}{{ '?show=' ~ k if k }}"{% if k == tab %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<nav class="view-switch" aria-label="보기">{% for k, name in (('', '위키'), ('log', '이력'), ('all', '요점 모두')) %}<a href="/p/{{ p.id }}{{ '?show=' ~ k if k }}"{% if k == tab %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 <form class="bar" method="get" action="/find"><input class="grow" name="q" placeholder="이 프로젝트에서 찾기: 낱말, 파일, 커밋 번호" aria-label="찾을 낱말"><input type="hidden" name="p" value="{{ p.id }}"><button>찾기</button></form>
-{% if not tab %}
-<p class="hint">{{ '새로 쌓이는 내 것을 구성원이 바로 봅니다.' if p.auto else "내 것은 '공개하기' 를 누르기 전에는 나만 봅니다." }}</p>
+{% if w %}
+{% if not w.count %}<div class="empty"><h2>아직 쓸 것이 없습니다</h2><p>이 저장소에서 에이전트 세션을 새로 열어 일하면, 에이전트가 정리한 요점이 모여 위키가 저절로 써집니다.</p></div>{% else %}
+<p class="hint">{% if w.written %}AI 가 요점으로 썼습니다 ({{ w.built|when }}). 번호를 누르면 근거가 나오고, 틀린 것은 거기서 고칩니다.{% if w.waiting %} 새 요점이 있어 곧 다시 씁니다.{% endif %}{% elif w.problem %}요점을 그대로 보여 줍니다. {{ w.problem }}{% else %}요점을 그대로 보여 줍니다. 위키 글은 곧 써집니다.{% endif %}{% if w.written and w.problem %} {{ w.problem }}{% endif %}</p>
+<nav class="toc" aria-label="위키의 차례">{% for g in w.pages if g.parts or g.rest %}<a href="#{{ g.key }}">{{ g.name }}</a>{% endfor %}</nav>
+{% for g in w.pages if g.parts or g.rest %}<section class="panel wiki" id="{{ g.key }}"><h2>{{ g.name }}</h2>
+{% for s in g.parts %}{% if s.title %}<h3>{{ s.title }}</h3>{% endif %}<ul>{% for x in s.lines %}<li>{{ x.text }}{% if not x.sure and g.key != 'overview' %} <span class="badge" title="에이전트가 적은 것으로 썼습니다. 사람이 확인하지 않았습니다">확인 전</span>{% endif %} {% for r in x.refs %}<a class="ref" href="/i/{{ r.id }}" title="{{ r.tip }}">{{ r.ref }}</a>{% endfor %}</li>{% endfor %}</ul>{% endfor %}
+{% if g.rest %}{% if g.parts %}<h3 class="hint">아직 글에 들지 않은 요점</h3>{% endif %}<ul class="things">{% for x in g.rest %}{{ thing(x, me, here, true) }}{% endfor %}</ul>{% endif %}</section>{% endfor %}{% endif %}
+{% if days %}<h2>최근 이력</h2><ul class="rows">{% for s in days %}<li>{% if s.id %}<a href="/s/{{ s.id }}">{{ s.title }}</a>{% else %}<a href="/i/{{ s['items'][0].id }}">{{ s['items'][0].text }}</a>{% endif %}{% if not s.mine and s.shared > p.looked %} <span class="badge badge-accent">새로</span>{% endif %}<div class="by">{{ s.by }} · {{ s.ai }} · {{ s.ended|ago }}</div></li>{% endfor %}</ul>{% endif %}
+{% elif tab == 'log' %}
+<p class="hint">{{ '새로 쌓이는 내 것을 구성원이 바로 봅니다.' if p.auto else "내 것은 공개를 누르기 전에는 나만 봅니다." }}</p>
 {% if days|selectattr('mine', 'false')|selectattr('shared', 'gt', p.looked)|list %}<form class="bar" method="post" action="/p/{{ p.id }}/set">{{ hid(me, here) }}<button name="do" value="look">'새로' 표시 지우기</button></form>{% endif %}
 {% set ns = namespace(day='') %}{% for s in days %}{% if (s.ended|when)[:10] != ns.day %}{% set ns.day = (s.ended|when)[:10] %}<div class="day">{{ ns.day }}</div>{% endif %}{{ entry(s, me, here, p.looked) }}
-{% else %}<div class="empty"><p>아직 없습니다. 이 저장소에서 에이전트 세션을 새로 열어 일하면, 답이 끝날 때마다 여기에 쌓입니다.</p></div>{% endfor %}
-{% if more %}<p><a class="btn" href="/p/{{ p.id }}?before={{ more|urlencode }}">더 오래된 것</a></p>{% endif %}
+{% else %}<div class="empty"><p>아직 없습니다. 이 저장소에서 에이전트 세션을 새로 열어 일하면 여기에 쌓입니다.</p></div>{% endfor %}
+{% if more %}<p><a class="btn" href="/p/{{ p.id }}?show=log&amp;before={{ more|urlencode }}">더 오래된 것</a></p>{% endif %}
 {% else %}
-<p class="hint">{{ "정한 것, 안 된 것, 지식만 모았습니다. '확인 전' 은 에이전트가 적은 것이라 틀릴 수 있습니다." if tab == 'know' else '30일 안에 적은 남은 일과 막힌 것입니다. 끝난 것은 끝남을 누르세요.' }}</p>
+<p class="hint">바뀐 것과 틀린 것까지 모두 나옵니다. '확인 전' 은 에이전트가 적은 것이라 틀릴 수 있습니다.</p>
 {% if rows %}<div class="entry"><ul class="things">{% for x in rows %}{{ thing(x, me, here, true) }}{% endfor %}</ul></div>{% else %}<div class="empty"><p>아직 없습니다.</p></div>{% endif %}
 {% endif %}{% endblock %}

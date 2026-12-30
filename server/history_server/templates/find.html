@@ -1,4 +1,4 @@
 {% extends "base.html" %}{% from "_parts.html" import thing %}{% block title %}찾기{% endblock %}{% block main %}<h1>찾기</h1>
 <form class="bar" method="get"><input class="grow" name="q" value="{{ q }}" placeholder="낱말, 파일, 커밋 번호" aria-label="찾을 낱말" autofocus><select name="p" aria-label="프로젝트"><option value="">모든 프로젝트</option>{% for p in menu %}<option value="{{ p.id }}"{{ ' selected' if p.id == pid }}>{{ p.name }}</option>{% endfor %}</select><button>찾기</button></form>
-<p class="hint">내 것과, 함께 보는 프로젝트에서 동료가 공개한 것에서 찾습니다.</p>
+<p class="hint">내 것과, 동료가 프로젝트나 팀 전체에 공개한 것에서 찾습니다.</p>
 {% if got %}<div class="entry"><ul class="things">{% for x in got %}{% if x.kind is defined %}{{ thing(x, me, '/find?q=' ~ q|urlencode, true) }}{% else %}<li><span class="kind">이력</span><div><a class="text" href="/s/{{ x.id }}">{{ x.title }}</a>{% if x.excerpt %}<div class="muted">{{ x.excerpt }}</div>{% endif %}<div class="by">{{ x.project_name }} · {{ x.by }} · {{ x.ai }} · {{ x.ended|when }}</div></div></li>{% endif %}{% endfor %}</ul></div>{% elif q %}<div class="empty"><p>찾지 못했습니다.</p></div>{% endif %}{% endblock %}

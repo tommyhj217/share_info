@@ -10,13 +10,13 @@ from conftest import KEY, at, pack, thing
 def test_what_is_received_is_shown(me):
     sid = me.send(thing("done", "FAKE 변환 함수를 만들었다"), thing("decision", "FAKE 단위는 mm", why="FAKE 도면이 mm 라서", said=True), thing("failed", "FAKE 반올림으로는 안 됨", files=["src/a.py"]), thing("next", "FAKE 음수 처리"),
                   title="FAKE 변환 함수를 만들었다", tool="copilot-cli", commits=[{"id": "a1b2c3d4e5f6", "title": "FAKE 커밋"}], checks=[{"name": "pytest", "result": "pass", "at": at()}], files=["src/a.py", "/etc/x", "../y"])
-    home, project, page = me.page("/"), me.page(f"/p/{me.pid}"), me.page(f"/s/{sid}")
+    home, project, page = me.page("/"), me.page(f"/p/{me.pid}?show=log"), me.page(f"/s/{sid}")
     assert "FAKE 변환 함수를 만들었다" in home and "FAKE 프로젝트" in home
     for want in ("FAKE 단위는 mm", "FAKE 도면이 mm 라서", "FAKE 반올림으로는 안 됨", "FAKE 음수 처리", "Copilot CLI", "내가 말함", "확인 전", "나만 보임", "pytest 통과", "a1b2c3d4e"):
         assert want in project, want
     assert "src/a.py" in page and "/etc/x" not in page and "../y" not in page
-    assert "FAKE 단위는 mm" in me.page(f"/p/{me.pid}?show=know") and "FAKE 음수 처리" not in me.page(f"/p/{me.pid}?show=know")
-    assert "FAKE 음수 처리" in me.page(f"/p/{me.pid}?show=left")
+    wiki = me.page(f"/p/{me.pid}")
+    assert all(x in wiki for x in ("FAKE 단위는 mm", "FAKE 음수 처리", "FAKE 반올림으로는 안 됨", "AZURE_OPENAI_ENDPOINT")) and "FAKE 음수 처리" in me.page(f"/p/{me.pid}?show=all")
     got = {x["text"]: x for x in me.api("brief", project=KEY)["items"]}
     assert got["FAKE 단위는 mm"]["basis"] == "사람이 말함" and got["FAKE 단위는 mm"]["why_by"] == "에이전트가 적음" and "확인 전" in got["FAKE 반올림으로는 안 됨"]["basis"] and "FAKE 변환 함수를 만들었다" not in got
 
@@ -45,7 +45,7 @@ def test_deciding_again_replaces_only_my_own_words(me):
     assert set(me.texts()) == {"FAKE 단위 = mm", "FAKE 단위 = cm"}
     me.send(thing(text="FAKE 단위 = inch", said=True, at=at(minutes=1)), n=3)
     assert me.texts() == ["FAKE 단위 = inch"]
-    page = me.page(f"/p/{me.pid}?show=know")
+    page = me.page(f"/p/{me.pid}?show=all")
     assert page.count("바뀜") == 2 and "FAKE 단위 = mm" in me.page(f"/i/{me.item('FAKE 단위 = inch')}")
     me.send(thing(text="FAKE 단위 = 늦게 온 옛말", said=True, at=at(hours=3)), n=4)
     assert me.texts() == ["FAKE 단위 = inch"]
@@ -97,8 +97,8 @@ def test_old_leftovers_fade_and_ended_ones_go(me):
 def test_many_sessions_page_by_page(me):
     for n in range(45):
         me.send(thing(text=f"FAKE 것 {n:02}"), n=n, ended=at(minutes=100 - n))
-    first = me.page(f"/p/{me.pid}")
-    more = re.search(r'href="(/p/\d+\?before=[^"]+)"', first)[1]
+    first = me.page(f"/p/{me.pid}?show=log")
+    more = re.search(r'href="(/p/\d+\?show=log&amp;before=[^"]+)"', first)[1]
     assert "FAKE 것 44" in first and "FAKE 것 04" not in first
-    second = me.page(more)
+    second = me.page(more.replace("&amp;", "&"))
     assert all(f"FAKE 것 {n:02}" in second for n in range(5)) and "FAKE 것 05" not in second and json.dumps(second).count("before=") == 0

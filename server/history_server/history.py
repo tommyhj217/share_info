@@ -2,7 +2,7 @@
 
 세션 하나를 통째로 받아 합친다(`take`). 같은 것을 몇 번 다시 보내도 결과가 같으므로, 보낸 쪽은 답을 받을 때까지 다시 보내면 된다.
 사람이 웹에서 고치거나 지우거나 거둔 것은 다시 와도 되살아나지 않는다.
-보이는 것은 '내 것' 과 '구성원으로 있는 프로젝트에서 공개한 것' 뿐이고, 읽는 SQL 은 모두 `SEE` 를 붙인다.
+보이는 것은 '내 것', '구성원으로 있는 프로젝트에서 공개한 것', '팀 전체로 공개한 것' 뿐이고, 읽는 SQL 은 모두 `SEE` 를 붙인다. 바꾸는 SQL 은 구성원일 때만인 `IN` 을 붙인다.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import sqlite3
 from collections.abc import Iterable
 from typing import Any
 
-from . import people
+from . import people, wiki
 from .atrimem import search
 from .people import Me
 from .store import Refused, Store, later, line, log, name_key, stamp
@@ -22,10 +22,12 @@ KINDS = {"done": "한 일", "decision": "정한 것", "failed": "안 된 것", "
 KNOW, LEFT = ("decision", "failed", "fact"), ("next", "blocked")
 CHECK = {"pass": "통과", "fail": "실패", "unknown": "결과 모름"}
 TOOLS = {"claude-code": "Claude Code", "copilot-cli": "Copilot CLI", "copilot-vscode": "VS Code Copilot", "pi": "pi"}
-SEE = "x.gone='' AND (x.person=:me OR x.shared<>'') AND EXISTS(SELECT 1 FROM members m WHERE m.project=x.project AND m.person=:me)"
-ITEMS = (f"SELECT x.*, w.name AS by, s.title AS session_title, s.shared AS session_shared, p.name AS project_name, p.key AS project_key FROM items x JOIN people w ON w.id=x.person JOIN sessions s ON s.id=x.session "
+_MEMBER = "EXISTS(SELECT 1 FROM members m WHERE m.project=x.project AND m.person=:me)"
+IN = f"x.gone='' AND (x.person=:me OR x.shared<>'') AND {_MEMBER}"
+SEE = f"({IN} OR x.gone='' AND x.shared<>'' AND x.wide=1)"
+ITEMS = (f"SELECT x.*, {_MEMBER} AS inside, w.name AS by, s.title AS session_title, s.shared AS session_shared, s.wide AS session_wide, p.name AS project_name, p.key AS project_key FROM items x JOIN people w ON w.id=x.person JOIN sessions s ON s.id=x.session "
          f"JOIN projects p ON p.id=x.project WHERE {SEE}")
-SESSIONS = f"SELECT x.*, w.name AS by, p.name AS project_name, p.key AS project_key FROM sessions x JOIN people w ON w.id=x.person JOIN projects p ON p.id=x.project WHERE {SEE}"
+SESSIONS = f"SELECT x.*, {_MEMBER} AS inside, w.name AS by, p.name AS project_name, p.key AS project_key FROM sessions x JOIN people w ON w.id=x.person JOIN projects p ON p.id=x.project WHERE {SEE}"
 MOST_ITEMS, TEXT = 300, 400
 NOTHING = "그런 기록이 없습니다."
 
@@ -112,6 +114,7 @@ def take(store: Store, me: Me, d: dict[str, Any]) -> dict[str, Any]:
             if x["topic"]:
                 _replace(db, me, pid, iid, x)
         if new or not old:
+            db.execute("UPDATE sessions SET stored=? WHERE id=?", (now, sid))
             log(db, me.id, "이력 받음", f"S-{sid} +{new}")
     return {"id": f"S-{sid}", "new": new}
 
@@ -127,14 +130,14 @@ def _replace(db: sqlite3.Connection, me: Me, pid: int, iid: int, x: dict[str, An
 
 # ---- 보기
 def _item(r: sqlite3.Row, me: Me) -> dict[str, Any]:
-    d = {**dict(r), "files": json.loads(r["files"]), "mine": r["person"] == me.id, "name": KINDS[r["kind"]], "ai": TOOLS[r["tool"]]}
-    if not d["mine"] and not d["session_shared"]:
+    d = {**dict(r), "files": json.loads(r["files"]), "mine": r["person"] == me.id and bool(r["inside"]), "name": KINDS[r["kind"]], "ai": TOOLS[r["tool"]]}
+    if not d["mine"] and not (d["session_shared"] and (d["inside"] or d["session_wide"])):
         d["session_title"] = ""                                # 항목만 공개한 세션의 제목은 보이지 않는다
     return d
 
 
 def _session(r: sqlite3.Row, me: Me) -> dict[str, Any]:
-    return {**dict(r), **{k: json.loads(r[k]) for k in ("commits", "files", "checks")}, "mine": r["person"] == me.id, "ai": TOOLS[r["tool"]], "items": []}
+    return {**dict(r), **{k: json.loads(r[k]) for k in ("commits", "files", "checks")}, "mine": r["person"] == me.id and bool(r["inside"]), "ai": TOOLS[r["tool"]], "items": []}
 
 
 def _once(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -160,7 +163,7 @@ def feed(db: sqlite3.Connection, me: Me, project: int, most: int = 40, before: s
         if x["session"] in by:
             by[x["session"]]["items"].append(x)
         elif not x["mine"] and not x["session_shared"] and (not before or x["at"] < before) and x["at"] >= low:
-            s = loose.setdefault(x["session"], {"id": 0, "title": "", "by": x["by"], "ai": x["ai"], "ended": x["at"], "mine": False, "shared": x["shared"], "items": [], "commits": [], "files": [], "checks": []})
+            s = loose.setdefault(x["session"], {"id": 0, "title": "", "by": x["by"], "ai": x["ai"], "ended": x["at"], "mine": False, "shared": x["shared"], "wide": 0, "items": [], "commits": [], "files": [], "checks": []})
             s["items"].append(x)
             s["ended"], s["shared"] = max(s["ended"], x["at"]), max(s["shared"], x["shared"])
     return sorted([*rows, *loose.values()], key=lambda s: s["ended"], reverse=True)
@@ -176,6 +179,12 @@ def items(db: sqlite3.Connection, me: Me, project: int, kinds: tuple[str, ...], 
 def left(db: sqlite3.Connection, me: Me, project: int) -> list[dict[str, Any]]:
     """아직 남은 일. 30일이 지난 것은 뺀다. 끝났는지는 사람이 정한다."""
     return [x for x in items(db, me, project, LEFT, live=True) if x["at"] > later(days=-30)]
+
+
+def team(db: sqlite3.Connection, me: Me, but: int = 0, most: int = 300) -> list[dict[str, Any]]:
+    """팀 전체로 공개한 지식. 어느 프로젝트에서 나왔든 이 서버에 계정이 있으면 본다."""
+    rows = db.execute(f"{ITEMS} AND x.wide=1 AND x.project<>:but AND x.kind IN ('decision','failed','fact') AND x.state NOT IN ('no','end') AND x.replaced IS NULL ORDER BY x.at DESC, x.id DESC", {"me": me.id, "but": but})
+    return _once(_item(r, me) for r in rows)[:most]
 
 
 def session(db: sqlite3.Connection, me: Me, sid: int) -> dict[str, Any]:
@@ -253,7 +262,7 @@ def told(x: dict[str, Any]) -> dict[str, Any]:
                 "files": x["files"][:20], "commits": x["commits"]}
     basis = "사람이 맞다고 함" if x["state"] == "ok" else "사람이 말함" if x["said"] else "에이전트가 적음, 확인 전"
     return {"id": f"I-{x['id']}", "kind": x["kind"], "name": x["name"], "text": x["text"], "why": x["why"], "why_by": ("사람이 말함" if x["why_said"] else "에이전트가 적음") if x["why"] else "", "files": x["files"], "project": x["project_name"],
-            "by": x["by"], "mine": x["mine"], "ai": x["ai"], "at": x["at"], "basis": basis, "old": bool(x["replaced"]), "state": x["state"]}
+            "by": x["by"], "mine": x["mine"], "ai": x["ai"], "at": x["at"], "basis": basis, "team": bool(x["wide"]), "old": bool(x["replaced"]), "state": x["state"]}
 
 
 def brief(store: Store, me: Me, key: str) -> dict[str, Any]:
@@ -263,6 +272,7 @@ def brief(store: Store, me: Me, key: str) -> dict[str, Any]:
             raise Refused(people.NONE)
         mine = {"me": me.id, "p": p["id"]}
         return {"project": {"id": p["id"], "name": p["name"]}, "items": [told(x) for x in [*items(db, me, p["id"], KNOW, live=True), *left(db, me, p["id"])]],
+                "team": [told(x) for x in team(db, me, but=p["id"], most=100)], "overview": wiki.overview(db, me, p["id"]),
                 "sessions": [told(_session(r, me)) for r in db.execute(f"{SESSIONS} AND x.project=:p ORDER BY x.ended DESC LIMIT 20", mine)]}
 
 
@@ -273,26 +283,26 @@ def found(store: Store, me: Me, q: str) -> dict[str, Any]:
 
 # ---- 웹에서만: 공개하기, 맞음·틀림, 고치기, 지우기. 모두 본인의 것만
 def act(store: Store, me: Me, kind: str, ids: list[int], do: str, form: dict[str, str]) -> None:
-    if kind not in ("s", "i") or do not in ("open", "close", "delete", "ok", "no", "end", "", "edit"):
+    if kind not in ("s", "i") or do not in ("open", "team", "close", "delete", "ok", "no", "end", "", "edit"):
         raise Refused("모르는 요청입니다.")
     table, sign = ("sessions", "S") if kind == "s" else ("items", "I")
     with store.write() as db:
         for i in ids:
-            r = db.execute(f"SELECT x.* FROM {table} x WHERE x.id=:id AND x.person=:me AND {SEE}", {"id": i, "me": me.id}).fetchone()
+            r = db.execute(f"SELECT x.* FROM {table} x WHERE x.id=:id AND x.person=:me AND {IN}", {"id": i, "me": me.id}).fetchone()
             if not r:
                 raise Refused(NOTHING)
-            if do in ("open", "close"):
-                on = stamp() if do == "open" else ""
-                db.execute(f"UPDATE {table} SET shared=? WHERE id=?", (on, i))
+            if do in ("open", "team", "close"):
+                on, wide = "" if do == "close" else stamp(), int(do == "team")
+                db.execute(f"UPDATE {table} SET shared=?, wide=? WHERE id=?", (on, wide, i))
                 if kind == "s":                                # 세션을 공개하면 거기서 나온 것까지
-                    db.execute("UPDATE items SET shared=? WHERE session=? AND gone=''", (on, i))
+                    db.execute("UPDATE items SET shared=?, wide=? WHERE session=? AND gone=''", (on, wide, i))
             elif do == "delete":                               # 글은 지우고, 다시 와도 받지 않도록 자리만 남긴다
                 db.execute("DELETE FROM past WHERE item IN (SELECT id FROM items WHERE session=?)" if kind == "s" else "DELETE FROM past WHERE item=?", (i,))
                 if kind == "s":
                     db.execute("DELETE FROM items WHERE session=?", (i,))
-                    db.execute("UPDATE sessions SET gone=?, shared='', title='', commits='[]', files='[]', checks='[]' WHERE id=?", (stamp(), i))
+                    db.execute("UPDATE sessions SET gone=?, shared='', wide=0, title='', commits='[]', files='[]', checks='[]' WHERE id=?", (stamp(), i))
                 else:
-                    db.execute("UPDATE items SET gone=?, shared='', text='', why='', files='[]', topic='' WHERE id=?", (stamp(), i))
+                    db.execute("UPDATE items SET gone=?, shared='', wide=0, text='', why='', files='[]', topic='' WHERE id=?", (stamp(), i))
                     db.execute("UPDATE items SET replaced=NULL WHERE replaced=?", (i,))
             elif kind == "s":
                 raise Refused("모르는 요청입니다.")
@@ -304,4 +314,6 @@ def act(store: Store, me: Me, kind: str, ids: list[int], do: str, form: dict[str
                 if (do == "end") > (r["kind"] in LEFT):
                     raise Refused("남은 일과 막힘만 끝낼 수 있습니다.")
                 db.execute("UPDATE items SET state=? WHERE id=?", (do, i))
-            log(db, me.id, {"open": "공개함", "close": "공개 거둠", "delete": "지움", "ok": "맞음", "no": "틀림", "end": "끝남", "": "확인 전으로", "edit": "고침"}[do], f"{sign}-{i}")
+            if do in ("delete", "edit", "close"):               # 그 말이 든 위키 글을 남기지 않는다. 위키는 곧 다시 써진다
+                db.execute("UPDATE wikis SET body='', sources='{}', hash='' WHERE project=?", (r["project"],))
+            log(db, me.id, {"open": "공개함", "team": "팀 전체에 공개함", "close": "공개 거둠", "delete": "지움", "ok": "맞음", "no": "틀림", "end": "끝남", "": "확인 전으로", "edit": "고침"}[do], f"{sign}-{i}")

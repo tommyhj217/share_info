@@ -8,7 +8,7 @@ from conftest import KEY, at, pack, thing
 
 def everywhere(p, pid):
     """그 사람이 볼 수 있는 모든 자리."""
-    return "".join([p.page("/"), *(p.web.get(f"/p/{pid}{q}").text for q in ("", "?show=know", "?show=left")), p.page("/find?q=FAKE"), p.raw("brief", project=KEY).text, p.raw("find", q="FAKE").text])
+    return "".join([p.page("/"), *(p.web.get(f"/p/{pid}{q}").text for q in ("", "?show=log", "?show=all")), p.page("/find?q=FAKE"), p.raw("brief", project=KEY).text, p.raw("find", q="FAKE").text])
 
 
 def test_nothing_is_seen_until_opened(two):
@@ -45,7 +45,7 @@ def test_only_the_owner_changes_their_things(two):
     sid = a.send(thing(text="FAKE 가의 것"))
     a.do(f"/s/{sid}/do", "open")
     iid = a.item("FAKE 가의 것")
-    for do in ("open", "close", "delete", "ok", "no", "edit"):
+    for do in ("open", "team", "close", "delete", "ok", "no", "edit"):
         assert b.post(f"/i/{iid}/do", do=do, text="FAKE 바꿈").status_code == 404
         assert b.post(f"/s/{sid}/do", do=do).status_code == 404
     assert "FAKE 가의 것" in b.texts() and 'value="delete"' not in b.page(f"/i/{iid}")
@@ -137,7 +137,7 @@ def test_the_same_words_opened_by_two_people_keep_both_names(two):
 def test_new_marks_go_away(two):
     a, b = two
     a.do(f"/s/{a.send(thing())}/do", "open")
-    assert "새로 공개 1" in b.page("/") and "badge-accent\">새로<" in b.page(f"/p/{a.pid}")
+    assert "새로 공개 1" in b.page("/") and "badge-accent\">새로<" in b.page(f"/p/{a.pid}") + b.page(f"/p/{a.pid}?show=log")
     b.do(f"/p/{a.pid}/set", "look")
     assert "새로 공개" not in b.page("/") and "badge-accent\">새로<" not in b.page(f"/p/{a.pid}")
 
@@ -220,3 +220,45 @@ def test_two_people_over_http_wait(tmp_path):
         assert go("/api/session", pack(thing()))["new"] == 1
     finally:
         s.stop()
+
+
+def test_opening_to_the_whole_team(two, server):
+    """팀 전체로 고른 것만, 구성원이 아니어도 본다. 프로젝트 안쪽은 그대로 막힌다."""
+    a, b = two
+    c = server.person("FAKE-다")
+    sid = a.send(thing(text="FAKE 팀에 나눌 것"), thing(text="FAKE 프로젝트만 볼 것"), thing(text="FAKE 혼자 볼 것"), title="FAKE 비밀 제목", files=["secret_name.py"])
+    iid = a.item("FAKE 팀에 나눌 것")
+    a.do(f"/i/{iid}/do", "team")
+    a.do(f"/i/{a.item('FAKE 프로젝트만 볼 것')}/do", "open")
+    seen = c.page("/team") + c.page("/find?q=FAKE") + c.page(f"/i/{iid}") + c.raw("find", q="FAKE").text
+    assert "FAKE 팀에 나눌 것" in seen and "FAKE-가" in seen and not [w for w in ("프로젝트만 볼 것", "혼자 볼 것", "비밀 제목", "secret_name", f'href="/p/{a.pid}') if w in seen]
+    c.page(f"/p/{a.pid}", 404), c.page(f"/s/{sid}", 404)
+    assert c.post(f"/i/{iid}/do", do="close").status_code == 404 and c.refused("brief", project=KEY)
+    c.turn_on("5" * 64, "FAKE 다의 것")
+    got = c.api("brief", project="5" * 64)
+    assert got["items"] == [] and [x["text"] for x in got["team"]] == ["FAKE 팀에 나눌 것"] and a.api("brief", project=KEY)["team"] == []
+    a.do(f"/i/{iid}/do", "open")                                 # 프로젝트만으로 좁힌다
+    assert "FAKE 팀에 나눌 것" not in c.page("/team") + c.page("/find?q=FAKE") and "FAKE 팀에 나눌 것" in b.texts()
+    c.page(f"/i/{iid}", 404)
+    a.do(f"/s/{sid}/do", "team")
+    assert "FAKE 비밀 제목" in c.page(f"/s/{sid}") and "FAKE 혼자 볼 것" in c.page("/team")
+    a.send(thing(text="FAKE 나중에 더한 것"), title="FAKE 비밀 제목")      # 뒤에 더해지는 것은 프로젝트까지만
+    assert "FAKE 나중에 더한 것" not in c.page("/team") + c.page(f"/s/{sid}") and "FAKE 나중에 더한 것" in b.texts()
+    a.do(f"/s/{sid}/do", "close")
+    c.page(f"/s/{sid}", 404)
+
+
+def test_auto_open_never_reaches_the_team(two, server):
+    a, _ = two
+    c = server.person("FAKE-다")
+    a.do(f"/p/{a.pid}/set", "auto", on=1)
+    a.send(thing(text="FAKE 저절로"))
+    assert "FAKE 저절로" not in c.page("/team")
+
+
+def test_removed_person_cannot_change_what_went_to_the_team(two):
+    a, b = two
+    iid_of = b.send(thing(text="FAKE 나의 팀 것"), n=2) and b.item("FAKE 나의 팀 것")
+    b.do(f"/i/{iid_of}/do", "team")
+    a.do(f"/p/{a.pid}/set", "remove", person=2)
+    assert "FAKE 나의 팀 것" in b.page("/team") and b.post(f"/i/{iid_of}/do", do="edit", text="FAKE 바꿈").status_code == 404

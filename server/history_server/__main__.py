@@ -1,4 +1,4 @@
-"""서버 관리 명령: python -m history_server serve | add | invite | disable | enable | people | manage | backup | backups | scrub"""
+"""서버 관리 명령: python -m history_server serve | add | invite | disable | enable | people | manage | backup | backups | scrub | wiki | usage"""
 from __future__ import annotations
 
 import argparse
@@ -10,11 +10,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import people
+from . import azure, people, usage, wiki
 from .backup import KST, Daily, copy, ours
 from .store import Refused, Store, log, name_key
 
-TEXTS = {"people": ("name", "name_key"), "tokens": ("label",), "projects": ("name",), "sessions": ("title", "commits", "files", "checks"), "items": ("topic", "text", "why", "files"), "past": ("text", "why")}
+TEXTS = {"people": ("name", "name_key"), "tokens": ("label",), "projects": ("name",), "sessions": ("title", "commits", "files", "checks"), "items": ("topic", "text", "why", "files"), "past": ("text", "why"), "wikis": ("body",)}
 
 
 def _scrub(db: sqlite3.Connection, value: str) -> int:
@@ -66,6 +66,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("backup", help="백업 파일 만들기").add_argument("file", type=Path)
     sub.add_parser("backups", help="자동 백업 목록")
     sub.add_parser("scrub", help="가리지 못하고 저장된 값을 자동 백업까지 모두 지우기 (값은 물어봄)")
+    sub.add_parser("wiki", help="Azure 설정이 맞는지 지어낸 요점으로 한 번 불러 보기 (저장하지 않음)")
+    sub.add_parser("usage", help="AI 토큰을 얼마나 썼는지")
     a = p.parse_args(argv)
     host, port = os.environ.get("TK_HOST", "127.0.0.1"), int(os.environ.get("TK_PORT", "8080"))
     base = os.environ.get("TK_BASE_URL", f"http://127.0.0.1:{port}").rstrip("/")
@@ -93,8 +95,11 @@ def main(argv: list[str] | None = None) -> int:
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
             if note := people.alone_only(store, base):
                 logging.getLogger("history_server").warning(note)
+            if note := azure.problem():
+                logging.getLogger("history_server").warning(note)
+            usage.number("TK_AI_DAILY_TOKENS", 0)
             # 주소에 초대 값과 찾은 낱말이 들어가므로 접속 기록은 남기지 않는다
-            uvicorn.run(create(store, base, port, Daily(store, int(keep))), host=host, port=port, workers=1, access_log=False, server_header=False,
+            uvicorn.run(create(store, base, port, Daily(store, int(keep)), wiki.Writer(store)), host=host, port=port, workers=1, access_log=False, server_header=False,
                         ssl_certfile=cert or None, ssl_keyfile=key or None, timeout_graceful_shutdown=8)       # 도커가 끊기(10초) 전에 스스로 닫는다
         elif a.cmd in ("add", "invite"):
             secret = people.add(store, a.name) if a.cmd == "add" else people.invite(store, a.name)
@@ -123,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{f}\t{datetime.fromtimestamp(f.stat().st_mtime, KST):%Y-%m-%d %H:%M}\t{f.stat().st_size // 1024}KB")
             if not ours(store):
                 raise Refused("자동 백업이 아직 없습니다. 서버가 켜져 있는지, 웹 화면에 실패 알림이 있는지 보세요.")
+        elif a.cmd in ("wiki", "usage"):
+            print(wiki.try_once(store) if a.cmd == "wiki" else usage.text(store))
         elif a.cmd == "scrub":
             value = getpass.getpass("지울 값(화면에 보이지 않음): ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")
             n, files = scrub(store, value)

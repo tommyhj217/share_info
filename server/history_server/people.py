@@ -287,6 +287,7 @@ def settle(store: Store, me: Me, project: int, what: str, form: dict[str, str]) 
             if gone == p["owner"]:
                 raise Refused("관리하는 사람은 뺄 수 없습니다. 먼저 다른 사람에게 넘기세요.")
             db.execute("DELETE FROM members WHERE project=? AND person=?", (project, gone))
+            db.execute("DELETE FROM wikis WHERE project=? AND person=?", (project, gone))
         elif what == "give":
             if not db.execute("SELECT 1 FROM members m JOIN people x ON x.id=m.person AND x.active=1 WHERE m.project=? AND m.person=?", (project, other)).fetchone():
                 raise Refused("구성원에게만 넘길 수 있습니다.")

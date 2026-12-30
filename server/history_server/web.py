@@ -21,7 +21,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import history, people
+from . import history, people, wiki
 from .backup import KST, Daily
 from .people import Me
 from .store import Refused, Store
@@ -140,12 +140,15 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
         pid, tab, before = num(req), req.query_params.get("show", ""), req.query_params.get("before", "")
         with store.read() as db:
             p = dict(people.inside(db, me, pid))
-            days = history.feed(db, me, pid, 41, before) if not tab else []
+            days = history.feed(db, me, pid, 41 if tab else 5, before if tab else "") if tab in ("", "log") else []
             more = days[39]["ended"] if len(days) > 40 else ""
-            rows = history.items(db, me, pid, history.KNOW) if tab == "know" else history.left(db, me, pid) if tab == "left" else []
-            counts = {"know": len(history.items(db, me, pid, history.KNOW, live=True)), "left": len(history.left(db, me, pid))}
-            who = people.members(db, pid)
-        return show("project.html", me, at=f"/p/{pid}", p=p, tab=tab, days=days[:40], more=more, rows=rows, counts=counts, who=who)
+            rows = history.items(db, me, pid, tuple(k for k in history.KINDS if k != "done")) if tab == "all" else []
+            who, w = people.members(db, pid), wiki.view(db, me, pid) if not tab else None
+        return show("project.html", me, at=f"/p/{pid}", p=p, tab=tab, days=days[:40], more=more, rows=rows, who=who, w=w)
+
+    def team(req: Request, me: Me, form: Form) -> Response:
+        with store.read() as db:
+            return show("team.html", me, at="/team", rows=history.team(db, me))
 
     def session(req: Request, me: Me, form: Form) -> Response:
         with store.read() as db:
@@ -231,6 +234,6 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
     async def healthy(_: Request) -> Response:
         return PlainTextResponse("ok")
     return [Route("/healthz", healthy), Route("/login", login, methods=["GET", "POST"]), Route("/join/{secret}", join, methods=["GET", "POST"]), Route("/logout", person(logout), methods=["POST"]),
-            Route("/", person(home)), Route("/find", person(find)), Route("/me", person(mine), methods=["GET", "POST"]), Route("/p/{id:int}", person(project)), Route("/p/{id:int}/set", person(setting), methods=["GET", "POST"]),
+            Route("/", person(home)), Route("/find", person(find)), Route("/team", person(team)), Route("/me", person(mine), methods=["GET", "POST"]), Route("/p/{id:int}", person(project)), Route("/p/{id:int}/set", person(setting), methods=["GET", "POST"]),
             Route("/s/{id:int}", person(session)), Route("/i/{id:int}", person(item)), Route("/{kind}/{id:int}/do", person(act), methods=["POST"]),
             *(Route(f"/api/{k}", api(f), methods=["POST"]) for k, f in calls.items())]

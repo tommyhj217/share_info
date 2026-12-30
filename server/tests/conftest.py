@@ -13,12 +13,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fake_azure import Azure
 
 ROOT = Path(__file__).resolve().parents[1]
 PW = "fake-Password-1"
 KEY = hashlib.sha256(b"FAKE repo").hexdigest()
 # 서버가 밖으로 붙으려 하면 적는다 (이름 찾기 포함)
-GUARD = ("import sys,os\ndef h(e,a):\n    if e=='socket.connect' or e=='socket.getaddrinfo' and a[0] not in ('127.0.0.1','0.0.0.0','localhost',None):\n"
+GUARD = ("import sys,os\ndef h(e,a):\n    if e=='socket.connect' and str(a[1][1:2])!='('+os.environ.get('TK_FAKE_AZURE','x')+',)' or e=='socket.getaddrinfo' and a[0] not in ('127.0.0.1','0.0.0.0','localhost',None):\n"
          "        open(os.environ['TK_NET_LOG'],'a').write(repr((e,a[1:] if e=='socket.connect' else a[0]))+'\\n')\nsys.addaudithook(h)\nfrom history_server.__main__ import main\nsys.exit(main())\n")
 
 
@@ -43,7 +44,7 @@ class Server:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.url, self.net, self.log = f"http://127.0.0.1:{self.port}", folder / "net.log", folder / "server.log"
-        self.env = {**os.environ, "TK_DATA": str(folder / "data"), "TK_PORT": str(self.port), "TK_BASE_URL": self.url, "TK_HOST": "0.0.0.0", "TK_NET_LOG": str(self.net), "PYTHONPATH": str(ROOT), **env}
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("AZURE_OPENAI")}, "TK_DATA": str(folder / "data"), "TK_PORT": str(self.port), "TK_BASE_URL": self.url, "TK_HOST": "0.0.0.0", "TK_NET_LOG": str(self.net), "PYTHONPATH": str(ROOT), **env}
         self.p: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
@@ -129,6 +130,14 @@ class Person:
         return int(next(x["id"] for x in self.api("find", q=text)["items"] if x["text"] == text)[2:])
 
 
+def until(ok, secs: float = 20):
+    for _ in range(int(secs * 20)):
+        if got := ok():
+            return got
+        time.sleep(0.05)
+    raise AssertionError("기다렸지만 되지 않음")
+
+
 @pytest.fixture
 def server(tmp_path):
     s = Server(tmp_path)
@@ -136,6 +145,23 @@ def server(tmp_path):
     yield s
     s.stop()
     assert not s.net.exists(), s.net.read_text()               # 어느 시험에서도 서버가 밖으로 나가지 않았다
+
+
+@pytest.fixture
+def azure():
+    a = Azure()
+    yield a
+    a.close()
+
+
+@pytest.fixture
+def smart(tmp_path, azure):
+    """위키를 쓰는 서버."""
+    s = Server(tmp_path, **azure.env)
+    s.start()
+    yield s
+    s.stop()
+    assert not s.net.exists(), s.net.read_text()
 
 
 @pytest.fixture

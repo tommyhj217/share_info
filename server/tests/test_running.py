@@ -5,24 +5,15 @@ import sqlite3
 import ssl
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import httpx
 import pytest
-from conftest import PW, ROOT, Server, thing
+from conftest import PW, ROOT, Server, thing, until
 
 
 def autos(s):
     return sorted((s.folder / "data" / "backups").glob("auto-*.sqlite"))
-
-
-def until(ok):
-    for _ in range(100):
-        if ok():
-            return
-        time.sleep(0.05)
-    raise AssertionError
 
 
 def test_killed_in_the_middle_keeps_what_was_answered(me, server):
