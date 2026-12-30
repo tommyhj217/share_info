@@ -263,3 +263,32 @@ def test_which_ai_is_shown_only_when_it_is_known(two, head, want):
     r = httpx.post(a.server.url + "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "record_save", "arguments": {"project": NAME, "items": [item("next")]}}},
                    headers={"Authorization": f"Bearer {a.token}", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18", **head})
     assert not r.json()["result"].get("isError") and a.call("record_find", project=NAME)["items"][0]["ai"] == want
+
+
+def test_scrub_reaches_works_notes_and_kept_answers(server, two):
+    """못 가린 값이 저장됐을 때 관리자가 지우는 길은 새 표까지 닿는다. 글을 고치지 못하게 한 장치는 그대로 남는다."""
+    a, _ = two
+    make(a)
+    word = "FAKE김가짜"
+    a.call("work_open", project=NAME, title=f"일 {word}", goal=f"목표 {word}")
+    ai(a, "claude-code")("record_save", key="toolu_FAKE_0001", project=NAME, work="C-1", items=[item(k, f"{k} {word}", why=word, basis=word, files=[f"src/{word}.py"]) for k in ("next", "decision", "tried", "done")])
+    assert word.encode() in server.stored()
+    server.cmd("scrub", stdin=f"{word}\n")
+    assert word.encode() not in server.stored() and a.call("record_find", project=NAME)["total"] == 4
+    db = sqlite3.connect(server.folder / "data" / "team.sqlite")
+    with pytest.raises(sqlite3.IntegrityError, match="append only"):
+        db.execute("UPDATE notes SET text='x'")
+    db.close()
+
+
+def test_scrub_knows_every_table_that_holds_text(tmp_path):
+    """새 표를 더하고 지우는 곳에 적지 않으면 여기서 걸린다."""
+    import inspect
+
+    from team_knowledge import __main__ as m
+    from team_knowledge.store import Store
+    db = Store(tmp_path / "d").open()
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+    left = {t for t in tables if f'"{t}"' not in inspect.getsource(m._scrub) and any(c[2] == "TEXT" for c in db.execute(f"PRAGMA table_info({t})"))}
+    db.close()
+    assert left == {"access", "ai_calls", "invites", "members", "pairs", "repos", "sessions", "tasks"}         # 사람 이름, 상태, 시각, 지문뿐인 표

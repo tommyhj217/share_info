@@ -106,9 +106,12 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
             failed(ex)
     told = ""
     if e.get("common"):
-        told, go = common.after(prj, sid, e["tool"], task, e, t)
-        if go:
-            kicks.append(True)
+        try:
+            told, go = common.after(prj, sid, e["tool"], task, e, t)
+            if go:
+                kicks.append(True)
+        except Exception as ex:                                    # 공통 기록에 못 두어도 이 컴퓨터의 기록은 그대로 간다
+            failed(ex)
     if kind == "start":
         prj.purge()
         prj.seen()

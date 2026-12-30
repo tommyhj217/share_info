@@ -31,9 +31,9 @@ def _scrub(db: sqlite3.Connection, value: str) -> int:
     triggers = db.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
     for name, _ in triggers:
         db.execute(f"DROP TRIGGER {name}")
-    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports", "records", "decisions", "wordings", "reasons", "task_texts", "reports", "memos", "evidence"):
+    for table in ("spaces", "entries", "revisions", "handovers", "changes", "tokens", "imports", "records", "decisions", "wordings", "reasons", "task_texts", "reports", "memos", "evidence", "works", "notes", "proofs", "sends"):
         for _, c, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
-            if kind != "TEXT" or c in ("hash", "kind", "status", "scope", "before", "after", "session", "what_by", "why_by", "state"):
+            if kind != "TEXT" or c in ("hash", "kind", "status", "scope", "before", "after", "session", "what_by", "why_by", "state", "origin", "via", "key"):
                 continue
             for v in dict.fromkeys((value, name_key(value))):
                 n += db.execute(f"UPDATE {table} SET {c}=replace({c},?,'[가림:지움]') WHERE instr({c},?)", (v, v)).rowcount
