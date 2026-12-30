@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% from "_parts.html" import entry, thing, hid %}{% block title %}{{ p.name }}{% endblock %}{% block main %}
+{% set here = '/p/' ~ p.id ~ ('?show=' ~ tab if tab) %}
+<div class="page-head"><h1>{{ p.name }}</h1><a class="btn primary" href="/p/{{ p.id }}/set">설정과 구성원 {{ who|length }}명</a></div>
+<nav class="view-switch" aria-label="보기">{% for k, name in (('', '이력'), ('know', '지식 ' ~ counts.know), ('left', '남은 일 ' ~ counts.left)) %}<a href="/p/{{ p.id }}{{ '?show=' ~ k if k }}"{% if k == tab %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<form class="bar" method="get" action="/find"><input class="grow" name="q" placeholder="이 프로젝트에서 찾기: 낱말, 파일, 커밋 번호" aria-label="찾을 낱말"><input type="hidden" name="p" value="{{ p.id }}"><button>찾기</button></form>
+{% if not tab %}
+<p class="hint">{{ '새로 쌓이는 내 것을 구성원이 바로 봅니다.' if p.auto else "내 것은 '공개하기' 를 누르기 전에는 나만 봅니다." }}</p>
+{% if days|selectattr('mine', 'false')|selectattr('shared', 'gt', p.looked)|list %}<form class="bar" method="post" action="/p/{{ p.id }}/set">{{ hid(me, here) }}<button name="do" value="look">'새로' 표시 지우기</button></form>{% endif %}
+{% set ns = namespace(day='') %}{% for s in days %}{% if (s.ended|when)[:10] != ns.day %}{% set ns.day = (s.ended|when)[:10] %}<div class="day">{{ ns.day }}</div>{% endif %}{{ entry(s, me, here, p.looked) }}
+{% else %}<div class="empty"><p>아직 없습니다. 이 저장소에서 에이전트 세션을 새로 열어 일하면, 답이 끝날 때마다 여기에 쌓입니다.</p></div>{% endfor %}
+{% if more %}<p><a class="btn" href="/p/{{ p.id }}?before={{ more|urlencode }}">더 오래된 것</a></p>{% endif %}
+{% else %}
+<p class="hint">{{ "정한 것, 안 된 것, 지식만 모았습니다. '확인 전' 은 에이전트가 적은 것이라 틀릴 수 있습니다." if tab == 'know' else '30일 안에 적은 남은 일과 막힌 것입니다. 끝난 것은 끝남을 누르세요.' }}</p>
+{% if rows %}<div class="entry"><ul class="things">{% for x in rows %}{{ thing(x, me, here, true) }}{% endfor %}</ul></div>{% else %}<div class="empty"><p>아직 없습니다.</p></div>{% endif %}
+{% endif %}{% endblock %}

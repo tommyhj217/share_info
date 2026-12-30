@@ -1,0 +1,7 @@
+*.sqlite*
+.env
+.venv/
+__pycache__/
+/data/
+certs/*
+!certs/.gitkeep

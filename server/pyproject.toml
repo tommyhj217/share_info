@@ -1,0 +1,29 @@
+[project]
+name = "history-server-local"
+version = "2.0.0"
+description = "코딩 에이전트(Claude Code, GitHub Copilot, pi)와 한 일을 모으고, 공개한 것만 나누는 서버"
+requires-python = "==3.13.*"
+# 직접 쓰는 것만 적고 판을 못박는다. 딸려 오는 것까지의 판과 해시는 uv.lock 과 requirements.txt 에 있다.
+dependencies = [
+    "jinja2==3.1.6",             # 웹 화면 틀과 자동 이스케이프
+    "python-multipart==0.0.37",  # 화면에서 보낸 폼 읽기
+    "starlette==1.11.2",         # 주소 나누기와 요청·응답
+    "uvicorn==0.58.0",           # HTTP 서버
+]
+
+[dependency-groups]
+dev = [
+    "httpx==0.28.1",
+    "pytest==9.1.1",
+    "pytest-xdist==3.8.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff.lint]
+select = ["E9", "F"]

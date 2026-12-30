@@ -1,0 +1,12 @@
+{% from "_icons.html" import icon %}<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}업무 이력{% endblock %}</title>
+<style>
+{{ CSS|safe }}
+</style></head><body>
+{% macro link(href, key, text) %}<li><a class="nav-link" href="{{ href }}"{% if at == href %} aria-current="page"{% endif %}>{{ icon(key) if key }}<span class="nav-label">{{ text }}</span></a></li>{% endmacro %}
+{% if me %}<div class="shell"><nav class="sidebar" aria-label="메뉴"><div class="brand"><span class="brand-mark" aria-hidden="true">업</span><span class="brand-name">업무 이력</span></div>
+<ul class="nav">{{ link('/', 'home', '프로젝트') }}<li class="nav-sub"><ul>{% for p in menu %}{{ link('/p/' ~ p.id, '', p.name) }}{% endfor %}</ul></li>{{ link('/find', 'activity', '찾기') }}{{ link('/me', 'links', '도구 연결') }}</ul>
+<div class="sidebar-foot"><div class="sidebar-user"><span class="name">{{ me.name }}</span></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ me.csrf }}"><button class="collapse-btn">나가기</button></form></div></nav>
+<main class="content">{% else %}<main class="lone">{% endif %}
+{% if backup and backup.problem %}<div class="warn err">자동 백업이 안 되고 있습니다: {{ backup.problem }}. 마지막 성공은 {{ backup.last|when or '없음' }} 입니다. 서버 관리자에게 알려 주세요.</div>{% endif %}
+{% block main %}{% endblock %}</main>{% if me %}</div>{% endif %}</body></html>

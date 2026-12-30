@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block main %}<h1>{{ name }} 님, 비밀번호를 정해 주세요</h1>{% if error %}<p class="err">{{ error }}</p>{% endif %}
+<p>이 비밀번호는 무엇을 공개할지 정할 때 쓰는 사람용입니다. 에이전트에게 알려 주지 마세요.</p>
+<form method="post"><input type="hidden" name="username" value="{{ name }}" autocomplete="username"><label>비밀번호 (10자 이상)<input type="password" name="password" minlength="10" autocomplete="new-password" required></label>
+<label>한 번 더<input type="password" name="again" minlength="10" autocomplete="new-password" required></label><button class="go">정하기</button></form>{% endblock %}

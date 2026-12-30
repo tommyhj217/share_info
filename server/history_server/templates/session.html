@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% from "_parts.html" import thing, share, hid %}{% block title %}{{ s.title }}{% endblock %}{% block main %}
+<p class="crumb"><a href="/p/{{ s.project }}">← {{ s.project_name }}</a></p><div class="page-head"><h1>{{ s.title }}</h1></div>
+<p class="muted">{{ s.by }} · {{ s.ai }} · {{ s.started|when }} ~ {{ s.ended|when }}{% if s.mine %} · {{ '공개함' if s.shared else '나만 보임' }}{% endif %}</p>
+{% if s.mine %}<div class="bar">{{ share('s', s, me, '/s/' ~ s.id) }}<form method="post" action="/s/{{ s.id }}/do">{{ hid(me, '/p/' ~ s.project) }}<button class="btn-sm bad" name="do" value="delete">지우기</button></form><span class="hint">지우면 되돌릴 수 없고, PC 에서 다시 보내도 받지 않습니다.</span></div>{% endif %}
+<section class="panel"><h2>정리한 것</h2>{% if s['items'] %}<ul class="things">{% for x in s['items'] %}{{ thing(x, me, '/s/' ~ s.id, true) }}{% endfor %}</ul>{% else %}<p class="muted">에이전트가 정리해 적지 않아 커밋과 파일만 있습니다.</p>{% endif %}</section>
+{% if s.commits or s.checks or s.files %}<section class="panel"><h2>PC 도구가 본 것</h2>{% if s.commits %}<h3>커밋</h3><ul class="short">{% for c in s.commits %}<li><code>{{ c.id[:9] }}</code> {{ c.title }}</li>{% endfor %}</ul>{% endif %}
+{% if s.checks %}<h3>돌린 확인</h3><ul class="short">{% for c in s.checks %}<li>{{ c.name }} <span class="badge {{ {'pass': 'badge-ok', 'fail': 'badge-err'}.get(c.result, '') }}">{{ CHECK[c.result] }}</span> <span class="by">{{ c.at|when }}</span></li>{% endfor %}</ul>{% endif %}
+{% if s.files %}<h3>고친 파일</h3><p class="muted">{{ s.files|join(', ') }}</p>{% endif %}</section>{% endif %}{% endblock %}
