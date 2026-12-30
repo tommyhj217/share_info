@@ -22,7 +22,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 12
+VERSION = 13
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -194,6 +194,12 @@ ALTER TABLE records ADD COLUMN checks TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE records ADD COLUMN files TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE records ADD COLUMN masked INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX records_space ON records(space, ended);
+""", 13: """
+ALTER TABLE notes ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+UPDATE notes SET shared=1 WHERE text<>'';
+ALTER TABLE works ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;
+UPDATE works SET shared=1;
+CREATE TABLE looked(member INTEGER NOT NULL REFERENCES members, space INTEGER NOT NULL REFERENCES spaces, at TEXT NOT NULL, PRIMARY KEY(member, space));
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",
@@ -412,6 +418,7 @@ def undo(store: Store, who: Actor, seq: int) -> int:
 def shown(who: Actor) -> str:
     """변경 기록 한 줄(c)을 이 사람에게 보여도 되나. 가리키는 것이 보일 때만이다. 모르는 종류는 보이지 않는다."""
     from .access import can, row
+    from .works import _seen
     m = int(who.member or 0)
     task = f"SELECT t.id FROM tasks t JOIN task_texts x ON x.id=t.text WHERE {row(who, 't', 't.member', 'x.space')}"
     at = lambda table, more="1=1", own="": f"EXISTS(SELECT 1 FROM {table} o WHERE o.id=c.target AND {row(who, 'o', own)} AND ({more}))"  # noqa: E731
@@ -419,7 +426,7 @@ def shown(who: Actor) -> str:
     return ("(CASE c.kind "
             f"WHEN 'entry' THEN {at('entries')} WHEN 'decision' THEN {at('decisions', mine)} WHEN 'record' THEN {at('records', mine)} WHEN 'import' THEN {at('imports')} "
             f"WHEN 'handover' THEN {at('handovers', own='o.member')} WHEN 'task' THEN c.target IN ({task}) WHEN 'report' THEN EXISTS(SELECT 1 FROM reports o WHERE o.id=c.target AND o.task IN ({task})) "
-            f"WHEN 'note' THEN EXISTS(SELECT 1 FROM notes o WHERE o.id=c.target AND {can(who, 'o.space', '1')}) WHEN 'work' THEN EXISTS(SELECT 1 FROM works o WHERE o.id=c.target AND {can(who, 'o.space', '1')}) "
+            f"WHEN 'note' THEN EXISTS(SELECT 1 FROM notes o WHERE o.id=c.target AND {_seen(who, 'o')}) WHEN 'work' THEN EXISTS(SELECT 1 FROM works w WHERE w.id=c.target AND {_seen(who, 'w')}) "
             f"WHEN 'project' THEN {can(who, 'c.target')} WHEN 'memo' THEN c.member={m} WHEN 'member' THEN 1 WHEN 'token' THEN 1 "
             f"WHEN 'server' THEN c.action NOT IN ('auto_share','repo_add','field_set') OR c.member={m} ELSE 0 END)")
 

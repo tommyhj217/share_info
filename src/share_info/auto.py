@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -24,14 +25,17 @@ from .store import Project, ago, now
 RESULT = {"pass": "통과", "fail": "실패", "unknown": "결과 모름"}
 ITEM, MANY = 200, 8                    # 항목 하나의 길이와 종류마다의 수
 _WORDS = {
-    "done": r"한\s*일|완료(?:한\s*(?:일|것))?|변경\s*(?:사항|내용)|바꾼\s*것|구현\s*(?:사항|내용)|작업\s*(?:내용|결과)|요약|done|completed|changes(?:\s*made)?|what\s*(?:i\s*)?(?:did|changed)|summary",
-    "decision": r"정한\s*것|결정(?:\s*사항)?|결정한\s*(?:것|일)|decisions?(?:\s*made)?|decided",
+    "done": r"한\s*일|완료(?:한\s*(?:일|것))?|변경\s*(?:사항|내용)|바꾼\s*것|구현\s*(?:사항|내용)|작업\s*(?:내용|결과)|요약"
+            r"|(?:무엇이|뭐가|무엇을|뭘)\s*(?:달라졌|바뀌었|바꿨|고쳤|했)(?:나요?|는지|습니까)|(?:달라진|바뀐|고친|추가한|만든|작업한|수정한|반영한|구현한|처리한|개선한)\s*(?:것|점|내용|부분|사항)|(?:수정|반영|개선|추가)\s*(?:사항|내용)"
+            r"|done|completed|changes(?:\s*made)?|what(?:'s)?\s*(?:i\s*|has\s*)?(?:did|changed|new)|summary|implemented|fixed",
+    "decision": r"정한\s*(?:것|점|내용)|결정한\s*(?:것|일|점|내용)|결정(?:\s*사항)?|(?:선택|합의)한\s*(?:것|점|방법|방식)|decisions?(?:\s*made)?|decided",
     "why": r"이유|까닭|근거|why|reason|rationale|because",
     "blocked": r"막힘|막힌\s*(?:것|점|일)|차단|blocked(?:\s*by)?|blockers?",
-    "tried": r"안\s*된\s*(?:것|시도)|실패한\s*(?:것|시도)|시도했지만\s*안\s*된\s*것|(?:tried|attempted)(?:\s*but\s*failed)?|failed(?:\s*attempts?)?|did(?:\s*not|n't)\s*work",
-    "remaining": r"남은\s*(?:일|것|작업)|할\s*일|다음(?:\s*(?:단계|할\s*일|작업))?|미완료|확인하지\s*못한\s*것|remaining|next(?:\s*steps?)?|to-?dos?|not\s*done|unverified",
+    "tried": r"안\s*된\s*(?:것|시도)|실패한\s*(?:것|시도)|(?:시도했|해\s*봤)(?:지만|으나)\s*안\s*된\s*것|실패한\s*(?:방법|접근)|(?:tried|attempted)(?:\s*but\s*failed)?|failed(?:\s*attempts?)?|did(?:\s*not|n't)\s*work",
+    "remaining": r"남은\s*(?:일|것|작업|한계|문제|과제|단계|점)|(?:이어서|나중에|앞으로|더)\s*할\s*(?:일|것)|해야\s*할\s*(?:일|것)|배포\s*전에?\s*(?:할|필요한|해야\s*할)\s*(?:일|것|단계)|(?:직접|사람이)?\s*(?:확인|검증)(?:할|해야\s*할|이\s*필요한)\s*(?:것|점|일|항목)"
+                 r"|(?:확인|검증|시험)(?:을|은)?\s*(?:못\s*한|하지\s*(?:못한|않은))\s*(?:것|점|부분)|(?:못\s*한|하지\s*못한)\s*(?:것|일)|할\s*일|다음(?:\s*(?:단계|할\s*일|작업))?|미완료|확인하지\s*못한\s*것|remaining|next(?:\s*steps?)?|to-?dos?|not\s*done|unverified|follow-?ups?|known\s*(?:limitations|issues)",
 }
-_LABEL = re.compile("|".join(f"(?P<{k}>{v})" for k, v in _WORDS.items()), re.I)
+_LABEL = re.compile(r"(?:(?:이번에|이번|오늘|지금까지|주요|핵심|추가로|최종|전체|아직|key|main|remaining\s+(?=issues))\s+)?(?:" + "|".join(f"(?P<{k}>{v})" for k, v in _WORDS.items()) + ")", re.I)
 _FENCE = re.compile(r"(?ms)^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)")
 _MARK = re.compile(r"^\s*(?:[-*+•]|\d{1,2}[.)])\s+(?:\[[ xX]\]\s+)?")
 _CODE = re.compile(r"^(?:diff --git|@@ |\+\+\+ |--- [ab]/|index [0-9a-f]{7,}\.\.|[$>] |Traceback \(most|\s+File \"|\|)")      # 코드 블록 밖에 붙은 diff, 명령, 출력, 표
@@ -54,7 +58,7 @@ def _head(line: str) -> tuple[str, str, bool]:
     rest = re.sub(r"^\s*\([^)]{0,40}\)", "", flat[m.end():])
     if c := re.match(r"\s*[::]\s*" + (r"|[는은]\s+" if m.lastgroup == "why" else ""), rest):
         return str(m.lastgroup), rest[c.end():].strip(), title
-    return (str(m.lastgroup), "", title) if not rest.strip() and (title or bold or s == flat and len(flat) < 20) else ("", "", False)
+    return (str(m.lastgroup), "", title) if not rest.strip(" ?!") and (title or bold or s == flat and len(flat) < 20) else ("", "", False)
 
 
 def _one(text: str) -> str:
@@ -62,13 +66,17 @@ def _one(text: str) -> str:
 
 
 def extract(answer: str) -> dict[str, list[dict[str, str]]]:
-    """표지가 붙은 줄과 그 아래 목록. 표지가 없는 글은 뽑지 않는다."""
+    """표지가 붙은 줄과 그 아래 목록. 표지가 없는 글은 뽑지 않는다. 목록 안의 목록은 위의 줄을 풀어 쓴 것이라, 위의 줄이 갈래 이름뿐일 때만 쓴다."""
     out: dict[str, list[dict[str, str]]] = {k: [] for k in _WORDS if k != "why"}
-    now_in, last = "", None
+    now_in, last, level, deep = "", None, 0, 0                     # level: 표지가 붙은 제목의 깊이, deep: 바로 앞 목록 줄의 들여 쓴 칸
     for raw in _FENCE.sub("\n", answer).splitlines():
         if not raw.strip():
             continue
         kind, rest, title = _head(raw)
+        depth = len(m[1]) if (m := re.match(r"\s*(#{1,6})\s", raw)) else 0
+        if not kind and now_in and (depth > level > 0 or re.fullmatch(r"\s*(?:\*\*[^*]{1,40}\*\*|__[^_]{1,40}__):?\s*", raw)):
+            last = None                                            # 표지 아래의 작은 제목. 그 아래도 같은 종류다
+            continue
         if not kind and re.match(r"\s*(?:#{1,6}\s|(?:-{3,}|\*{3,})\s*$)", raw):
             now_in, last = "", None                                # 다른 제목이 시작됨
             continue
@@ -77,14 +85,20 @@ def extract(answer: str) -> dict[str, list[dict[str, str]]]:
                 last["why"] = _one(rest)
             continue
         if kind:
-            now_in, last = kind, None
+            now_in, last, level, deep = kind, None, depth, 0
             text = rest
+        elif now_in and last is not None and _MARK.match(raw) and (pad := len(raw) - len(raw.lstrip())) > deep:
+            if now_in in ("decision", "tried") or len(last["text"]) >= 15 and not last["text"].endswith(":"):
+                continue
+            out[now_in] = [x for x in out[now_in] if x is not last]       # 갈래 이름뿐인 줄은 빼고 그 아래 것을 쓴다
+            text, deep = raw, pad
         elif now_in and (_MARK.match(raw) or raw[:1] in " \t" or last is None):
             text = raw
+            deep = len(raw) - len(raw.lstrip()) if _MARK.match(raw) else deep
         else:                                                      # 목록이 끝나고 다른 글이 시작됨
             now_in, last = "", None
             continue
-        if not text or _CODE.match(text.strip()) or _EMPTY.fullmatch(_one(text)):
+        if not text or _CODE.match(text.strip()) or _EMPTY.fullmatch(_one(text)) or text.rstrip().endswith((":", ":")) and not _MARK.match(text):
             continue
         what, why = _split(_one(text)) if now_in in ("decision", "tried") else (_one(text), "")
         if what:
@@ -97,6 +111,19 @@ def _split(text: str) -> tuple[str, str]:
     """'무엇. 이유: 왜' 를 나눈다."""
     m = re.search(r"[\s,.;(—-]*(?:(?:이유|까닭|근거|why|reason)\s*[::]|(?:이유|까닭)[는은]\s|왜냐하면\s|because\s)\s*(\S.*)", text, re.I)
     return (text[: m.start()].strip(), m[1].strip().rstrip(")")) if m and m.start() else (text, "")
+
+
+def told(prj: Project, sid: str, tool: str, after: str) -> bool:
+    """after 뒤의 답에 표지로 정리한 줄이 하나라도 있나. Copilot 은 답을 훅에 주지 않고 대화 파일에 조금 뒤에 적으므로 잠깐 기다려 본다."""
+    texts = [str(json.loads(e["data"]).get("text") or "") for e in prj.all("SELECT data FROM events WHERE session=? AND kind='stop' AND t>?", sid, after)]
+    s = prj.one("SELECT transcript FROM sessions WHERE id=?", sid)
+    if tool.startswith("copilot") and s and s["transcript"]:
+        for _ in range(8):
+            got = [x for _, x in copilot_answers(s["transcript"], after, "")]
+            if any(any(extract(x).values()) for x in got):
+                return True
+            time.sleep(0.2)
+    return any(any(extract(x).values()) for x in texts)
 
 
 def first_line(answer: str) -> str:

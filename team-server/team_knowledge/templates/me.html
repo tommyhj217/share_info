@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block main %}<h1>내 연결</h1>
+{% extends "base.html" %}{% block main %}<h1>도구 연결</h1>
 {% if new %}<div class="warn">토큰은 지금 한 번만 보입니다. 비밀번호처럼 다루고, 쓰는 도구 하나를 골라 붙여 넣으세요.</div>
 <h2>Claude Code</h2><pre>claude mcp add --scope user --transport http team-knowledge {{ base_url }}/mcp --header "Authorization: Bearer {{ new }}"</pre>
 <h2>Copilot CLI</h2><pre>copilot mcp add --transport http --header "Authorization: Bearer {{ new }}" team-knowledge {{ base_url }}/mcp</pre>

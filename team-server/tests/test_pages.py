@@ -71,7 +71,7 @@ def fill(a, b):
     a.hand("FAKE 가져오기 고치던 것", task="W-1")
     a.post("/memo", text=f"FAKE 다음 모임에서 물어볼 것\n{LONG}")
     a.know("FAKE 새 항목")
-    return ("today", "/", "FAKE"), ("review", "/review", "FAKE"), ("usage", "/usage", "AI 사용량"), ("tasks", "/w", "FAKE"), ("task", "/w/1", "FAKE"), ("proposal", "/w/7", "FAKE"), ("month", "/w/month", "FAKE"), ("handover", "/h/2", "완전히 지우기")
+    return ("home", "/", "FAKE"), ("today", "/today", "FAKE"), ("more", "/more", "그 밖"), ("search", "/t", "FAKE"), ("review", "/review", "FAKE"), ("usage", "/usage", "AI 사용량"), ("tasks", "/w", "FAKE"), ("task", "/w/1", "FAKE"), ("proposal", "/w/7", "FAKE"), ("month", "/w/month", "FAKE"), ("handover", "/h/2", "완전히 지우기")
 
 
 @pytest.mark.together
@@ -84,6 +84,7 @@ def test_task_pages_fit(two, tmp_path, part):
 def test_work_pages_fit(two, tmp_path):
     a, b = two
     a.post("/p", name=f"FAKE {LONG}"[:40])
+    a.post("/p/1/do", do="auto_on")
     c = a.call("work_open", project="P-1", title=f"FAKE {LONG}"[:120], goal=LONG)["id"]
     a.call("record_save", project="P-1", work=c, items=[{"kind": k, "text": f"FAKE {k} {LONG}", "why": LONG, "basis": LONG, "files": [f"src/{LONG}.py"]} for k in ("progress", "next", "blocked", "check", "done", "decision", "tried")])
     b.call("record_save", project="P-1", work=c, items=[{"kind": "next", "text": "FAKE 남은 일"}])

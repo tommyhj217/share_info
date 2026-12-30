@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx2 as httpx
 from conftest import PW, Person, Server
-from test_access import NAME, WORD, make, role
+from test_access import NAME, WORD, make, open_all, role
 from test_works import item, save
 
 
@@ -15,10 +15,11 @@ def test_a_record_without_a_work_is_on_the_project_and_its_own_page(two):
     """work 를 적지 않은 R-1 은 저장은 되지만 어느 화면에도 없었다."""
     a, b = two
     pid = make(a)
+    open_all(a, pid)
     got = save(a, item("next", f"{WORD} 이어지지 않은 글", why="FAKE 까닭", basis="FAKE 근거"))
     assert got["saved"][0]["id"] == "R-1" and "work" not in got
     page = a.web.get(f"/p/{pid}").text
-    assert WORD in page and "/n/1" in page and "작업에 잇지 않은 기록" in page
+    assert WORD in page and "/n/1" in page and "작업에 잇지 않음" in page
     one = a.web.get("/n/1")
     assert one.status_code == 200 and WORD in one.text and "FAKE 까닭" in one.text and "FAKE 근거" in one.text and "확인 전" in one.text and "작업에 잇지 않음" in one.text
     assert '/n/1"' in a.web.get("/changes").text

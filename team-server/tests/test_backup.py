@@ -125,7 +125,7 @@ def everything(path, tables):
     return {t: db.execute(f"SELECT {','.join(cols)} FROM {t} ORDER BY 1,2").fetchall() for t, cols in tables.items()}
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 def test_upgrade_keeps_every_row_and_backs_up_first(server, tmp_path, version):
     server.stop()
     import shutil
@@ -136,7 +136,7 @@ def test_upgrade_keeps_every_row_and_backs_up_first(server, tmp_path, version):
     tables = {t: [c[1] for c in db.execute(f"PRAGMA table_info({t})")] for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
     db.close()
     before = everything(path, tables)
-    assert len(before["revisions"]) == 3 + version and len(before["changes"]) > 10
+    assert len(before["revisions"]) == 3 + min(version, 11) and len(before["changes"]) > 10
     server.start()
     assert everything(path, tables) == before
     saved = [p for p in (server.folder / "data" / "backups").iterdir() if p.name.startswith(f"before-v{st.VERSION}-")]
@@ -155,7 +155,7 @@ def test_upgrade_keeps_every_row_and_backs_up_first(server, tmp_path, version):
     assert a.post("/k/1/decide", do="hide").status_code == 303 and "가 없습니다" in a.refused("knowledge_read", id="K-1")
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 def test_upgraded_and_new_files_have_the_same_shape(tmp_path, version):
     old_file(tmp_path / "old", version)
     shape = lambda s: sorted((r[0], r[1]) for r in s.open().execute("SELECT name, replace(replace(sql,char(10),''),'  ','') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))
@@ -178,7 +178,7 @@ def test_upgrade_stops_untouched_when_it_cannot_back_up(tmp_path):
 
 
 def test_upgrade_that_fails_halfway_changes_nothing(tmp_path, monkeypatch):
-    """12판으로 올리다 멈추면 11판 그대로이고, 올리기 전 백업이 있으며, 고친 뒤 다시 올리면 된다."""
+    """새 판으로 올리다 멈추면 11판 그대로이고, 올리기 전 백업이 있으며, 고친 뒤 다시 올리면 된다."""
     old_file(tmp_path / "d", 11)
     path = tmp_path / "d" / "team.sqlite"
     look = lambda: (lambda db: (db.execute("PRAGMA user_version").fetchone()[0], db.execute("SELECT name, sql FROM sqlite_master ORDER BY 1").fetchall(), db.execute("SELECT * FROM records ORDER BY id").fetchall()))(sqlite3.connect(path))  # noqa: E731
@@ -188,10 +188,10 @@ def test_upgrade_that_fails_halfway_changes_nothing(tmp_path, monkeypatch):
     with pytest.raises(sqlite3.OperationalError):
         st.Store(tmp_path / "d")
     assert look() == before and before[0] == 11
-    saved = list((tmp_path / "d" / "backups").glob("before-v12-*.sqlite"))
+    saved = list((tmp_path / "d" / "backups").glob(f"before-v{st.VERSION}-*.sqlite"))
     assert saved and sqlite3.connect(saved[0]).execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     monkeypatch.setitem(st.UPGRADES, 12, good)
     s = st.Store(tmp_path / "d")
     with s.read() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 12 and [tuple(r)[:len(before[2][0])] for r in db.execute("SELECT * FROM records ORDER BY id")] == before[2]
+        assert db.execute("PRAGMA user_version").fetchone()[0] == st.VERSION and [tuple(r)[:len(before[2][0])] for r in db.execute("SELECT * FROM records ORDER BY id")] == before[2]
         assert {tuple(r) for r in db.execute("SELECT origin, state, blocked, commits FROM records")} == {("ai", "open", "[]", "[]")}

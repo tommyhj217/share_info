@@ -113,6 +113,13 @@ def set_auto(store: Store, who: Actor, project: int, decisions: bool, records: b
         log(db, who, "auto_share", "server", 0, note=f"{s['name']}: 결정 {'켬' if decisions else '끔'}, 요약 {'켬' if records else '끔'}, 안 된 것 {'켬' if tried else '끔'}")
 
 
+def auto(store: Store, who: Actor, project: int) -> bool:
+    """이 프로젝트에서 내 것이 모두 저절로 공개되나."""
+    with store.read() as db:
+        r = db.execute("SELECT decisions AND records AND tried FROM sharing WHERE member=? AND space=?", (who.member, project)).fetchone()
+        return bool(r and r[0])
+
+
 def projects(store: Store, who: Actor) -> list[dict[str, Any]]:
     """내가 기록을 보내는 프로젝트와 자동 공유 상태."""
     with store.read() as db:
@@ -518,15 +525,16 @@ def judge(store: Store, who: Actor, a: int, b: int, verdict: str) -> None:
 
 # ---- 사람이 정하는 것
 def _mine(db: sqlite3.Connection, who: Actor, kind: str, target: int) -> sqlite3.Row:
-    table = {"decision": "decisions", "record": "records"}[kind]
-    r = db.execute(f"SELECT * FROM {table} o WHERE id=? AND member=? AND gone=0 AND {access.row(who, 'o')}", (target, who.member)).fetchone()
+    table = {"decision": "decisions", "record": "records", "note": "notes"}[kind]
+    r = db.execute(f"SELECT * FROM {table} o WHERE id=? AND member=? AND gone=0 AND {access.can(who, 'o.space', '1') if kind == 'note' else access.row(who, 'o')}", (target, who.member)).fetchone()
     if not r:
         raise Refused("내 기록에 그런 것이 없습니다. 공유하고 거두고 지우는 것은 본인만 합니다.")
     access.need(db, who, r["space"])
     return r  # type: ignore[no-any-return]
 
 
-def share(store: Store, who: Actor, kind: str, targets: list[int], on: bool) -> int:
+def share(store: Store, who: Actor, kind: str, targets: list[int], on: bool, whole: bool = False) -> int:
+    """whole: 세션 요약과 함께, 그 세션에서 나온 결정과 안 된 것까지."""
     if not who.person:
         raise Refused("공유는 사람이 웹 화면에서만 합니다.")
     n = 0
@@ -538,6 +546,9 @@ def share(store: Store, who: Actor, kind: str, targets: list[int], on: bool) -> 
             if r["shared"] != int(on):
                 move(db, who, "share" if on else "unshare", kind, t, state_of(db, kind, t, ("shared",)), {"shared": int(on)})
                 n += 1
+            if whole and kind == "record":
+                for d in db.execute("SELECT id FROM decisions WHERE record=? AND member=? AND client='' AND kind IN ('decision','tried') AND gone=0 AND shared<>?", (t, who.member, int(on))).fetchall():
+                    move(db, who, "share" if on else "unshare", "decision", d["id"], {"shared": int(not on)}, {"shared": int(on)}, note=f"S-{t} 와 함께")
     return n
 
 
@@ -655,11 +666,12 @@ def _record(r: sqlite3.Row) -> dict[str, Any]:
 
 
 def may_undo(db: sqlite3.Connection, who: Actor, c: sqlite3.Row) -> bool:
-    """공유와 이유는 본인만, 나머지는 볼 수 있는 사람이 되돌린다. 지운 것은 되돌리지 않는다."""
+    """공개와 이유, 기록을 없던 것으로 하는 것은 본인만, 나머지는 볼 수 있는 사람이 되돌린다. 지운 것은 되돌리지 않는다."""
     if c["kind"] == "handover":
         return not db.execute("SELECT gone FROM handovers WHERE id=?", (c["target"],)).fetchone()["gone"]
     if c["kind"] == "note":
-        return bool(db.execute("SELECT text FROM notes WHERE id=?", (c["target"],)).fetchone()["text"])
+        r = db.execute("SELECT text, member FROM notes WHERE id=?", (c["target"],)).fetchone()
+        return bool(r["text"]) and (r["member"] == who.member or not {"shared", "gone"} & set(json.loads(c["after"] or "{}")))
     table = {"decision": "decisions", "record": "records"}.get(c["kind"])
     if not table:
         return True

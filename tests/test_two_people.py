@@ -144,7 +144,7 @@ def pair(server, tmp_path, request):
 def invite(boss, name, role="write"):
     """가장 나중에 만든 프로젝트에 이 사람을 더한다."""
     pid = max(map(int, re.findall(r'href="/p/(\d+)"', boss.web("/p"))))
-    member = re.search(rf'<b>{name}</b>.*?name="member" value="(\d+)"', boss.web(f"/p/{pid}"), re.S)[1]
+    member = re.search(rf'<b>{name}</b>.*?name="member" value="(\d+)"', boss.web(f"/p/{pid}/set"), re.S)[1]
     boss.post(f"/p/{pid}/do", do="role", member=member, role=role)
     return pid
 

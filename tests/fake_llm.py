@@ -7,6 +7,8 @@ def plan(text):
     return re.findall(r"\[\[tool:([\w\-]+) (\{.*?\})\]\]", text)
 def reply(text, i):
     """마지막 답. 요청에 [[say 글]] 이 있으면 그 글로 답한다."""
+    if "업무 이력에 남을 정리가" in text:                      # 훅이 부탁한 글. 잘 따르는 모델을 흉내 낸다
+        return "한 일: FAKE 부탁받고 정리함\n정한 것: FAKE 파일을 셋으로 나눈다\n이유: FAKE 한 파일이 길어서\n남은 일: FAKE 큰 자료로 보기"
     m = re.search(r"\[\[say (.*?)\]\]", text, re.S)
     return m[1] if m else f"가짜 답 {i}: 끝났습니다."
 def wish(d):

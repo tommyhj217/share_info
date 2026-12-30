@@ -61,7 +61,7 @@ def desk(server, tmp_path):
 
 
 def commands(person, label, scope="write"):
-    """'내 연결' 화면이 보여 준 명령을 그대로 꺼낸다."""
+    """'도구 연결' 화면이 보여 준 명령을 그대로 꺼낸다."""
     return [shlex.split(html.unescape(x)) for x in re.findall(r"<pre>((?:claude|copilot) .*?)</pre>", person.post("/me", label=label, days=90, scope=scope).text)]
 
 

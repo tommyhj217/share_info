@@ -13,7 +13,7 @@
 | SI-7 | 팀 서버에 연결한 뒤 `share-info digest T-n` | 근거 번호가 붙은 줄이 나옴 |
 | SI-8 | 동료에게 이력을 건네기 전에 보안 담당에게 `export` 파일을 보여 주기 | 허락한 범위에서만 건넴 |
 | SI-9 | `share-info plan "작은 요구" --with copilot` 과 `share-info work --all --with copilot --commit` 을 연습용 저장소에서 | 나눈 일이 `review` 에 나오고, 승인한 것만 차례로 끝나 커밋됨. 제안이 쓸 만한지는 사람이 봄 |
-| SI-10 | `share-info connect` 와 `team on` 뒤, 결정이 있는 짧은 대화를 하나 하고 창을 닫기 | 1~2분 안에 웹의 '내 기록' 에 나옴. 안 나오면 `share-info team status` |
+| SI-10 | `share-info connect` 와 `team on` 뒤, 결정이 있는 짧은 대화를 하나 하고 창을 닫기 | 1~2분 안에 웹의 그 프로젝트에 나옴. 안 나오면 `share-info team status` |
 | SI-11 | `share-info team preview` 를 진짜 대화로 보기 | 이름, 키, 회사 기밀이 가려져 있음. 덜 가려진 낱말은 `~/.share-info/mask.txt` 에 |
 | SI-12 | 회사 인증서를 쓰는 HTTPS 서버에 붙이기 | `connect` 가 됨. 윈도우 인증서 저장소를 그대로 씀. 안 되면 `SSL_CERT_FILE` 에 회사 인증서 파일 |
 | SI-13 | 파이썬 폴더 이름에 띄어쓰기가 있는 PC 에서 `share-info init` | 짧은 이름으로 들어가거나, 안 된다고 알려 줌 |
@@ -35,7 +35,7 @@
 | SI-29 | PC 의 Claude Code 와 다른 리눅스의 Copilot(또는 pi)에 같은 서버를 넣고, 한쪽에서 "이 프로젝트에 여기까지 적고 넘겨줘", 다른 쪽에서 "이어서 해줘" | 뒤의 것이 남은 일을 받고, 웹의 작업 화면에 두 AI 의 이름이 나옴. 안 적으면 모델이 안내를 따르지 않은 것이니 "끝내기 전에 record_save 로 적어줘" 라고 말하고 알려 주기 |
 | SI-30 | VPN 을 끊고 에이전트에게 적게 한 뒤 다시 잇고 `share-info sync` | `team status` 에 기다리는 기록이 나왔다가, 웹에 하나만 생김 |
 | SI-31 | VS Code 의 Copilot 에서 SI-30 을 똑같이 | 실패한 도구를 훅이 알려 주는지는 VS Code 로 확인하지 못함. 안 되면 에이전트가 다시 부르게 하기 |
-| SI-32 | 평소처럼 실제 모델로 작은 일을 하나 시키고 창을 닫기 (Claude Code, Copilot CLI, pi 각각) | 2분 안에 웹의 '업무 이력' 에 요약이 나오고, 한 일·정한 것·남은 일이 채워짐. 제목만 나오면 모델이 표지로 적지 않은 것 |
+| SI-32 | 평소처럼 실제 모델로 작은 일을 하나 시키고 창을 닫기 (Claude Code, Copilot CLI, pi 각각) | 2분 안에 웹의 그 프로젝트에 요약이 나오고, 한 일·정한 것·남은 일이 채워짐. '쌓고 있는 도구' 에 그 도구와 시각이 나옴. 커밋과 파일만 있으면 모델이 정리해 달라는 부탁을 따르지 않은 것 |
 | SI-33 | VS Code 의 Copilot 에서 SI-32 를 똑같이 하고, 새 대화를 열어 관련된 일을 묻기 | 업무 이력에 나옴(끝났다는 신호가 없으면 30분 뒤 다음에 열 때). 전의 이력을 말함. 안 되면 VS Code 에서는 `record_save` 로 적기 |
 | SI-34 | `share-info team preview` 를 진짜 세션에서 보기 | 회사 기밀이 없음. 있으면 `~/.share-info/mask.txt` 에 더하거나 `share-info team on --no-auto` |
 | SI-35 | 전에 정한 일을 `share-info why 낱말` 로 | 내가 한 말과 이유가 나옴. 빠지면 `--all` |

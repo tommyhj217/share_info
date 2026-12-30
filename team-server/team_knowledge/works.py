@@ -1,7 +1,7 @@
 """공통 작업(C-번호)과 기록(R-번호). 어느 컴퓨터의 어느 AI 에서든 프로젝트를 골라 적고 이어받는다.
 
 - 에이전트가 정리한 요점만 받는다. 대화, 명령의 출력, 파일 본문은 받지 않는다.
-- 적은 것은 그 프로젝트의 구성원에게 바로 '확인 전' 으로 보인다. 확정은 사람이 웹에서만 한다.
+- 적은 것은 처음에 본인만 본다. 본인이 웹에서 공개하거나 그 프로젝트의 '저절로 공개' 를 켜 두면 구성원에게 '확인 전' 으로 보인다. 확정은 사람이 웹에서만 한다.
 - 이어받는 글은 셋으로 나눈다: 사람이 확정한 것(confirmed) · 프로그램이 확인한 것(checked) · 참고할 기록(notes, 확인 전). 서로 섞어 주지 않는다.
 - 누구의 말인지도 나눈다. 에이전트가 '사용자가 말했다' 고 적어도 맞춰 보기 전에는 '사람이 말함' 이 아니고, '시험 통과' 라고 적어도 '프로그램이 확인함' 이 아니다.
 - 이유나 근거가 비면 '확인 필요' 로 두고 채우지 않는다.
@@ -28,10 +28,11 @@ KIND = {"progress": "한 일", "next": "남은 일", "blocked": "막힘", "check
 ORIGIN = {"person": "사람이 말함", "claimed": "사람이 말했다고 AI가 적음", "ai": "AI가 적음"}
 CHECK = {"open": "확인 전", "confirmed": "사람이 맞다고 함", "rejected": "틀림"}
 NEED = "확인 필요"
+PRIVATE = "나만 보임. 다른 곳에 옮겨 적지 마세요"
 SAID = {"말한 것": ORIGIN["person"]}                             # 결정 화면의 이름표를 기록의 이름표와 같게
 TITLE, GOAL, TEXT, WHY, MOST, LINES = 120, 1000, 2000, 500, 20, 40
 _WORK = ("SELECT w.*, s.name AS project, m.name AS author, h.name AS holder_name FROM works w JOIN spaces s ON s.id=w.space JOIN members m ON m.id=w.member LEFT JOIN members h ON h.id=w.holder ")
-_NOTE = "SELECT n.*, s.name AS project, m.name AS author FROM notes n JOIN spaces s ON s.id=n.space JOIN members m ON m.id=n.member "
+_NOTE = "SELECT n.*, s.name AS project, m.name AS author, (SELECT x.shared FROM notes x WHERE x.id=coalesce(n.replaced_by, n.closed_by)) AS next_open FROM notes n JOIN spaces s ON s.id=n.space JOIN members m ON m.id=n.member "
 
 
 class Clash(Refused):
@@ -43,8 +44,17 @@ def _ago(minutes: float) -> str:
 
 
 def _seen(who: Actor, t: str) -> str:
-    """새 기록은 모두 사람이 더한 구성원만 본다."""
-    return f"{t}.gone=0 AND {access.can(who, t + '.space', '1')}"
+    """내 것과 공개한 것. 어느 쪽이든 사람이 더한 구성원만 본다. 작업(t='w')은 그 안에 공개한 것이 하나라도 있으면 제목까지 보인다."""
+    open_ = f"{t}.shared=1 OR {t}.member={int(who.member or 0)}"
+    if t == "w":
+        open_ += "".join(f" OR EXISTS(SELECT 1 FROM {x} i WHERE i.work=w.id AND i.shared=1 AND i.gone=0)" for x in ("notes", "decisions", "records"))
+    return f"({t}.gone=0 AND ({open_}) AND {access.can(who, t + '.space', '1')})"
+
+
+def _open(db: sqlite3.Connection, who: Actor, space: int, what: str) -> int:
+    """그 사람이 이 프로젝트에서 '저절로 공개' 를 켜 두었나. what 은 decisions · records · tried."""
+    r = db.execute(f"SELECT {what} FROM sharing WHERE member=? AND space=?", (who.member, space)).fetchone()
+    return int(r[0]) if r else 0
 
 
 def _ai(r: sqlite3.Row) -> str:
@@ -62,24 +72,31 @@ def _note(r: sqlite3.Row) -> dict[str, Any]:
     if r["work"]:
         out["work"] = f"C-{r['work']}"
     if r["closed_by"]:
-        out["state"] = f"끝냈다고 함 (R-{r['closed_by']})"
+        out["state"] = "끝냈다고 함" + (f" (R-{r['closed_by']})" if r["next_open"] else "")
     if r["replaced_by"]:
-        out["state"] = f"바뀜 → R-{r['replaced_by']}"
+        out["state"] = "바뀜" + (f" → R-{r['replaced_by']}" if r["next_open"] else "")
     if r["at"] < r["created"] and datetime.fromisoformat(r["created"]) - datetime.fromisoformat(r["at"]) > timedelta(minutes=2):
         out["received"] = r["created"]                         # 끊겼다가 늦게 온 것
+    if not r["shared"]:
+        out["scope"] = PRIVATE
     return out
 
 
 def note_view(n: sqlite3.Row, who: Actor) -> dict[str, Any]:
     """화면에 보일 기록 한 줄. 작업 화면, 프로젝트 화면, 기록 화면, 업무 이력이 같은 꼴을 쓴다."""
-    return {**_note(n), "rid": n["id"], "raw": n["kind"], "check": n["state"], "own": n["member"] == who.member, "old": bool(n["replaced_by"] or n["closed_by"] or n["state"] == "rejected"), "masked": n["masked"], "cid": n["work"] or 0,
+    return {**_note(n), "rid": n["id"], "raw": n["kind"], "check": n["state"], "own": n["member"] == who.member, "shared": bool(n["shared"]), "old": bool(n["replaced_by"] or n["closed_by"] or n["state"] == "rejected"), "masked": n["masked"], "cid": n["work"] or 0,
             "pid": n["space"], "project": n["project"]}
 
 
 def _decided(v: dict[str, Any]) -> dict[str, Any]:
     """결정과 안 된 시도도 같은 이름의 칸으로."""
     return {"id": v["id"], "kind": KIND[v["kind"]], "text": v["what"], "who_said": SAID.get(v["what_by"], v["what_by"]), "state": v["state"], "why": v["why"] or NEED, "why_said": SAID.get(v["why_by"], v["why_by"]), "basis": v["basis"] or NEED,
-            "files": v["files"], "by": v["by"], "ai": v["ai"], "at": v["at"], **({"work": f"C-{v['work']}"} if v["work"] else {})}
+            "files": v["files"], "by": v["by"], "ai": v["ai"], "at": v["at"], **({"work": f"C-{v['work']}"} if v["work"] else {}), **({} if v["scope"] == "팀" else {"scope": PRIVATE})}
+
+
+def _told_here(v: dict[str, Any]) -> bool:
+    """이어 줄 결정인가. 공개한 것과, 내가 (세션 요약에서가 아니라) 직접 적은 것."""
+    return bool(v["scope"] == "팀" or v["ai"])
 
 
 def _held(r: sqlite3.Row) -> bool:
@@ -123,7 +140,7 @@ LIVE = "n.replaced_by IS NULL AND n.closed_by IS NULL AND n.state<>'rejected'"
 def _proofs(db: sqlite3.Connection, who: Actor, where: str, *args: Any, limit: int = 5) -> list[dict[str, Any]]:
     """share-info 가 그 컴퓨터에서 직접 돌린 확인. 에이전트가 적은 글에서는 만들어지지 않는다."""
     out = []
-    for v in db.execute(f"SELECT p.*, s.name AS project, m.name AS author FROM proofs p JOIN spaces s ON s.id=p.space JOIN members m ON m.id=p.member WHERE {access.can(who, 'p.space', '1')} AND {where} ORDER BY p.at DESC, p.id DESC LIMIT ?", (*args, limit)):
+    for v in db.execute(f"SELECT p.*, s.name AS project, m.name AS author FROM proofs p JOIN spaces s ON s.id=p.space JOIN members m ON m.id=p.member WHERE {access.can(who, 'p.space', '1')} AND (p.member={int(who.member or 0)} OR EXISTS(SELECT 1 FROM works w WHERE w.id=p.work AND {_seen(who, 'w')})) AND {where} ORDER BY p.at DESC, p.id DESC LIMIT ?", (*args, limit)):
         j = tasks._judge(v)
         out.append({"work": f"C-{v['work']}", "project": v["project"], "pid": v["space"], "passed": j["good"], "result": j["head"], "checks": j["lines"], "by": v["author"], "ai": v["client"], "at": v["at"], "commit": v["commit_id"]})
     return out
@@ -148,7 +165,7 @@ HOW = {"confirmed": "사람이 웹에서 확정한 것입니다.", "checked": "s
 def _brief(db: sqlite3.Connection, store: Store, who: Actor, space: int, work: int = 0, most: int = 10) -> dict[str, Any]:
     """이어받을 글. 확정된 것, 프로그램이 확인한 것, 참고할 기록을 따로 담는다."""
     mine = "AND n.work=?" if work else "AND (? OR 1)"
-    got = [v for kind in ("decision", "tried") for v in decisions.rows(store, who, space, kind=kind)[0] if v["scope"] == "팀" and (not work or v["work"] == work)]
+    got = [v for kind in ("decision", "tried") for v in decisions.rows(store, who, space, kind=kind)[0] if _told_here(v) and (not work or v["work"] == work)]
     sure, open_ = [v for v in got if v["state"] == "확정"], [v for v in got if v["state"] != "확정"]
     notes = [_note(r) for r in _notes(db, who, f"n.space=? {mine} AND n.kind IN ('next','blocked') AND {LIVE}", space, work, limit=most * 2)]
     done = [_note(r) for r in _notes(db, who, f"n.space=? {mine} AND n.kind IN ('progress','check','done') AND {LIVE}", space, work, limit=most * 2 if work else most)]
@@ -218,11 +235,11 @@ def _make(db: sqlite3.Connection, who: Actor, space: int, title: str, goal: str,
     """at 은 PC 가 보낼 때만. 그때는 읽어 볼 사람이 없으므로 남이 시작한 같은 제목의 작업에 저절로 잇지 않는다."""
     title, a = text_field("제목(title)", title, TITLE, one_line=True)
     goal, b = text_field("목표(goal)", goal, GOAL, empty=True)
-    for r in db.execute("SELECT id, title, member FROM works WHERE space=? AND state='doing' AND gone=0", (space,)):
+    for r in db.execute(f"SELECT w.id, w.title, w.member FROM works w WHERE w.space=? AND w.state='doing' AND {_seen(who, 'w')}", (space,)):
         if name_key(r["title"]) == name_key(title) and (not at or r["member"] == who.member):
             return int(r["id"]), False
     t = at or stamp()
-    cid = db.execute("INSERT INTO works(space,title,goal,member,client,app,created,last,masked) VALUES(?,?,?,?,?,?,?,?,?)", (space, title, goal, who.member, who.client, who.app, stamp(), t, a + b)).lastrowid
+    cid = db.execute("INSERT INTO works(space,title,goal,member,client,app,created,last,masked,shared) VALUES(?,?,?,?,?,?,?,?,?,?)", (space, title, goal, who.member, who.client, who.app, stamp(), t, a + b, _open(db, who, space, "records"))).lastrowid
     assert cid
     log(db, who, "work_new", "work", cid)
     return cid, True
@@ -297,14 +314,19 @@ def save(store: Store, who: Actor, project: str, items: list[dict[str, Any]], wo
             raise Refused(f"C-{cid} 가 없습니다.")
         if w and w["state"] != "doing":
             raise Refused(f"C-{cid} 는 '{STATE[w['state']]}' 이라 새로 적지 않습니다. 이어서 하려면 사용자가 웹에서 다시 열거나 새 작업으로 시작하세요.")
-        saved, need = [], 0
+        saved, need, kept = [], 0, 0
         for i, (x, hits) in enumerate(ready, 1):
             t = min(x.get("at") or at or now, now)             # 시계가 앞선 컴퓨터가 보낸 것은 받은 때로
             got = _decision(db, who, sid, cid, x, t) if x["kind"] in ("decision", "tried") else _add(db, who, sid, cid, x, t, hits, i)
             need += got.pop("need", 0)
+            kept += got.pop("kept", 0)
             saved.append(got)
         out: dict[str, Any] = {"project": f"P-{sid}", **({"work": f"C-{cid}"} if cid else {}), "saved": saved, "masked": sum(h for _, h in ready)}
-        said = ["적었습니다. 이 프로젝트의 구성원에게 바로 '확인 전' 으로 보입니다."]
+        said = ["적었습니다. 이 프로젝트의 구성원에게 '확인 전' 으로 보입니다." if _open(db, who, sid, "records") else "적었습니다. 지금은 이 사용자만 봅니다. 함께 볼 것은 사용자가 웹에서 공개합니다."]
+        if any(x.get("replaces") for x, _ in ready):
+            said.append("전에 공개한 것을 바꾼 글은 그대로 공개되어 있습니다.")
+        if kept:
+            said.append(f"다른 사람의 기록 {kept}개는 바꾸거나 끝내지 않았습니다. 아직 공개하지 않은 글로는 동료의 기록을 바꾸지 않습니다.")
         if need:
             said.append(f"이유나 근거가 빈 {need}개는 '{NEED}' 로 두었습니다. 아는 것이면 채우고, 모르면 그대로 두세요.")
         if out["masked"]:
@@ -343,21 +365,29 @@ def _add(db: sqlite3.Connection, who: Actor, space: int, work: int, x: dict[str,
             raise Refused(f"{i}번째 기록: R-{old['id']} 는 사람이 맞다고 한 것이라 에이전트가 바꾸지 않습니다. 새 기록으로 적고 사용자에게 알리세요.")
         if old["at"] > at:
             raise Refused(f"{i}번째 기록: R-{old['id']} 가 이 글보다 나중 것이라 바꾸지 않습니다.")
-    rid = db.execute("INSERT INTO notes(space,work,kind,text,why,basis,files,origin,member,via,client,app,at,created,masked,gone) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
-                     (space, work or None, x["kind"], x["text"], x["why"], x["basis"], json.dumps(x["files"], ensure_ascii=False), origin, who.member, who.via, who.client, who.app, at, stamp(), hits)).lastrowid
+    shared = _open(db, who, space, "records")
+    kept = 0
+    if old and old["member"] == who.member:                    # 내 글을 바꾼 것은 앞의 글처럼 보인다. 공개한 글이 말없이 사라지지 않게
+        shared = max(shared, old["shared"])
+    elif old and not shared:                                   # 나만 보는 글로 동료의 글을 가리지 않는다. 따로 남긴다
+        old, kept = None, 1
+    rid = db.execute("INSERT INTO notes(space,work,kind,text,why,basis,files,origin,member,via,client,app,at,created,masked,shared,gone) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
+                     (space, work or None, x["kind"], x["text"], x["why"], x["basis"], json.dumps(x["files"], ensure_ascii=False), origin, who.member, who.via, who.client, who.app, at, stamp(), hits, shared)).lastrowid
     assert rid
     move(db, who, "note", "note", rid, {"gone": 1}, {"gone": 0})
     if old:
-        move(db, who, "note_change", "note", old["id"], {"replaced_by": None}, {"replaced_by": rid}, note=f"R-{rid} 로")
+        move(db, who, "note_change", "note", old["id"], {"replaced_by": None}, {"replaced_by": rid}, note=f"R-{rid} 로" if shared else "")
     for c in x.get("closes", []):
         o = _note_row(db, who, ref(c, "R"), write=True)
         if o["space"] != space or o["kind"] not in ("next", "blocked"):
             raise Refused(f"{i}번째 기록: closes 에는 이 프로젝트의 남은 일이나 막힘만 적습니다.")
-        if not o["closed_by"] and not o["replaced_by"]:        # 이미 끝난 것은 그대로 둔다
-            move(db, who, "note_close", "note", o["id"], {"closed_by": None}, {"closed_by": rid}, note=f"R-{rid} 로")
-    if x["kind"] == "done":
+        if o["member"] != who.member and not shared:
+            kept += 1
+        elif not o["closed_by"] and not o["replaced_by"]:      # 이미 끝난 것은 그대로 둔다
+            move(db, who, "note_close", "note", o["id"], {"closed_by": None}, {"closed_by": rid}, note=f"R-{rid} 로" if shared else "")
+    if x["kind"] == "done" and (shared or db.execute("SELECT 1 FROM works WHERE id=? AND member=?", (work, who.member)).fetchone()):
         db.execute("UPDATE works SET claimed=? WHERE id=?", (rid, work))
-    return {"id": f"R-{rid}", "kind": KIND[x["kind"]], "changed": True, "need": int(not x["basis"] and x["kind"] in ("progress", "check", "done", "blocked"))}
+    return {"id": f"R-{rid}", "kind": KIND[x["kind"]], "changed": True, "kept": kept, "need": int(not x["basis"] and x["kind"] in ("progress", "check", "done", "blocked"))}
 
 
 def _decision(db: sqlite3.Connection, who: Actor, space: int, work: int, x: dict[str, Any], at: str) -> dict[str, Any]:
@@ -377,8 +407,8 @@ def _decision(db: sqlite3.Connection, who: Actor, space: int, work: int, x: dict
             raise Refused(f"D-{old['id']} 는 그새 바뀌었거나 이 글보다 나중 것입니다. 다시 읽고 적어 주세요.")
     rec = _shelf(db, who, space)
     why = db.execute("INSERT INTO reasons(why,why_by,claimed,member,created,record) VALUES(?,?,?,?,?,?)", (x["why"], "inferred" if x["why"] else "none", int(said and bool(x["why"])), who.member, stamp(), rec)).lastrowid
-    did = db.execute("INSERT INTO decisions(space,record,member,topic,what,what_by,claimed,reason,alternatives,files,k,decided,created,shared,kind,work,basis,client,app) VALUES(?,?,?,?,?,'inferred',?,?,'[]',?,0,?,?,1,?,?,?,?,?)",
-                     (space, rec, who.member, x["topic"] or x["text"][:80], x["text"], int(said), why, json.dumps(x["files"], ensure_ascii=False), at, stamp(), x["kind"], work or None, x["basis"], who.client, who.app)).lastrowid
+    did = db.execute("INSERT INTO decisions(space,record,member,topic,what,what_by,claimed,reason,alternatives,files,k,decided,created,shared,kind,work,basis,client,app) VALUES(?,?,?,?,?,'inferred',?,?,'[]',?,0,?,?,?,?,?,?,?,?)",
+                     (space, rec, who.member, x["topic"] or x["text"][:80], x["text"], int(said), why, json.dumps(x["files"], ensure_ascii=False), at, stamp(), max(_open(db, who, space, "tried" if x["kind"] == "tried" else "decisions"), old["shared"] if old else 0), x["kind"], work or None, x["basis"], who.client, who.app)).lastrowid
     assert did
     db.execute("UPDATE reasons SET decision=? WHERE id=?", (did, why))
     log(db, who, "note", "decision", did)
@@ -443,7 +473,7 @@ def find(store: Store, who: Actor, project: str, query: str = "", kind: str = ""
         rows = [] if kind in ("decision", "tried") else [_note(r) for r in _notes(db, who, "n.space=?" + ("" if include_old else f" AND {LIVE}") + (" AND n.kind=?" if kind else " AND ?=''"), s["id"], kind)]
     for k in ("decision", "tried"):
         if kind in ("", k):
-            rows += [_decided(v) for v in decisions.rows(store, who, s["id"], changed=include_old, kind=k)[0] if v["scope"] == "팀"]
+            rows += [_decided(v) for v in decisions.rows(store, who, s["id"], changed=include_old, kind=k)[0] if _told_here(v)]
     if not kind:
         from . import timeline
         rows += [_told(x) for x in timeline.brief(store, who, s["id"], 1000)]

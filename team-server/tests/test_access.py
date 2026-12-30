@@ -27,6 +27,11 @@ def make(p, name=NAME):
     return int(r.headers["location"][3:])
 
 
+def open_all(p, pid):
+    """그 사람이 웹에서 '앞으로 저절로 공개' 를 켠다."""
+    assert p.post(f"/p/{pid}/do", do="auto_on").status_code == 303
+
+
 def role(p, pid, who, what):
     return p.post(f"/p/{pid}/do", do="role", member=ids(p)[who.name], role=what).status_code
 
@@ -83,7 +88,7 @@ def test_new_project_is_seen_by_its_maker_only_until_a_person_adds_someone(serve
     assert role(a, pid, b, "write") == 303
     assert b.call("knowledge_read", id=kid)["body"] == f"{WORD} 본문" and b.call("handover_read", id=hid)["goal"] == f"{WORD} goal" and b.call("task_read", id=tid)["reports"][0]["text"] == f"{WORD} 보고"
     assert b.call("task_propose", title="FAKE 다른 일", project=f"P-{pid}")["changed"] and role(b, pid, a, "read") == 409       # 쓰기만으로는 구성원을 못 바꾼다
-    assert "프로젝트 만듦" in a.web.get(f"/p/{pid}").text and "FAKE-나: 구성원 아님 → 읽고 쓰기" in b.web.get("/changes").text
+    assert "프로젝트 만듦" in a.web.get(f"/p/{pid}/set").text and "FAKE-나: 구성원 아님 → 읽고 쓰기" in b.web.get("/changes").text
 
 
 def test_removed_member_is_cut_off_with_the_same_token_and_login(server, two):
@@ -201,7 +206,7 @@ def test_last_manager_stays_and_the_server_can_appoint(server, two):
     assert NAME not in a.web.get("/p").text and role(b, pid, b, "none") == 409
     server.cmd("disable", b.name)
     assert f"P-{pid}\t{NAME}" in server.cmd("manage", a.name) and "관리합니다" in server.cmd("manage", a.name, f"P-{pid}")
-    assert NAME in a.web.get("/p").text and "서버 관리자" in a.web.get(f"/p/{pid}").text and "없습니다" in server.cmd("manage", a.name, "P-99", ok=False)
+    assert NAME in a.web.get("/p").text and "서버 관리자" in a.web.get(f"/p/{pid}/set").text and "없습니다" in server.cmd("manage", a.name, "P-99", ok=False)
 
 
 def test_collected_records_follow_the_membership(team):

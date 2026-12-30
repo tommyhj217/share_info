@@ -123,7 +123,7 @@ def connect(url: str, token: str) -> str:
     except UnicodeEncodeError:
         ok = False
     if not ok:
-        raise Refused("토큰을 읽지 못했습니다. 웹의 '내 연결' 에서 만든 글자를 그대로 붙여 넣으세요.")
+        raise Refused("토큰을 읽지 못했습니다. 웹의 '도구 연결' 에서 만든 글자를 그대로 붙여 넣으세요.")
     s = {"url": f"{u.scheme}://{u.netloc}{u.path.rstrip('/').removesuffix('/mcp')}", "token": token}
     try:
         got = call("/api/hello", to=s)
@@ -232,15 +232,16 @@ def turn_on(prj: Project, name: str = "", join: bool = False, summarize: bool = 
         _pull(prj)
     if auto.since(prj):
         return (f"팀 서버의 프로젝트 '{got['name']}' ({new['id']}) 로 켰습니다. 지금부터 여는 세션이 끝나면 업무 요약이 저절로 모입니다: 한 일, 정한 것과 이유, 막힌 것, 남은 일, 커밋 번호와 제목, 확인 결과, 고친 파일의 경로.\n"
-                "요약은 이 컴퓨터가 기록에서 뽑고, 비밀값과 개인정보를 가린 뒤 보냅니다. 대화, 명령의 출력, 파일 본문은 보내지 않습니다. 모인 요약은 '확인 전' 이고 처음에는 나만 봅니다. 팀에 보일지는 웹의 '내 기록' 에서 한 번 정합니다.\n"
-                "지금부터 시작하는 작업에 에이전트가 직접 적은 요점은 이 프로젝트의 구성원에게 바로 '확인 전' 으로 보입니다. 전부터 있던 작업은 `share-info team send T-번호` 로 보고 보낼 때만 나갑니다.\n"
+                "요약은 이 컴퓨터가 기록에서 뽑고, 비밀값과 개인정보를 가린 뒤 보냅니다. 대화, 명령의 출력, 파일 본문은 보내지 않습니다. 모인 요약은 '확인 전' 이고 처음에는 나만 봅니다. 함께 볼 것은 웹의 프로젝트 화면에서 '공개하기' 를 누릅니다.\n"
+                "표지(한 일: 정한 것: 남은 일: …)로 적지 않고 끝내려 하면 에이전트에게 한 번 정리해 달라고 합니다.\n"
+                "지금부터 시작하는 작업에 에이전트가 직접 적은 요점도 모입니다. 이것도 공개하기 전에는 나만 봅니다. 전부터 있던 작업은 `share-info team send T-번호` 로 보고 보낼 때만 나갑니다.\n"
                 "자동 요약을 끄려면 share-info team on --no-auto. 무엇이 나가는지 보기: share-info team preview")
     if new.get("id") and not new["summary"]:
-        return (f"팀 서버의 프로젝트 '{got['name']}' ({new['id']}) 로 켰습니다. 지금부터 시작하는 작업에 에이전트가 적은 요점이 이 프로젝트의 구성원에게 바로 '확인 전' 으로 보입니다.\n"
+        return (f"팀 서버의 프로젝트 '{got['name']}' ({new['id']}) 로 켰습니다. 지금부터 시작하는 작업에 에이전트가 적은 요점이 '확인 전' 으로 모입니다. 새 서버에서는 공개하기 전까지 나만 보고, 옛 서버에서는 구성원이 바로 봅니다.\n"
                 "대화, 명령의 출력, 파일 본문은 보내지 않습니다. 에이전트가 적지 않은 내용은 저절로 모이지 않습니다. 전부터 있던 작업은 `share-info team send T-번호` 로 보고 보낼 때만 나갑니다.\n"
                 "함께 볼 사람은 웹의 '프로젝트' 에서 더합니다.\n무엇이 나가는지 보기: share-info team preview")
     return (f"팀 서버의 프로젝트 '{got['name']}' 로 켰습니다. 지금부터 새로 여는 세션이 끝나면 요약과 결정이 모입니다. 지난 세션은 보내지 않습니다.\n"
-            "모은 것은 처음에 나만 봅니다. 팀에 보일지는 웹의 '내 기록' 에서 고릅니다.\n무엇이 나가는지 보기: share-info team preview")
+            "모은 것은 처음에 나만 봅니다. 함께 볼 것은 웹에서 공개합니다.\n무엇이 나가는지 보기: share-info team preview")
 
 
 def turn_off(prj: Project) -> str:

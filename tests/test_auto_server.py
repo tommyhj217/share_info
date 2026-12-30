@@ -86,6 +86,51 @@ def test_a_summary_joins_the_work_it_belongs_to(server, pcs):  # noqa: F811
     assert w["notes"]["recent_sessions"][0]["work"] == w["works"][0]["id"]
 
 
+def test_one_entry_opened_from_the_project_page(server, pcs):  # noqa: F811
+    a, _, b = pcs
+    session(a, "s1", "한 일: FAKE 보일 일\n정한 것: FAKE 보일 결정")
+    session(a, "s2", "한 일: FAKE 숨길 일")
+    a.wait(lambda: a.waiting() == 0 and "FAKE 숨길 일" in page(a, f"/p/{a.pid}"))
+    html = a.web(f"/p/{a.pid}")
+    rid = re.search(r'/s/(\d+)">FAKE 보일 일', html)[1]
+    a.post("/open", kind="record", id=rid, on="1", back=f"/p/{a.pid}")
+    got = page(b, f"/p/{a.pid}")
+    assert "FAKE 보일 일" in got and "FAKE 보일 결정" in got and "FAKE 숨길 일" not in got
+    b.cli("sync")
+    got = b.hook("SessionStart", "n1", source="startup")
+    assert "FAKE 보일 일" in got and "FAKE 숨길 일" not in got
+    a.post("/open", kind="record", id=rid, on="0", back="/")
+    b.cli("sync")
+    assert "FAKE 보일" not in page(b, f"/p/{a.pid}") + b.hook("SessionStart", "n2", source="startup")
+
+
+@real
+@pytest.mark.parametrize("which", ["claude", "copilot", "pi"])
+def test_real_tools_are_asked_to_sum_up(server, pcs, tmp_path, llm, which):  # noqa: F811
+    """표지 없이 끝내려 하면 진짜 도구가 훅의 부탁을 모델에게 되돌리고, 그 답이 요약에 담긴다. 가짜 모델은 부탁을 늘 따른다."""
+    from test_pi import PI, Pi
+    a, *_ = pcs
+    port, log = llm
+    tool = "Bash" if which == "claude" else "bash"
+    ask = "FAKE 셋을 만들어 줘 " + call(tool, command="for i in 1 2 3; do echo FAKE > f$i.py; done; git add -A; git commit -qm 'FAKE 셋을 더함'", description="x")
+    git(a.root, "config", "user.email", "noone@example.invalid")
+    if which == "pi":
+        if not PI:
+            pytest.skip("pi 가 없음")
+        pi = Pi(tmp_path / "a", port, a.root)
+        a.env["PI_CODING_AGENT_DIR"] = str(pi.agent)
+        a.cli("init", "--pi")
+        pi.env = {**pi.env, "SHARE_INFO_HOME": str(a.home)}
+        pi("-p", ask)
+    else:
+        say(which, a, hooked(a, tmp_path / "a", server, port), ask)
+    seen = lambda: a.mcp("project_open", project=f"P-{a.pid}")["notes"].get("recent_sessions") or []  # noqa: E731
+    a.wait(lambda: (a.cli("sync"), seen())[1])
+    assert "업무 이력에 남을 정리가" in text(requests(log)[-1])
+    x, = seen()
+    assert x["title"] == "FAKE 부탁받고 정리함" and "FAKE 파일을 셋으로 나눈다" in x["decisions"][0] and x["remaining"] == ["FAKE 큰 자료로 보기"] and "FAKE 셋을 더함" in x["commits"][0]
+
+
 @real
 def test_three_real_tools_leave_and_receive_history(server, pcs, tmp_path, llm):  # noqa: F811
     """도구를 부르거나 번호를 적지 않는다. 진짜 도구가 훅을 부르는 것만으로 모이고 이어진다."""

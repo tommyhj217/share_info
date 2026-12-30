@@ -102,7 +102,8 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
     if kind in ("tool", "toolfail") and e.get("command"):
         with _apart():
             auto.commits(prj, sid, e["command"], e["ok"], t, task)
-    if kind == "stop" and not late:
+    ask = _nudge(prj, sid, task, t, e["tool"]) if kind == "stop" and not late and not e.get("again") else {}
+    if kind == "stop" and not late and not ask:                    # 정리해 달라고 했으면 그 답까지 받은 뒤에 넣는다
         with _apart():
             auto.at_stop(prj, sid, e["tool"])
     if kind in ("start", "end", "stop") and team.on(prj):
@@ -151,9 +152,7 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
             if got := recall.related(prj, sid, e["text"]):
                 return _context(got, "UserPromptSubmit", e["tool"])
         return {}
-    if kind == "stop" and not e.get("again"):
-        return _nudge(prj, sid, task, t)
-    return {}
+    return ask
 
 
 @contextlib.contextmanager
@@ -257,8 +256,8 @@ def _lesson(prj: Project, sid: str, files: list[str]) -> str:
     return "방금 고친 파일에 남은 기록입니다. 같은 시도를 되풀이하는지 보세요.\n" + "\n".join(got)
 
 
-def _nudge(prj: Project, sid: str, task: int | None, t: str) -> dict[str, Any]:
-    """고친 파일이 쌓였는데 작업에 적은 것이 없으면, 끝내기 전에 한 번만 적어 달라고 한다."""
+def _nudge(prj: Project, sid: str, task: int | None, t: str, tool: str = "") -> dict[str, Any]:
+    """고친 파일이 쌓였는데 적은 것이 없으면, 끝내기 전에 한 번만 적어 달라고 한다. 자동 요약을 켰으면 답 끝에 표지로 정리해 달라고 한다(규칙은 표지가 붙은 줄만 읽는다)."""
     cfg = prj.config()
     if not cfg["nudge"]:
         return {}
@@ -269,9 +268,15 @@ def _nudge(prj: Project, sid: str, task: int | None, t: str) -> dict[str, Any]:
     for e in prj.all("SELECT data FROM events WHERE session=? AND kind='edit' AND t>?", sid, last):
         d = json.loads(e["data"])
         files.update(d.get("files") or [] if d.get("ok") is not False else [])
-    if len(files) < int(cfg["nudge_edits"]):
+    summing = bool(auto.since(prj))
+    made = summing and not last and prj.one("SELECT 1 FROM events WHERE session=? AND kind='made'", sid)       # 커밋까지 했으면 파일이 적어도, 세션에 한 번만
+    if len(files) < int(cfg["nudge_edits"]) and not made or summing and auto.told(prj, sid, tool, last):
         return {}
     prj.log("nudge", {"files": len(files)}, session=sid, task=task, t=t)
+    if summing:
+        return {"decision": "block", "reason": f"{f'파일 {len(files)}개를 고쳤지만' if files else '커밋했지만'} 업무 이력에 남을 정리가 답에 없습니다. 파일을 더 고치지 말고, 아래 표지로 시작하는 줄로 이번에 한 것을 짧게 적고 끝내세요. "
+                "한 줄에 하나씩, 실제로 한 것만 적고, 해당하는 것이 없는 표지는 빼세요. 정한 까닭을 모르면 이유를 지어내지 마세요. 이미 적었으면 그대로 끝내세요.\n"
+                "한 일: …\n정한 것: …\n이유: …\n안 된 것: … (이유: …)\n막힘: …\n남은 일: …"}
     c = cli_name()
     if task:
         ask = f"T-{task} 에 한 일과 남은 일이 적혀 있지 않습니다. `work_note` 로 progress 와 next 를 적고, 끝났으면 `work_verify` 를 부르세요 (셸: `{c} note T-{task} …`, `{c} verify T-{task}`)."

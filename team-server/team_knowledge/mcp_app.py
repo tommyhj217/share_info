@@ -250,7 +250,7 @@ TOOLS: dict[str, tuple[str, type[_Args], bool, Run]] = {
     "project_list": ("볼 수 있는 프로젝트를 찾습니다.", Projects, True, lambda s, w, a: works.projects(s, w, a.query)),
     "project_open": ("프로젝트를 이어받을 한 장을 읽습니다. 확정된 것, 프로그램이 확인한 것, 확인 전 기록을 나눠 줍니다.", ProjectOpen, True, lambda s, w, a: works.open_project(s, w, a.project, a.create)),
     "work_open": ("공통 작업을 이어받거나 새로 시작하고, 앞에서 남긴 것을 읽습니다.", WorkOpen, False, lambda s, w, a: works.open_work(s, w, a.project, a.work, a.title, a.goal, a.take_over)),
-    "record_save": ("정리한 요점을 적습니다. 구성원에게 바로 '확인 전' 으로 보입니다. 대화, 명령 출력, 파일 본문은 넣지 마세요. 모두 저장되거나 하나도 저장되지 않습니다.", Save, False, _save),
+    "record_save": ("정리한 요점을 적습니다. 처음에는 이 사용자만 보고, 사용자가 웹에서 공개하면 구성원에게 '확인 전' 으로 보입니다. 대화, 명령 출력, 파일 본문은 넣지 마세요. 모두 저장되거나 하나도 저장되지 않습니다.", Save, False, _save),
     "record_find": ("프로젝트의 기록, 결정, 안 된 시도, 지난 세션의 요약(S-)을 찾습니다.", Find, True, lambda s, w, a: works.find(s, w, **a.model_dump())),
 }
 
@@ -266,7 +266,7 @@ def _call(store: Store, who: Actor, name: str, raw: dict[str, Any], base_url: st
         return _answer("그런 도구가 없습니다.", True)
     _, model, reads, run = tool
     if who.read_only and not reads:
-        return _answer("이 토큰은 읽기 전용이라 올리거나 가져갈 수 없습니다. 필요하면 사용자가 웹 화면의 '내 연결' 에서 새 토큰을 만들어야 합니다.", True)
+        return _answer("이 토큰은 읽기 전용이라 올리거나 가져갈 수 없습니다. 필요하면 사용자가 웹 화면의 '도구 연결' 에서 새 토큰을 만들어야 합니다.", True)
     if name in ("record_save", "work_open"):
         from .api import alone_only
         if why := alone_only(store, base_url):

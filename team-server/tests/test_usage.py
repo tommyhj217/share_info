@@ -32,7 +32,7 @@ def test_every_call_is_counted_and_words_are_not_kept(team, fake):
     assert CANARY not in str(got) and "FAKE-azure-key" not in str(got)
     page = a.web.get("/usage").text
     assert "<b>3,900</b> 토큰 / 하루 한도 3,000,000" in page and "그중 내 것 2,600" in page and "FAKE-나" not in page and "$" not in page
-    assert "오늘 쓴 AI</a> 3,900 토큰 / 하루 한도 3,000,000" in a.web.get("/").text
+    assert "오늘 쓴 AI</a> 3,900 토큰 / 하루 한도 3,000,000" in a.web.get("/today").text
     assert "호출 3번" in server.cmd("usage") and "하루 한도 3,000,000" in server.cmd("usage")
     pa.send(("U", "표시 없이 적은 것"), said=[{"topic": "가", "what": "나", "why": ""}], lines=[])      # 직접 적은 결정만 있으면 AI 를 부르지 않는다
     assert len(calls(server)) == 3

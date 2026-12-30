@@ -21,6 +21,13 @@ real = pytest.mark.skipif(not (os.environ.get("SHARE_INFO_REAL") and CLAUDE and 
 OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+@pytest.fixture(autouse=True)
+def opened(pcs):
+    """이 파일의 시험은 함께 보는 모양을 본다. 두 사람 모두 웹에서 '앞으로 저절로 공개' 를 켜 둔다. 처음에 본인만 보는 것은 test_auto_server.py 와 team-server/tests/test_open.py."""
+    for who in (pcs[0], pcs[2]):
+        who.post(f"/p/{pcs[0].pid}/do", do="auto_on")
+
+
 class Line:
     """컴퓨터와 서버 사이의 통로. down: 가기 전에 끊김. lose: 서버는 받았는데 답이 끊김. word 가 든 요청에만."""
 

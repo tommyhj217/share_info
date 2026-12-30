@@ -230,7 +230,7 @@ def run(a: argparse.Namespace) -> int:
     if a.cmd == "disconnect":
         person("`share-info disconnect`")
         team.disconnect()
-        print("연결을 끊었습니다. 토큰은 웹의 '내 연결' 에서도 끊어 주세요.")
+        print("연결을 끊었습니다. 토큰은 웹의 '도구 연결' 에서도 끊어 주세요.")
         return 0
     if a.cmd == "pi":
         print("\n".join([install.pi_install(), *install.pi_waiting()]))
@@ -358,7 +358,7 @@ def _person(prj: Project, desk: Desk, a: argparse.Namespace) -> None:
         if a.do == "send":
             text, notes = common.outgoing(prj, task_id(a.task))
             print(text)
-            if yes(f"\n위 글이 팀 서버의 프로젝트 '{team.on(prj)['name']}' 구성원에게 바로 보입니다. 회사 기밀이나 다른 사람의 정보가 없는지 보셨나요?" + team.plain(prj)):      # type: ignore[index]
+            if yes(f"\n위 글이 팀 서버의 프로젝트 '{team.on(prj)['name']}' 로 갑니다. 웹에서 공개한 것만(옛 서버면 바로) 구성원이 봅니다. 회사 기밀이나 다른 사람의 정보가 없는지 보셨나요?" + team.plain(prj)):      # type: ignore[index]
                 print(common.send(prj, task_id(a.task), notes))
                 team.go(prj)
             else:

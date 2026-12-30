@@ -283,7 +283,7 @@ def routes(store: Store, base_url: str) -> list[Route]:
             scheme, _, token = req.headers.get("authorization", "").partition(" ")
             who = await anyio.to_thread.run_sync(members.verify, store, token.strip()) if scheme.lower() == "bearer" else None
             if not who:
-                return JSONResponse({"error": "토큰이 맞지 않거나 끊겼습니다. 웹의 '내 연결' 에서 새로 만들어 `share-info connect` 를 다시 실행하세요."}, 401)
+                return JSONResponse({"error": "토큰이 맞지 않거나 끊겼습니다. 웹의 '도구 연결' 에서 새로 만들어 `share-info connect` 를 다시 실행하세요."}, 401)
             if model and who.read_only:
                 return JSONResponse({"error": "읽기만 하는 토큰입니다. '읽고 올리기' 토큰으로 연결하세요."}, 403)
             try:

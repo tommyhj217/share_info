@@ -52,7 +52,7 @@ def test_an_agent_only_proposes_and_a_person_decides(two):
     assert got["id"] == "W-1" and "사람이" in got["message"]
     assert a.call("task_list")["total"] == 0 and a.call("task_list", state="proposed")["items"][0]["state"] == "제안(확인 전)"
     assert a.call("task_read", id="W-1")["owner"] == ""                                   # 권한 담당자는 담당자가 아니다
-    assert "FAKE 문서 고치기" not in b.web.get("/").text and "FAKE 문서 고치기" in b.web.get("/review").text
+    assert "FAKE 문서 고치기" not in b.web.get("/today").text and "FAKE 문서 고치기" in b.web.get("/review").text
     page = a.web.get("/w/1").text
     assert 'value="2027-01-05"' in page and f'selected>{b.name}<' in page
     assert do(a, 1, "yes", owner=ids(a)[b.name], due="2027-01-06") == 303                  # 사람이 날짜를 고쳐 받아들임
@@ -92,7 +92,7 @@ def test_done_is_only_a_claim_until_a_person_agrees(two):
     assert got["state"] == "할 일" and "아직 끝난 것이 아닙니다" in got["message"]
     assert a.call("task_report", id="W-1", kind="done", text="FAKE 시험 3개 통과")["changed"] is False
     assert a.call("task_list")["items"][0]["reported"] == "다 했다고 함" and a.call("task_list", state="done")["total"] == 0
-    assert "에이전트가 다 했다고 한 내 일" in a.web.get("/").text and "에이전트가 다 했다고 한 내 일" not in b.web.get("/").text
+    assert "에이전트가 다 했다고 한 내 일" in a.web.get("/today").text and "에이전트가 다 했다고 한 내 일" not in b.web.get("/today").text
     assert do(a, 1, "say", text="FAKE 사람 메모") == 303 and "reported" in a.call("task_list")["items"][0]      # 사람이 진행을 적어도 확인은 남는다
     assert do(a, 1, "more", text="FAKE 하나가 빠짐") == 303
     assert "reported" not in a.call("task_list")["items"][0] and "FAKE 하나가 빠짐" in str(a.call("task_read", id="W-1")["reports"])
@@ -110,7 +110,7 @@ def test_a_given_task_is_theirs_only_after_they_accept(server, two):
     t = a.call("task_read", id="W-1")
     assert t["owner"] == "" and "받기 전" in t["offered_to"]
     assert "아직 받지 않은 일" in b.refused("task_report", id="W-1", kind="progress", text="FAKE")
-    assert "나에게 맡긴 일" in b.web.get("/").text and "FAKE-가 님이 맡김" in b.web.get("/").text and "FAKE-나 님이 받기 전" in a.web.get("/").text
+    assert "나에게 맡긴 일" in b.web.get("/today").text and "FAKE-가 님이 맡김" in b.web.get("/today").text and "FAKE-나 님이 받기 전" in a.web.get("/today").text
     assert do(a, 1, "accept") == do(c, 1, "accept") == 409                                 # 맡은 본인만
     assert do(b, 1, "accept") == 303 and a.call("task_read", id="W-1")["owner"] == b.name
     assert do(b, 1, "assign", owner=ids(b)[c.name]) == 303                                 # 받기 전에는 앞의 담당자가 그대로
@@ -128,7 +128,7 @@ def test_people_switched_off_are_not_given_work(server, two):
     do(b, 1, "accept")
     n = ids(a)[b.name]
     server.cmd("disable", b.name)
-    assert "꺼 둔 사람" in a.web.get("/w?owner=none").text and "담당자 없는 할 일" in a.web.get("/").text
+    assert "꺼 둔 사람" in a.web.get("/w?owner=none").text and "담당자 없는 할 일" in a.web.get("/today").text
     assert b.name not in ids(a) and do(a, 1, "assign", owner=n) == 409 and a.post("/w", title="FAKE", owner=n).status_code == 409
     assert "없습니다" in a.refused("task_propose", title="FAKE", owner=b.name)
 
@@ -199,7 +199,7 @@ def test_a_memo_is_seen_by_its_writer_only(server, two):
     a, b = two
     word = "FAKE나만볼메모"
     assert a.post("/memo", text=f"{word} 010-1234-5678").status_code == 303
-    assert word in a.web.get("/").text and "[가림:전화]" in a.web.get("/").text and "메모 적음" in a.web.get("/changes").text
+    assert word in a.web.get("/today").text and "[가림:전화]" in a.web.get("/today").text and "메모 적음" in a.web.get("/changes").text
     for path in ("/", "/review", "/w", "/w?q=FAKE나만볼", "/w?state=all", "/w/month", "/changes", "/k", "/k?q=FAKE나만볼", "/d", "/r"):
         assert word not in b.web.get(path).text and "메모 적음" not in b.web.get(path).text, path
     for p in (a, b):                                                                      # 쓴 사람의 에이전트에게도 없다
@@ -218,7 +218,7 @@ def test_a_memo_becomes_a_team_task(two):
     r = a.post("/memo/1", do="task")
     assert r.headers["location"] == "/w/1"
     t = b.call("task_read", id="W-1")
-    assert (t["title"], t["body"], t["owner"]) == ("FAKE 첫 줄 FAKE 둘째 줄", "FAKE 첫 줄\nFAKE 둘째 줄", a.name) and "메모 0" not in a.web.get("/").text and "/memo/1" not in a.web.get("/").text
+    assert (t["title"], t["body"], t["owner"]) == ("FAKE 첫 줄 FAKE 둘째 줄", "FAKE 첫 줄\nFAKE 둘째 줄", a.name) and "메모 0" not in a.web.get("/today").text and "/memo/1" not in a.web.get("/today").text
 
 
 # ---- 함께 고치기, 되돌리기, 숨기기
@@ -346,12 +346,12 @@ def test_today_puts_the_most_pressing_first(two):
     for title, kw in (("FAKE 먼 일", {"due": at(30)}), ("FAKE 날 없음", {}), ("FAKE 이번 주", {"due": at(7)}), ("FAKE 하는 중", {}), ("FAKE 오늘 것", {"due": at(0)}), ("FAKE 늦은 것", {"due": at(-2)})):
         new(a, title, **kw)
     do(a, 4, "doing")
-    page = a.web.get("/").text
+    page = a.web.get("/today").text
     order = [page.index(t) for t in ("FAKE 늦은 것", "FAKE 오늘 것", "FAKE 하는 중", "FAKE 이번 주")]
     assert order == sorted(order) and "2일 늦음" in page and "오늘까지" in page and "FAKE 먼 일" not in page and "여기 없는 것 2건" in page
-    assert "FAKE 늦은 것" not in b.web.get("/").text and "FAKE 늦은 것" in b.web.get("/w").text
+    assert "FAKE 늦은 것" not in b.web.get("/today").text and "FAKE 늦은 것" in b.web.get("/w").text
     do(a, 6, "done")
-    assert "끝난 할 일" in b.web.get("/").text and b.call("task_list")["today"] == TODAY.isoformat()
+    assert "끝난 할 일" in b.web.get("/today").text and b.call("task_list")["today"] == TODAY.isoformat()
     month = a.web.get(f"/w/month?month={at(0)[:7]}").text
     assert "FAKE 오늘 것" in month and "FAKE 날 없음" in month.split("마감일이 없는 일")[1]
 
@@ -362,11 +362,11 @@ def test_today_shows_only_decisions_i_may_see(team):
     pa.send(("U", "저장은 파일로 하자. 이유는 FAKE"))
     pa.send(("U", "저장은 SQLite 로 하자. 이유는 FAKE"))
     a.post("/pairs", a=1, b=2, do="replaces")
-    assert "바뀐 결정" not in b.web.get("/").text and "팀에 보이는 확인 전 결정" not in b.web.get("/").text and "나만 보는 결정과 요약" in a.web.get("/").text
+    assert "바뀐 결정" not in b.web.get("/today").text and "팀에 보이는 확인 전 결정" not in b.web.get("/today").text and "나만 보는 결정과 요약" in a.web.get("/today").text
     a.post("/r/do", do="share", pick=["d2", "d1"])
-    assert "바뀐 결정" in b.web.get("/").text and "팀에 보이는 확인 전 결정" in b.web.get("/").text
+    assert "바뀐 결정" in b.web.get("/today").text and "팀에 보이는 확인 전 결정" in b.web.get("/today").text
     pb.send(("U", "화면은 HTML 로 하자"))
-    assert "이유가 빈 내 결정" in b.web.get("/").text and "이유가 빈 내 결정" not in a.web.get("/").text
+    assert "이유가 빈 내 결정" in b.web.get("/today").text and "이유가 빈 내 결정" not in a.web.get("/today").text
 
 
 # ---- 날짜 (서버 없이)

@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx2 as httpx
 import pytest
-from test_access import NAME, WORD, ids, make, role, text
+from test_access import NAME, WORD, ids, make, open_all, role, text
 
 SEC = f"{WORD} 요점"
 
@@ -32,8 +32,12 @@ def ai(p, name, token=None, **meta):
 
 
 def share(a, b, what="write"):
+    """둘이 함께 쓰는 프로젝트. 둘 다 저절로 공개를 켜 둔다."""
     pid = make(a)
     assert role(a, pid, b, what) == 303
+    open_all(a, pid)
+    if what == "write":
+        open_all(b, pid)
     return pid
 
 
@@ -77,6 +81,7 @@ def test_one_ai_stops_and_another_continues(two):
 def test_only_people_added_to_the_project_see_notes(server, two):
     a, b = two
     pid = make(a)
+    open_all(a, pid)
     a.call("work_open", project=NAME, title=f"{WORD} 작업")
     save(a, item("next"), item("decision", f"{WORD} 결정"), item("tried", f"{WORD} 시도"), work="C-1")
     empty = {"R-1", "C-1", "D-1"}
@@ -291,4 +296,4 @@ def test_scrub_knows_every_table_that_holds_text(tmp_path):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
     left = {t for t in tables if f'"{t}"' not in inspect.getsource(m._scrub) and any(c[2] == "TEXT" for c in db.execute(f"PRAGMA table_info({t})"))}
     db.close()
-    assert left == {"access", "ai_calls", "invites", "members", "pairs", "repos", "sessions", "tasks"}         # 사람 이름, 상태, 시각, 지문뿐인 표
+    assert left == {"access", "ai_calls", "invites", "looked", "members", "pairs", "repos", "sessions", "tasks"}         # 사람 이름, 상태, 시각, 지문뿐인 표

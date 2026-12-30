@@ -91,7 +91,7 @@ def test_same_words_on_other_files_stay_apart(team):
         did = re.search(r'value="d(\d+)"', pc.p.web.get("/r").text)[1]
         pc.p.post("/r/do", do="share", pick=f"d{did}")
     assert sorted(x["files"][0] for x in tried(pa)) == ["a.py", "b.py"]
-    assert "이유가 빈 내 결정" not in a.web.get("/").text
+    assert "이유가 빈 내 결정" not in a.web.get("/today").text
 
 
 def test_every_one_can_be_reached_on_the_web(team):

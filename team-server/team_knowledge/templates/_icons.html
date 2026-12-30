@@ -1,0 +1,10 @@
+{# AtriMem 의 atrium/app/web/templates/_icons.html 에서 옮김 (94688eab). Copyright 2026 Justin Choi, Apache License 2.0. 고친 것(share_info): 쓰는 그림만 남김 #}
+{% macro icon(key) %}<span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+{%- if key == "home" %}<path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/>
+{%- elif key in ("knowledge", "pages") %}<path d="M6 3.5h9l3 3v14H6z"/><path d="M9 11h6M9 15h6"/>
+{%- elif key == "people" %}<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0M16 5.8a3 3 0 0 1 0 5.6M17.5 14a5.5 5.5 0 0 1 3 5.5"/>
+{%- elif key == "links" %}<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>
+{%- elif key == "activity" %}<path d="M3.5 12h4l2.5-6 4 12 2.5-6h4"/>
+{%- elif key in ("settings", "profile", "connections", "users", "company", "system", "skins") %}<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6"/>
+{%- else %}<circle cx="12" cy="12" r="2.5"/>
+{%- endif %}</svg></span>{% endmacro %}

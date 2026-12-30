@@ -7,7 +7,9 @@ import threading
 
 import pytest
 from conftest import git
+from data_answers import ANSWERS
 from test_common import New, left
+from test_flow import claude, edit
 from test_team import TOKEN, Talk, given
 
 from share_info import auto, brief, cli, hook, recall, team
@@ -102,6 +104,54 @@ def test_only_labelled_lines_are_taken():
     ("✅ 한 일: FAKE 고침", "done", ("FAKE 고침", "")), ("- 정한 것: FAKE 캐시를 쓴다 (이유: 느려서)", "decision", ("FAKE 캐시를 쓴다", "느려서")), ("## 막힌 점 (1)\nFAKE 권한이 없음", "blocked", ("FAKE 권한이 없음", ""))])
 def test_other_shapes(text, kind, want):
     assert [(x["text"], x["why"]) for x in auto.extract(text)[kind]] == [want]
+
+
+@pytest.mark.parametrize("name,text,want", ANSWERS, ids=[a[0] for a in ANSWERS])
+def test_many_ways_to_end_an_answer(name, text, want):
+    assert {k: len(v) for k, v in auto.extract(text).items() if v} == want, auto.extract(text)
+
+
+def test_reasons_stay_with_their_decision_under_nested_lists():
+    text = next(a[1] for a in ANSWERS if a[0] == "결정과 이유")
+    assert auto.extract(text)["decision"] == [{"text": "FAKE 저장은 SQLite 로 한다", "why": "FAKE 설치할 것이 없어서"}]
+
+
+# ---- 표지로 적지 않았으면 끝내기 전에 한 번 부탁한다
+def stop(prj, text="", **kw):
+    return claude(prj, "Stop", last_assistant_message=text, **kw)
+
+
+def test_asks_once_when_nothing_was_written_down(on, srv):
+    claude(on, "SessionStart")
+    for i in range(3):
+        edit(on, f"n{i}.py")
+    asked = stop(on, "FAKE 고쳤습니다.")
+    assert asked["decision"] == "block" and "한 일:" in asked["reason"] and "지어내지" in asked["reason"]
+    assert stop(on, "한 일: FAKE 셋을 고침\n남은 일: FAKE 재 보기", stop_hook_active=True) == {} and stop(on, "끝") == {}
+    claude(on, "SessionEnd")
+    team.sync(on)
+    assert [(b["done"], b["remaining"]) for b in srv.sent()] == [(["FAKE 셋을 고침"], ["FAKE 재 보기"])]
+
+
+def test_does_not_ask_when_it_is_already_there_or_small(on):
+    claude(on, "SessionStart")
+    edit(on, "a.py")
+    assert stop(on, "FAKE 하나 고침") == {}
+    for i in range(3):
+        edit(on, f"n{i}.py")
+    assert stop(on, "## 무엇이 달라졌나\n- FAKE 셋을 고침") == {}
+
+
+def test_a_commit_waits_for_the_answer_it_asked_for(on, srv):
+    claude(on, "SessionStart")
+    claude(on, "UserPromptSubmit", prompt="FAKE 고쳐 줘")
+    commit(on, "a.py", "FAKE 커밋")
+    claude(on, "PostToolUse", tool_name="Bash", tool_input={"command": "git commit -m x"}, tool_response={})
+    assert stop(on, "FAKE 커밋했습니다.")["decision"] == "block" and not on.one("SELECT 1 FROM outbox WHERE kind='auto'")
+    assert stop(on, "한 일: FAKE 정리함", stop_hook_active=True) == {}
+    team.sync(on)
+    b, = srv.sent()
+    assert b["done"] == ["FAKE 정리함"] and b["commits"][0]["title"] == "FAKE 커밋"
 
 
 # ---- 나가는 것
