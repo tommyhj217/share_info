@@ -1,6 +1,6 @@
 """여러 컴퓨터가 함께 쓰는 공통 작업(C-번호)으로 가는 기록. 팀 서버에 켠 프로젝트에서만 돈다.
 
-나가는 것은 에이전트나 사람이 요점으로 적은 글뿐이다. 대화, 돌린 명령과 그 출력, 파일 본문은 보내지 않는다.
+나가는 것은 에이전트나 사람이 요점으로 적은 글과, 세션의 기록에서 규칙으로 뽑은 업무 요약(auto.py)이다. 대화, 돌린 명령과 그 출력, 파일 본문은 보내지 않는다.
   - work_note 로 적은 것 (켠 뒤에 시작한 작업만. 그 전의 작업은 사람이 `team send T-번호` 로 나갈 글을 보고 정한다)
   - 서버에 닿지 못한 record_save. 도구들은 실패한 저장을 저절로 다시 부르지 않으므로, 훅이 받아 보관함에 둔다
   - 사용자가 '결정: …' 으로 친 글, 확인 명령의 결과, '이 기록은 사용자가 친 글에 글자 그대로 있다' 는 표시
@@ -15,10 +15,11 @@ import secrets as _rand
 from collections.abc import Callable
 from typing import Any
 
-from . import team
+from . import auto, team
 from .redact import clip
 from .store import Project, Refused, cli_name, now, short_time
 
+SHOWN = 3                              # 세션을 열 때 보여 줄 최근 세션 요약
 KINDS = {"progress": "progress", "next": "next", "failed": "tried", "decision": "decision", "blocked": "blocked", "done": "done"}
 TEXT, WHY, LINES = 2000, 500, 40       # 서버의 한도 (team-server/team_knowledge/works.py)
 _ID = re.compile(r'\\*"id\\*"\s*:\s*\\*"([RD]-\d{1,9})\\*"')
@@ -118,6 +119,8 @@ def unsend(prj: Project, nid: int) -> bool:
 def ready(prj: Project, r: Any) -> dict[str, Any]:
     """작업의 서버 번호를 채운다. 채운 글을 먼저 적어 두어, 답이 끊겨 다시 보내도 글자가 같다."""
     body: dict[str, Any] = json.loads(r["body"])
+    if r["kind"] == "auto" and r["task"] and (linked := prj.one("SELECT common FROM tasks WHERE id=?", r["task"])) and linked["common"]:
+        body["work"] = linked["common"]                        # 요약을 넣을 때는 아직 서버에 없던 작업
     if r["kind"] not in ("note", "proof") or body.get("set"):
         body.pop("set", None)
         return body
@@ -162,12 +165,14 @@ def arrived(prj: Project, r: Any, body: dict[str, Any], got: dict[str, Any]) -> 
             if item["kind"] in ("next", "blocked") and ids:
                 left[item["kind"]] = ids[0]
             prj.db.execute("UPDATE tasks SET common=?, common_open=? WHERE id=?", (int(m[1]), json.dumps(left), r["task"]))
+    if r["kind"] == "auto" and got.get("record"):
+        prj.log("stored", {"record": got["record"], "session": r["session"]})
     if r["kind"] in ("said", "call"):
         match(prj, str(r["session"] or ""), body["call"]["items"], ids)
 
 
 # ---- 사용자가 친 글과 맞춰 보기
-def _typed(prj: Project, sid: str) -> list[str]:
+def typed(prj: Project, sid: str) -> list[str]:
     out = []
     for e in prj.all("SELECT kind, data FROM events WHERE session=? AND kind IN ('prompt','decided','ask') ORDER BY n", sid):
         d = json.loads(e["data"])
@@ -180,14 +185,14 @@ def _typed(prj: Project, sid: str) -> list[str]:
     return out
 
 
-def literally(part: str, typed: list[str]) -> bool:
+def literally(part: str, words: list[str]) -> bool:
     """part 가 사용자가 친 글에 문장째 그대로 있나. '…하자고 한 적 없다' 의 '…하자' 나, 물어본 말은 치지 않는다."""
     flat = lambda s: re.sub(r"[ \t]+", " ", s).strip()  # noqa: E731
     want = flat(" ".join(part.split())).rstrip(" .!")
     if len(want) < 4 or "[가림" in want or want.endswith("?"):
         return False
     pat = re.compile(r"(?:^|[.!?\n,;:]|(?:이유|까닭)[는은]?|왜냐하면)\s*" + r"\s+".join(map(re.escape, want.split())) + r"\s*(?:$|[.!\n,;])", re.I)
-    return any(pat.search(flat(x)) for x in typed)
+    return any(pat.search(flat(x)) for x in words)
 
 
 def match(prj: Project, sid: str, items: list[Any], ids: list[str]) -> None:
@@ -195,11 +200,11 @@ def match(prj: Project, sid: str, items: list[Any], ids: list[str]) -> None:
     t = team.on(prj)
     if not t or len(ids) != len(items) or not since(prj) or not _open(prj, sid):
         return
-    typed = _typed(prj, sid)
+    words = typed(prj, sid)
     rows = []
     for i, x in zip(items, ids):
         if isinstance(i, dict) and i.get("by") == "user":
-            what, why = literally(str(i.get("text") or ""), typed), literally(str(i.get("why") or ""), typed)
+            what, why = literally(str(i.get("text") or ""), words), literally(str(i.get("why") or ""), words)
             if what or why:
                 rows.append({"id": x, "what": what, "why": why})
     if rows:
@@ -255,9 +260,33 @@ def at_start(prj: Project, room: int = 1800) -> str:
         out.append(f"- [확인 전] {n['id']} {n['kind']}{' ' + n['work'] if n.get('work') else ''}: {clip(' '.join(n['text'].split()), 240)} ({n['who_said']}, {n['by']} · {n['ai']}, {short_time(n['at'])}, 근거 {clip(n['basis'], 80)})")
     while out and sum(map(len, out)) > room:
         out.pop()
-    t = team.on(prj) or {}
+    t, past, left = team.on(prj) or {}, [], 1800
+    for x in sessions(prj)[:SHOWN]:
+        s = clip(session_line(x), 600)
+        if left < len(s):
+            break
+        left -= len(s)
+        past.append(s)
+    tail = "\n최근 세션에서 저절로 뽑은 요약 (에이전트의 말이라 틀릴 수 있음)\n" + "\n".join(past) + "\n" if past else ""
     return (f"\n## 여러 컴퓨터가 함께 쓰는 작업 기록 [팀 서버 {t.get('id', '')} {t.get('name', '')}]\n{team.HEAD} 이어서 하려면 팀 서버의 도구 work_open 으로 맡으세요. "
-            "이 세션에서 적지 않은 내용은 서버에 저절로 모이지 않습니다. 끝내거나 멈추거나 넘기기 전에 정한 것과 이유, 안 된 것, 확인 결과, 남은 일을 적으세요.\n" + "\n".join(out or ["- 아직 적힌 것이 없음"]) + "\n")
+            f"{'세션이 끝나면 표지가 붙은 줄과 커밋, 확인 결과만 저절로 모입니다. ' if auto.since(prj) else ''}적지 않은 내용은 서버에 저절로 모이지 않습니다. 끝내거나 멈추거나 넘기기 전에 정한 것과 이유, 안 된 것, 확인 결과, 남은 일을 적으세요.\n" + "\n".join(out or ["- 아직 적힌 것이 없음"]) + "\n" + tail)
+
+
+def sessions(prj: Project) -> list[dict[str, Any]]:
+    """팀 서버에서 받아 둔 최근 세션 요약."""
+    r = prj.one("SELECT data FROM team WHERE id='brief'") if since(prj) else None
+    return [x for x in (json.loads(r["data"]).get("notes") or {}).get("recent_sessions") or [] if isinstance(x, dict) and x.get("id")] if r else []
+
+
+def mine(prj: Project) -> dict[str, str]:
+    """서버의 세션 요약 번호가 이 컴퓨터의 어느 세션인지."""
+    return {f"S-{d['record']}": d["session"] for e in prj.all("SELECT data FROM events WHERE kind='stored' ORDER BY n DESC LIMIT 100") for d in (json.loads(e["data"]),)}
+
+
+def session_line(x: dict[str, Any]) -> str:
+    part = lambda name, k: f". {name}: " + "; ".join(clip(str(v), 180) for v in x[k][:3]) if x.get(k) else ""  # noqa: E731
+    return (f"- [{x.get('state') or '확인 전'}] {x['id']} {clip(str(x.get('title') or ''), 160)}" + part("정한 것", "decisions") + part("막힘", "blocked") + part("안 된 것", "did_not_work") + part("남은 일", "remaining") + part("커밋", "commits")
+            + part("확인", "checks") + f" ({x.get('by')} · {x.get('ai')}, {short_time(x.get('at'))}, 세션에서 저절로 뽑음{', 나만 보임' if x.get('scope') else ''})")
 
 
 def status(prj: Project) -> list[tuple[bool, str]]:
@@ -269,7 +298,11 @@ def status(prj: Project) -> list[tuple[bool, str]]:
         if t.get("id"):
             out.append((False, "공통 작업 기록은 아직 켜지지 않음. 전에 켜 둔 프로젝트라 저절로 보내지 않음. 켜려면 `share-info team on` 을 한 번 더 실행"))
     else:
-        out.append((True, "공통 작업 기록 켜짐. 에이전트가 적은 요점만 가고, 적지 않은 것은 저절로 모이지 않음"))
+        out.append((True, "공통 작업 기록 켜짐. 에이전트가 적은 요점이 감"))
+        if auto.since(prj):
+            out.append((True, "업무 자동 요약: 켜짐. 세션이 끝나거나 커밋한 뒤 답이 끝나면 요약이 저절로 감. 처음에는 나만 봄"))
+        elif not t.get("summary", True):
+            out.append((True, "업무 자동 요약: 꺼짐. 에이전트가 적지 않은 것은 저절로 모이지 않음. 켜려면 `share-info team on` 을 한 번 더 실행 (서버도 새 판이어야 함)"))
     for kinds, word in (("kind<>'evidence'", "기록"), ("kind='evidence'", "확인 결과")):
         n = prj.one(f"SELECT count(*) AS n, max(problem) AS problem FROM outbox WHERE held=0 AND {kinds}")
         if n and n["n"]:

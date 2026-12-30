@@ -1,6 +1,7 @@
 """Claude Code · Copilot 이 부르는 훅과 pi 확장이 묻는 곳. 기록은 에이전트의 기억에 맡기지 않고 여기서 한다. 실패해도 작업을 막지 않는다."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -8,9 +9,9 @@ import re
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
-from . import brief, common, knowledge, team
+from . import auto, brief, common, knowledge, recall, team
 from .events import by_agent, normalize, relative, to_log
 from .redact import clip, secrets
 from .store import Project, Refused, ago, cli_name, home, now, unreadable
@@ -69,6 +70,7 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
         return {**(_context(text, "SessionStart", e["tool"]) if text else {}), "shareInfo": _pi(prj)}
     if kind == "prompt" and _OFF.match(e["text"]):
         prj.db.execute("UPDATE sessions SET private=1, last=max(last,?) WHERE id=?", (t, sid))
+        prj.db.execute("DELETE FROM outbox WHERE session=? AND kind='auto'", (sid,))
         return {"shareInfo": {"off": True, "person": True}} if e["tool"] == "pi" else {}
     task = s["task"] if s else None
     worker, wish = env.get("SHARE_INFO_TASK", ""), env.get("SHARE_INFO_PLAN", "")      # share-info work · plan 이 띄운 세션
@@ -92,9 +94,17 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
                        (t, kind, int(kind == "end"), int(kind == "stopfail"), e.get("transcript"), sid))
     e["program"] = bool(worker or wish or e.get("untyped") or by_agent(e["tool"], env))      # 프로그램이 넣은 글은 사람의 말로 치지 않는다
     row = to_log(e, prj.root, t)
+    if row and kind == "prompt" and not late:
+        row["head"] = prj.head()                                   # 이 뒤에 생긴 커밋만 이 세션의 것으로 본다
     tag = kind == "prompt" and not e["program"] and _TAG.match(e["text"])
     if row and not tag and not _record(prj, row, e, sid, task, t):
         return {}                                                  # 같은 일이 두 길로 왔다
+    if kind in ("tool", "toolfail") and e.get("command"):
+        with _apart():
+            auto.commits(prj, sid, e["command"], e["ok"], t, task)
+    if kind == "stop" and not late:
+        with _apart():
+            auto.at_stop(prj, sid, e["tool"])
     if kind in ("start", "end", "stop") and team.on(prj):
         kicks.append(kind != "stop" or team.queued(prj))
     if e.get("reported") and not late and team.on(prj):              # 늦게 온 보고에는 지금 모습을 그때 것처럼 붙이지 않는다
@@ -136,9 +146,23 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
         files = (row or {}).get("files") or [relative(f, prj.root, e["cwd"]) for f in e.get("seen") or []]
         got = [x for x in (_lesson(prj, sid, files) if e.get("files") else "", team.tried_on(prj, sid, files, bool(e.get("files"))), team.for_files(prj, sid, files)) if x]
         return _context("\n\n".join(got), "PostToolUse", e["tool"]) if got else {}
+    if kind == "prompt" and row and "by" not in row:              # 사람이 친 요청에만
+        with _apart():
+            if got := recall.related(prj, sid, e["text"]):
+                return _context(got, "UserPromptSubmit", e["tool"])
+        return {}
     if kind == "stop" and not e.get("again"):
         return _nudge(prj, sid, task, t)
     return {}
+
+
+@contextlib.contextmanager
+def _apart() -> Iterator[None]:
+    """덤으로 하는 일이 안 돼도 이 컴퓨터의 기록은 그대로 간다."""
+    try:
+        yield
+    except Exception as ex:
+        failed(ex)
 
 
 def _record(prj: Project, row: dict[str, Any], e: dict[str, Any], sid: str, task: int | None, t: str) -> bool:

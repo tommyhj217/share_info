@@ -144,13 +144,13 @@ def line(prj: Project, r: sqlite3.Row, own: bool = True) -> str:
     return f"[{who}] {where}{r['topic']}: {r['text']}".replace("\n", "\n  ") + ("" if own else f" (다른 프로젝트 {Path(r['origin'].split('#')[0]).name} 에서 나눠 받음)") + (f" ⚠ {warn}. 쓰기 전에 다시 확인" if warn else "")
 
 
-_WORD = re.compile(r"[0-9a-z_]+|[가-힣]+")
+WORD = re.compile(r"[0-9a-z_]+|[가-힣]+")
 
 
 def match(words: list[str], body: str) -> float:
     """찾는 낱말이 얼마나 들어 있나 (0~1). 형태소 분석기 없이, 한글은 조사가 달라도 찾는다."""
     body = body.lower()
-    have = set(_WORD.findall(body))
+    have = set(WORD.findall(body))
 
     def one(w: str) -> float:
         if w in have or (len(w) > 2 or w[0] >= "가") and w in body:
@@ -166,7 +166,7 @@ def match(words: list[str], body: str) -> float:
 
 def find(prj: Project, words: str, n: int = 8) -> list[str]:
     """이 프로젝트의 지식·작업 글과 나눠 받은 지식에서 찾는다. 틀림·물러남은 내지 않는다."""
-    q = list(dict.fromkeys(_WORD.findall(words.lower())))
+    q = list(dict.fromkeys(WORD.findall(words.lower())))
     if not q:
         return []
     pool: list[tuple[str, str, str]] = []

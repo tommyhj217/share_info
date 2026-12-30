@@ -22,7 +22,7 @@ from typing import Any
 
 from .mask import clean
 
-VERSION = 11
+VERSION = 12
 SCHEMA = """
 CREATE TABLE members(id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, password TEXT, active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL);
 CREATE TABLE invites(hash TEXT PRIMARY KEY, member INTEGER NOT NULL REFERENCES members, expires TEXT NOT NULL);
@@ -183,6 +183,17 @@ CREATE VIEW wrote AS SELECT space, member, created FROM records WHERE shared=1 U
 INSERT INTO access(space, member, role, by, changed) SELECT space, member, 'manage', NULL, created FROM (SELECT w.space, w.member, min(w.created) AS created
   FROM (SELECT * FROM wrote UNION ALL SELECT space, member, created FROM repos UNION ALL SELECT space, member, created FROM records) w
   JOIN spaces s ON s.id=w.space AND s.kind='project' JOIN members m ON m.id=w.member AND m.active=1 GROUP BY w.space);
+""", 12: """
+ALTER TABLE records ADD COLUMN origin TEXT NOT NULL DEFAULT 'ai' CHECK(origin IN ('ai','auto'));
+ALTER TABLE records ADD COLUMN app TEXT NOT NULL DEFAULT '';
+ALTER TABLE records ADD COLUMN state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','confirmed','rejected'));
+ALTER TABLE records ADD COLUMN work INTEGER REFERENCES works;
+ALTER TABLE records ADD COLUMN blocked TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE records ADD COLUMN commits TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE records ADD COLUMN checks TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE records ADD COLUMN files TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE records ADD COLUMN masked INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX records_space ON records(space, ended);
 """}
 TRIGGERS = {
     "revisions_keep": "CREATE TRIGGER revisions_keep BEFORE UPDATE ON revisions BEGIN SELECT RAISE(ABORT, 'append only'); END",

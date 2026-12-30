@@ -70,6 +70,12 @@ def _note(r: sqlite3.Row) -> dict[str, Any]:
     return out
 
 
+def note_view(n: sqlite3.Row, who: Actor) -> dict[str, Any]:
+    """화면에 보일 기록 한 줄. 작업 화면, 프로젝트 화면, 기록 화면, 업무 이력이 같은 꼴을 쓴다."""
+    return {**_note(n), "rid": n["id"], "raw": n["kind"], "check": n["state"], "own": n["member"] == who.member, "old": bool(n["replaced_by"] or n["closed_by"] or n["state"] == "rejected"), "masked": n["masked"], "cid": n["work"] or 0,
+            "pid": n["space"], "project": n["project"]}
+
+
 def _decided(v: dict[str, Any]) -> dict[str, Any]:
     """결정과 안 된 시도도 같은 이름의 칸으로."""
     return {"id": v["id"], "kind": KIND[v["kind"]], "text": v["what"], "who_said": SAID.get(v["what_by"], v["what_by"]), "state": v["state"], "why": v["why"] or NEED, "why_said": SAID.get(v["why_by"], v["why_by"]), "basis": v["basis"] or NEED,
@@ -119,7 +125,7 @@ def _proofs(db: sqlite3.Connection, who: Actor, where: str, *args: Any, limit: i
     out = []
     for v in db.execute(f"SELECT p.*, s.name AS project, m.name AS author FROM proofs p JOIN spaces s ON s.id=p.space JOIN members m ON m.id=p.member WHERE {access.can(who, 'p.space', '1')} AND {where} ORDER BY p.at DESC, p.id DESC LIMIT ?", (*args, limit)):
         j = tasks._judge(v)
-        out.append({"work": f"C-{v['work']}", "passed": j["good"], "result": j["head"], "checks": j["lines"], "by": v["author"], "ai": v["client"], "at": v["at"], "commit": v["commit_id"]})
+        out.append({"work": f"C-{v['work']}", "project": v["project"], "pid": v["space"], "passed": j["good"], "result": j["head"], "checks": j["lines"], "by": v["author"], "ai": v["client"], "at": v["at"], "commit": v["commit_id"]})
     return out
 
 
@@ -168,6 +174,9 @@ def open_project(store: Store, who: Actor, project: str, create: bool = False) -
         hands = [handover.brief(h) for h in db.execute(handover._ROW + f"WHERE h.space=? AND h.status='open' AND {handover._seen(who)} ORDER BY h.id DESC LIMIT 5", (s["id"],))]
         if hands:
             out["notes"]["handovers"] = hands
+    from . import timeline
+    if recent := timeline.brief(store, who, s["id"]):
+        out["notes"]["recent_sessions"] = recent
     if made:
         out["message"] = "새 프로젝트를 만들었습니다. 지금은 이 사용자만 봅니다. 함께 볼 사람은 사용자가 웹의 '프로젝트' 화면에서 더합니다."
     return out
@@ -435,6 +444,9 @@ def find(store: Store, who: Actor, project: str, query: str = "", kind: str = ""
     for k in ("decision", "tried"):
         if kind in ("", k):
             rows += [_decided(v) for v in decisions.rows(store, who, s["id"], changed=include_old, kind=k)[0] if v["scope"] == "팀"]
+    if not kind:
+        from . import timeline
+        rows += [_told(x) for x in timeline.brief(store, who, s["id"], 1000)]
     f = file.strip().replace("\\", "/").removeprefix("./").casefold().rstrip("/")
     words = [w for w in map(name_key, query.split()) if w][:12]
     got = [r for r in rows if (not f or any((g := x.casefold()) == f or g.endswith("/" + f) or g.startswith(f + "/") for x in r.get("files", [])))
@@ -445,6 +457,13 @@ def find(store: Store, who: Actor, project: str, query: str = "", kind: str = ""
     if offset + limit < len(got):
         out["next_offset"] = offset + limit
     return out
+
+
+def _told(x: dict[str, Any]) -> dict[str, Any]:
+    """세션 요약을 기록과 같은 칸으로. 자세한 것은 id 로 읽는다."""
+    parts = [x["title"], *(f"{k}: " + "; ".join(x[f]) for k, f in (("한 일", "did"), ("정한 것", "decisions"), ("막힘", "blocked"), ("남은 일", "remaining"), ("안 된 것", "did_not_work"), ("확인", "checks"), ("커밋", "commits")) if f in x)]
+    return {"id": x["id"], "kind": x["kind"], "text": " / ".join(p for p in parts if p), "who_said": "세션에서 저절로 모음", "state": x["state"], "basis": x["how"], "files": x.get("files", []), "by": x["by"], "ai": x["ai"], "at": x["at"],
+            **({"work": x["work"]} if "work" in x else {}), **({"scope": x["scope"]} if "scope" in x else {})}
 
 
 def _whole(db: sqlite3.Connection, store: Store, who: Actor, space: int, id: str) -> dict[str, Any]:
@@ -459,6 +478,12 @@ def _whole(db: sqlite3.Connection, store: Store, who: Actor, space: int, id: str
         if d["space"] != space:
             raise Refused(f"D-{d['id']} 가 없습니다.")
         return {**_decided(decisions._view(d, who.member)), "changes": history(db, "decision", d["id"])}
+    if letter == "S":
+        from . import timeline
+        got = [x for x in timeline.brief(store, who, space, 1000) if x["id"] == f"S-{ref(id, 'S')}"]
+        if not got:
+            raise Refused(f"S-{ref(id, 'S')} 가 없습니다.")
+        return got[0]
     r = _note_row(db, who, ref(id, "R"))
     if r["space"] != space:
         raise Refused(f"R-{r['id']} 가 없습니다.")
@@ -478,7 +503,21 @@ def _person(who: Actor) -> None:
         raise Refused("확인하고 고치고 지우는 것은 사람이 웹 화면에서만 합니다.")
 
 
-def judge(store: Store, who: Actor, rid: int, state: str) -> int:
+def note_page(store: Store, who: Actor, rid: int) -> dict[str, Any]:
+    """기록 하나. 작업에 잇지 않은 것도 여기서 본다. 앞뒤로 바뀐 글도 함께."""
+    with store.read() as db:
+        r = _note_row(db, who, rid)
+        role = db.execute("SELECT role FROM reach WHERE space=? AND member=?", (r["space"], who.member)).fetchone()["role"]
+        w = db.execute(_WORK + f"WHERE w.id=? AND {_seen(who, 'w')}", (r["work"],)).fetchone() if r["work"] else None
+        chain, at = [], rid
+        while p := db.execute(_NOTE + f"WHERE n.replaced_by=? AND {_seen(who, 'n')}", (at,)).fetchone():
+            chain.append(note_view(p, who))
+            at = p["id"]
+        return {**note_view(r, who), "can": role != "read", "title": w["title"] if w else "", "before": chain}
+
+
+def judge(store: Store, who: Actor, rid: int, state: str) -> tuple[int, int]:
+    """돌려주는 것은 그 기록이 든 작업(없으면 0)과 프로젝트."""
     _person(who)
     if state not in CHECK:
         raise Refused("맞는지 틀린지 골라 주세요.")
@@ -486,10 +525,10 @@ def judge(store: Store, who: Actor, rid: int, state: str) -> int:
         r = _note_row(db, who, rid, write=True)
         if r["state"] != state:
             move(db, who, {"confirmed": "note_ok", "rejected": "note_no", "open": "reopen"}[state], "note", rid, {"state": r["state"]}, {"state": state})
-        return int(r["work"] or 0)
+        return int(r["work"] or 0), int(r["space"])
 
 
-def erase(store: Store, who: Actor, rid: int) -> int:
+def erase(store: Store, who: Actor, rid: int) -> tuple[int, int]:
     """적은 본인이 글을 지운다. 되돌릴 수 없고, 지웠다는 기록만 남는다."""
     _person(who)
     with store.write() as db:
@@ -499,7 +538,7 @@ def erase(store: Store, who: Actor, rid: int) -> int:
         db.execute("UPDATE notes SET text='', why='', basis='', files='[]', gone=1 WHERE id=?", (rid,))
         db.execute("UPDATE works SET claimed=NULL WHERE claimed=?", (rid,))
         log(db, who, "discard", "note", rid)
-        return int(r["work"] or 0)
+        return int(r["work"] or 0), int(r["space"])
 
 
 def set_state(store: Store, who: Actor, cid: int, state: str) -> None:
@@ -535,8 +574,9 @@ def page(store: Store, who: Actor, cid: int) -> dict[str, Any]:
         r = _one(db, who, cid)
         role = db.execute("SELECT role FROM reach WHERE space=? AND member=?", (r["space"], who.member)).fetchone()["role"]
         got = [v for kind in ("decision", "tried") for v in decisions.rows(store, who, r["space"], changed=True, kind=kind)[0] if v["work"] == cid]
-        notes = [{**_note(n), "rid": n["id"], "raw": n["kind"], "check": n["state"], "own": n["member"] == who.member, "old": bool(n["replaced_by"] or n["closed_by"] or n["state"] == "rejected"), "masked": n["masked"]} for n in _notes(db, who, "n.work=?", cid)]
+        notes = [note_view(n, who) for n in _notes(db, who, "n.work=?", cid)]
         return {**_head(r), "cid": cid, "raw": r["state"], "claimed": bool(r["claimed"]), "pid": r["space"], "author_ai": _ai(r), "can": role != "read", "proofs": _proofs(db, who, "p.work=?", cid, limit=20),
+                "sessions": [x for x in decisions.records(store, who, None, 500, space=r["space"]) if x["work"] == cid and not x["gone"]],
                 "sure": [v for v in got if v["state"] == "확정"], "open": [v for v in got if v["state"] != "확정"], "notes": notes}
 
 

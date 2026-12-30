@@ -46,7 +46,7 @@ def fill(p, pid):
     return kid, tid, hid
 
 
-PAGES = ("/", "/p", "/w", "/w?state=all", "/w/month", "/review", "/k", "/d", "/pairs", "/r", "/r?team=1", "/h", "/import", "/changes", "/me", "/usage")
+PAGES = ("/", "/p", "/w", "/w?state=all", "/w/month", "/review", "/k", "/d", "/pairs", "/r", "/r?team=1", "/h", "/import", "/changes", "/me", "/usage", "/t", "/t?only=next", "/t?mine=1")
 LISTS = (("knowledge_search", {}), ("knowledge_search", {"query": WORD, "include_proposals": True}), ("knowledge_search", {"scope": "project"}), ("knowledge_search", {"scope": "project", "name": NAME}),
          ("decision_search", {}), ("decision_search", {"query": WORD}), ("decision_search", {"project": NAME}), ("task_list", {"state": "all"}), ("task_list", {"state": "all", "project": NAME}),
          ("handover_list", {"status": "all"}), ("handover_list", {"status": "all", "project": NAME}))

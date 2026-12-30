@@ -125,7 +125,7 @@ def test_local_works_are_continued_on_other_computers(server, pcs):
     a.cli("note", "T-1", "--failed", "FAKE 반올림", "--decision", "FAKE 정수로 센다", "--next", "FAKE 큰 파일 보기", "--file", "app.py")
     a.hook("Stop", last_assistant_message="FAKE답변원문", stop_hook_active=True)
     a.hook("SessionEnd", reason="other")
-    a.wait(lambda: a.waiting() == 0 and a.mcp("record_find", project=f"P-{a.pid}")["total"] == 3)
+    a.wait(lambda: a.waiting() == 0 and a.mcp("record_find", project=f"P-{a.pid}")["total"] == 4)            # 적은 셋과, 세션이 끝나며 저절로 간 요약 하나
     for who in (a2, b):
         who.cli("sync")
         got = who.hook("SessionStart", source="startup")

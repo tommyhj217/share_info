@@ -8,6 +8,7 @@ import subprocess
 from datetime import timedelta
 from pathlib import Path
 
+import httpx2 as httpx
 import pytest
 from test_decisions import Pc
 from test_tasks import TODAY, do, ids, new
@@ -89,3 +90,17 @@ def test_work_pages_fit(two, tmp_path):
     a.post("/d/1/do", do="confirmed")
     a.post("/n/1/do", do="rejected")
     fit(a, tmp_path, ("projects", "/p", "FAKE"), ("project", "/p/1", "공통 작업"), ("work", f"/c/{c[2:]}", "확정된 결정"), ("waiting", "/review", "다 했다고 한 공통 작업"))
+
+
+@pytest.mark.together
+def test_story_pages_fit(two, tmp_path):
+    a, _ = two
+    a.post("/p", name="FAKE 과제")
+    a.call("record_save", project="P-1", items=[{"kind": "next", "text": f"FAKE 남은 일 {LONG}", "why": LONG, "basis": LONG, "files": [f"src/{LONG}.py"]}])
+    auto = lambda path, **b: httpx.post(a.server.url + path, json=b, headers={"Authorization": f"Bearer {a.token}"}, timeout=30)  # noqa: E731
+    auto("/api/project", key="e" * 64, name="FAKE 과제 둘")
+    assert auto("/api/auto", project="e" * 64, session="ab" * 32, after=0, upto=9, tool="claude-code", started="2026-12-29T00:00:00+00:00", ended="2026-12-29T01:00:00+00:00", title=f"FAKE 가져오기를 고침 {LONG}",
+                done=["FAKE 표가 둘인 파일도 읽게 함", LONG], remaining=["FAKE 큰 파일로 재 보기"], blocked=["FAKE 시험 자료를 받지 못함"], tried=[{"what": f"FAKE 통째로 읽기 {LONG}", "why": "FAKE 메모리가 모자람", "files": ["src/a.py"]}],
+                decisions=[{"topic": "FAKE 저장", "what": "FAKE 저장은 SQLite 로 한다", "why": "FAKE 설치할 것이 없어서", "said": True}], commits=[{"id": "a1b2c3d4e5", "title": f"FAKE {LONG}"}],
+                checks=[{"name": "pytest", "result": "pass"}, {"name": "ruff", "result": "fail"}], files=[f"src/{LONG}.py", "src/a.py"]).status_code == 200
+    fit(a, tmp_path, ("history", "/t", "FAKE 가져오기"), ("session", "/s/1", "FAKE 가져오기"), ("note", "/n/1", "작업에 잇지 않음"), ("project-history", "/p/2", "FAKE 가져오기"))

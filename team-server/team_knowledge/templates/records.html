@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% from "why.html" import row, fact, tried %}{% block title %}내 기록{% endblock %}{% block main %}<h1>{{ '내 기록' if mine else '팀에 공유된 세션 요약' }}</h1>
-<p class="dim">{% if mine %}대화 요약을 켠 프로젝트에서 내 PC 의 끝난 세션을 정리한 것입니다. 에이전트가 직접 적은 기록은 프로젝트의 공통 작업에 있습니다. 공유하기 전에는 나만 봅니다. 대화와 명령은 PC 에만 있습니다. · <a href="/r?team=1">팀에 공유된 요약 보기</a>{% else %}<a href="/r">내 기록 보기</a>{% endif %}</p>
+<p class="dim">{% if mine %}자동 기록이나 대화 요약을 켠 프로젝트에서 내 PC 의 끝난 세션을 정리한 것입니다. 에이전트가 직접 적은 기록은 프로젝트의 공통 작업에 있습니다. 공유하기 전에는 나만 봅니다. 대화와 명령은 PC 에만 있습니다. · <a href="/r?team=1">팀에 공유된 요약 보기</a>{% else %}<a href="/r">내 기록 보기</a>{% endif %}</p>
 {% set csrf %}<input type="hidden" name="csrf" value="{{ me.csrf }}">{% endset %}
 {% if mine and http_alone %}<div class="warn">서버 주소가 HTTP 라 PC 에서 서버까지 암호화되지 않습니다. 혼자 시험할 때만 쓰고, 두 번째 사람을 넣기 전에 HTTPS 로 바꿔 주세요. 둘 이상이면 세션을 받지 않습니다.</div>{% endif %}
 {% if mine %}<h2>자동 공유</h2><p class="dim">켠 뒤에 모인 내 것이 바로 팀에 '확인 전' 으로 보입니다. 아무도 읽지 않은 채 보이니, 프로젝트마다 정해 주세요.</p>
@@ -12,7 +12,8 @@
 <h2>세션</h2>{% if mine %}<form method="post" action="/r/do">{{ csrf }}<div class="bar"><button class="go" name="do" value="share">고른 것을 팀에 공유</button><button name="do" value="unshare">고른 것의 공유 거두기</button><button name="do" value="discard">고른 것 지우기</button><span class="dim">지우면 되돌릴 수 없습니다.</span></div>{% endif %}
 <ul class="rows">{% for r in items %}<li>{% if not r.gone %}{% if mine %}<label><input type="checkbox" name="pick" value="r{{ r.id }}">{% endif %}<b>{{ r.goal or '목표를 찾지 못함' }}</b>{% if mine %}</label>{% endif %} <span class="tag">{{ r.project }}</span> <span class="tag{{ ' hid' if not r.shared }}">{{ '팀' if r.shared else '나만 보임' }}</span>
 <div class="dim">{{ r.author }} · {{ r.tool }} · {{ r.started|when }}{% if r.cut %} · 갑자기 끊긴 세션{% endif %}{% if r.partial %} · 길어서 일부만 요약함{% endif %}{% if r.dropped %} · 근거를 못 찾아 뺀 것 {{ r.dropped }}건{% endif %}</div>
-{% for name, xs in (('한 일', r.done), ('실패', r.failed), ('남은 일', r.remaining)) %}{% if xs %}<div>{{ name }}</div><ul>{% for x in xs %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}{% endfor %}{% else %}<span class="dim">요약을 지운 세션 · {{ r.started|when }}</span>{% endif %}
+<a href="/s/{{ r.id }}">S-{{ r.id }}</a> <span class="dim">{{ r.state }} · {{ r.how }}</span>
+{% for name, xs in (('한 일', r.done), ('막힘', r.blocked), ('실패', r.failed), ('남은 일', r.remaining)) %}{% if xs %}<div>{{ name }}</div><ul>{% for x in xs %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}{% endfor %}{% else %}<span class="dim">요약을 지운 세션 · {{ r.started|when }}</span>{% endif %}
 {% if r.decisions %}<ul class="rows">{% for d in r.decisions %}<li>{% if mine %}<input type="checkbox" name="pick" value="d{{ d.did }}" aria-label="{{ d.id }} 고르기">{% endif %}{{ row(d) }}</li>{% endfor %}</ul>{% endif %}
 {% if r.tried %}<div>해 봤지만 안 된 것{% if mine %} <span class="dim">공유하면 같은 파일을 여는 팀원의 에이전트에게 '확인 전' 으로 보입니다</span>{% endif %}</div><ul class="rows">{% for d in r.tried %}<li>{% if mine %}<input type="checkbox" name="pick" value="d{{ d.did }}" aria-label="{{ d.id }} 고르기">{% endif %}{{ tried(d) }}</li>{% endfor %}</ul>{% endif %}
 {% if r.changed %}<div>이 세션에서 바꾸거나 이유를 더한 것</div><ul class="rows">{% for d in r.changed %}<li>{{ fact(d) if d.kind == 'fact' else row(d) }}</li>{% endfor %}</ul>{% endif %}

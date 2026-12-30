@@ -211,7 +211,7 @@ def test_protocol(prj):
     c = Client(prj)
     assert c.rpc("ping")["result"] == {}
     names = [t["name"] for t in c.rpc("tools/list")["result"]["tools"]]
-    assert len(names) == 9 and not {"approve", "confirm", "done", "share"} & set(" ".join(names).replace("_", " ").split())
+    assert len(names) == 10 and not {"approve", "confirm", "done", "share"} & set(" ".join(names).replace("_", " ").split())
     assert c.s.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert c.rpc("nope")["error"]["code"] == -32601
     assert mcp.Server(None).handle([])["error"]["code"] == -32600

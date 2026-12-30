@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 
-from . import knowledge
+from . import auto, common, knowledge
 from .events import last_answer
 from .redact import clip
 from .store import Project, cli_name, short_time
@@ -43,6 +43,7 @@ def how() -> list[str]:
             "- 해 봤지만 안 된 것, 정한 것, 남은 일은 `work_note` 로 적으세요. 확인하지 못한 것은 확인하지 못했다고 적으세요.",
             "- 끝났다고 생각하면, 이번 변경으로 틀려지는 문서를 고친 뒤 `work_verify` 에 바꾼 것을 적어 부르세요. 완료는 확인 명령의 결과나 사람이 정합니다.",
             "- 사용자가 큰 일을 나눠 달라고 하면 `work_plan` 으로 제안하세요. 사용자가 승인해야 시작할 수 있습니다.",
+            "- 도구를 부르지 않아도, 답 끝에 `한 일:` `정한 것:` `이유:` `안 된 것:` `막힘:` `남은 일:` 로 시작하는 줄로 적으면 업무 이력에 저절로 남습니다. 없는 것은 적지 마세요.",
             f"- 이 도구들이 목록에 없으면 셸에서 같은 일을 할 수 있습니다: `{c} status` (또는 `start`, `note`, `verify`, `find`)"]
 
 
@@ -68,16 +69,19 @@ def line(v: View) -> str:
     return f"- [{v.state}] {v.key} {v.title}{c}" + (f" · {clip(v.why[0], 200)}" if v.why else "")
 
 
-def loose_sessions(prj: Project, skip: str = "") -> list[str]:
-    out = []
+def loose_sessions(prj: Project, skip: str = "", most: int = 3) -> list[str]:
+    """작업에 잇지 않은 최근 세션에서 한 일, 정한 것, 남은 일. 팀 서버에서 받은 요약으로 이미 보여 주는 것은 뺀다."""
+    here = common.mine(prj)
+    told, out = {here.get(x["id"]) for x in common.sessions(prj)[: common.SHOWN]}, []
     for s in prj.all("SELECT * FROM sessions WHERE task IS NULL AND private=0 AND id<>? ORDER BY last DESC LIMIT 15", skip):
-        f = files_of(prj, "session=?", s["id"])
-        if f:
-            ask = prj.one("SELECT data FROM events WHERE session=? AND kind='prompt' ORDER BY n DESC LIMIT 1", s["id"])
-            d = json.loads(ask["data"]) if ask else {}
-            text = d.get("text", "")
-            out.append(f"- {tool_ko(s['tool'])}, {short_time(s['last'])}, {_who(d)}: {' '.join(clip(text, 160).split()) or '모름'}, 고친 파일: {', '.join(f[:5])}")
-    return out[:3]
+        if s["id"] in told or not (d := auto.draft(prj, s, 0)):
+            continue
+        ask = prj.one("SELECT data FROM events WHERE session=? AND kind='prompt' ORDER BY n DESC LIMIT 1", s["id"])
+        p = json.loads(ask["data"]) if ask else {}
+        out.append(f"- {tool_ko(s['tool'])}, {short_time(s['last'])}, " + (f"{_who(p)}: {' '.join(clip(p.get('text', ''), 160).split())}, " if p else "") + f"한 일 [에이전트]: {auto.line(s, d)}")
+        if len(out) == most:
+            break
+    return out
 
 
 def full(desk: Desk, tid: int, room: int = 0) -> str:
@@ -191,7 +195,7 @@ def history(prj: Project, task: int | None = None, n: int = 40) -> str:
                 "cmd": lambda: f"명령 `{clip(d.get('cmd', ''), 120)}` → " + {True: "성공", False: "실패"}.get(d.get("ok"), "결과 모름"), "stop": lambda: f"답: {' '.join(clip(d.get('text', ''), 200).split()) or '(기록 없음)'}",
                 "start": lambda: "세션 시작", "end": lambda: "세션 끝", "claim": lambda: f"작업을 잡음 ({tool_ko(d.get('tool'))})", "close": lambda: f"작업을 끝냄: {d.get('note') or d.get('by')}",
                 "task": lambda: f"작업을 만듦: {d.get('title')}", "plan": lambda: f"일을 나눠 제안함: {d.get('title')}", "accept": lambda: "사람이 승인함", "reopen": lambda: "사람이 다시 엶",
-                "drop": lambda: "사람이 그만둠", "commit": lambda: f"확인을 통과해 커밋함: {d.get('commit')}"}.get(k)
+                "drop": lambda: "사람이 그만둠", "commit": lambda: f"확인을 통과해 커밋함: {d.get('commit')}", "made": lambda: "커밋: " + "; ".join(f"{c['id'][:9]} {c['title']}" for c in d.get("commits") or [])}.get(k)
         if text:
             rows.append((e["t"], f"{short_time(e['t'])} [코드] {'T-%d ' % e['task'] if e['task'] else ''}{who + ' ' if who else ''}{text()}"))
     gone = {r["note"] for r in prj.all("SELECT note FROM undone")}

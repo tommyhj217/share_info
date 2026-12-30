@@ -1,11 +1,14 @@
-"""작업판: 이 컴퓨터의 모든 프로젝트를 사람이 한눈에. 읽기만 하고 이 컴퓨터에서만 열린다."""
+"""작업판: 이 컴퓨터의 모든 프로젝트를 사람이 한눈에. 채팅 이력에서 어떻게 정했는지도 찾는다. 읽기만 하고 이 컴퓨터에서만 열린다."""
 from __future__ import annotations
 
 import html
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
+from . import brief, recall
 from .today import MINE, sheet
-from .store import projects, short_time
+from .store import Refused, projects, short_time
 from .work import ORDER, Desk, View
 
 
@@ -26,10 +29,36 @@ def page(refresh: int = 0) -> str:
             body.append(_card(v, esc))
         if not vs:
             body.append("<p class='sum'>아직 적힌 작업이 없음</p>")
+        if past := brief.loose_sessions(prj, most=5):
+            body.append("<details><summary>작업에 잇지 않은 최근 세션</summary><ul>" + "".join(f"<li>{esc(x[2:])}</li>" for x in past) + "</ul></details>")
     body += [f"<h2>{esc(n)}</h2><p class='sum'>저장소 폴더를 찾을 수 없음</p>" for n in gone]
+    top = f"""<h1>{f'내가 정할 것 {mine}개' if mine else '지금 내가 정할 것은 없습니다'}</h1><p class="sum">{' · '.join(f'{k} {n}' for k, n in total.items() if n) or '적힌 작업이 없습니다.'}</p>"""
+    return _frame("작업판", top + _search([p.name for p in got], esc) + "".join(body), refresh)
+
+
+def _search(names: list[str], esc, name: str = "", q: str = "") -> str:
+    return ("<form action='/why'><select name='project' aria-label='프로젝트'>" + "".join(f"<option value='{i}'{' selected' if n == name else ''}>{esc(n)}</option>" for i, n in enumerate(names))
+            + f"</select><input name='q' value='{esc(q)}' placeholder='어떻게 정했었나: 낱말이나 D-번호' aria-label='찾을 낱말' required><button>채팅에서 찾기</button></form>") if names else ""
+
+
+def history(project: str, q: str) -> str:
+    esc = lambda s: html.escape(" ".join(str(s).split()))  # noqa: E731
+    got, _ = projects()
+    prj = got[int(project)] if project.isascii() and project.isdigit() and int(project) < len(got) else None
+    if not prj:
+        return _frame("찾기", "<p><a href='/'>작업판</a></p><p>그런 프로젝트가 없습니다.</p>")
+    try:
+        text = recall.why(prj, q[:300], 20)
+    except Refused as ex:
+        text = str(ex)
+    blocks = "".join(f"<article>{html.escape(x)}</article>" if x.startswith("[") else f"<p class='pre'>{html.escape(x)}</p>" for x in re.split(r"\n(?=\[\d+\] )|\n\n", text) if x.strip())
+    return _frame(f"{esc(q)} 찾기", f"<p><a href='/'>작업판</a></p><h1>{esc(prj.name)}: 어떻게 정했었나</h1>" + _search([p.name for p in got], esc, prj.name, q) + f"<div class='found'>{blocks}</div>")
+
+
+def _frame(title: str, body: str, refresh: int = 0) -> str:
     meta = f"<meta http-equiv='refresh' content='{refresh}'>" if refresh else ""
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{meta}
-<title>작업판</title><style>
+<title>{title}</title><style>
 :root{{color-scheme:light dark;--line:light-dark(#d9dde3,#3a3f47);--sub:light-dark(#59616c,#a5adb8);--card:light-dark(#fff,#1d2126)}}
 body{{font:16px/1.5 system-ui,"Malgun Gothic",sans-serif;margin:0 auto;padding:20px 16px;max-width:900px;background:light-dark(#f5f6f8,#14171b)}}
 h1{{font-size:22px;margin:0}}h2{{font-size:18px;margin:24px 0 8px}}.sum{{color:var(--sub);margin:4px 0 12px;overflow-wrap:anywhere}}
@@ -37,7 +66,9 @@ article{{background:var(--card);border:1px solid var(--line);border-radius:10px;
 header{{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}}header b{{border-radius:6px;padding:1px 8px;background:light-dark(#e8eaee,#2d333b)}}
 .you header b{{background:#a94700;color:#fff}}.ok header b{{background:#1b6e3c;color:#fff}}small{{color:var(--sub);font-size:14px}}
 ul{{margin:6px 0 0;padding-left:20px}}li.warn{{color:light-dark(#a02020,#ff9a8f)}}
-</style><h1>{f'내가 정할 것 {mine}개' if mine else '지금 내가 정할 것은 없습니다'}</h1><p class="sum">{' · '.join(f'{k} {n}' for k, n in total.items() if n) or '적힌 작업이 없습니다.'}</p>{''.join(body)}</html>"""
+form{{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}}form input{{flex:1 1 220px;min-width:0}}form select{{max-width:100%}}form *{{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit}}
+.found article,.pre{{white-space:pre-wrap;overflow-wrap:anywhere}}a{{color:inherit}}summary{{cursor:pointer;color:var(--sub)}}
+</style>{body}</html>"""
 
 
 def _card(v: View, esc) -> str:
@@ -56,13 +87,15 @@ def handler(port: int) -> type[BaseHTTPRequestHandler]:
             if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
                 self.send_error(403)
                 return
-            if self.path != "/":
+            u = urlsplit(self.path)
+            if u.path not in ("/", "/why") or u.path == "/" and u.query:
                 self.send_error(404)
                 return
-            b = page(refresh=20).encode("utf-8")
+            q = parse_qs(u.query)
+            b = (page(refresh=20) if u.path == "/" else history(q.get("project", [""])[0], q.get("q", [""])[0])).encode("utf-8")
             self.send_response(200)
             for k, v in (("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(b))), ("Cache-Control", "no-store"),
-                         ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")):
+                         ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(b)

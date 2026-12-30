@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% from "story.html" import line, ask as form %}{% block title %}업무 이력{% endblock %}{% block main %}<h1>업무 이력</h1>
+{{ form(ask, projects) }}
+{% if got.note %}<p class="dim">{{ got.note }}</p>{% endif %}
+<ul class="rows">{% for x in got['items'] %}{{ line(x) }}{% else %}<li class="dim">{{ '찾지 못했습니다. 낱말을 줄이거나 다른 말로 찾아 보세요.' if ask.q or ask.kind or ask.only or ask.project else '아직 없습니다. PC 의 저장소에서 share-info team on 을 하면 끝난 세션부터 저절로 모입니다.' }}</li>{% endfor %}</ul>
+{% if got.next is defined %}<p><a href="/t?{{ {'q': ask.q, 'project': ask.project, 'kind': ask.kind, 'only': ask.only, 'mine': ask.mine, 'offset': got.next}|urlencode }}">더 보기</a></p>{% endif %}
+<p class="dim">'확인 전' 은 아직 아무도 맞는지 보지 않은 것입니다. 나만 보는 요약은 여기서도 나에게만 보입니다. 정하던 때의 대화는 그 PC 에만 있습니다. 거기서 <code>share-info why 낱말</code> 로 봅니다.</p>{% endblock %}

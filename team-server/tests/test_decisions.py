@@ -153,9 +153,9 @@ def test_two_machines_same_repo_and_same_name_different_repo(team):
     _, a, b = team
     go = lambda p, **k: httpx.post(p.server.url + "/api/project", json=k, headers={"Authorization": f"Bearer {p.token}"}).json()  # noqa: E731
     assert go(a, key=KEY, name="FAKE 과제")["same_name"] is False
-    assert go(b, key=KEY, name="내가 부르는 이름") == {"id": "P-1", "name": "FAKE 과제", "same_name": False, "summary": True}
+    assert go(b, key=KEY, name="내가 부르는 이름") == {"id": "P-1", "name": "FAKE 과제", "same_name": False, "summary": True, "auto": True}
     assert go(b, key="c" * 64, name="fake 과제")["same_name"] is True                         # 짐작하지 않는다
-    assert go(b, key="c" * 64, name="fake 과제", join=True) == {"id": "P-1", "name": "FAKE 과제", "same_name": False, "summary": True}
+    assert go(b, key="c" * 64, name="fake 과제", join=True) == {"id": "P-1", "name": "FAKE 과제", "same_name": False, "summary": True, "auto": True}
 
 
 # ---- 대화가 남지 않는가

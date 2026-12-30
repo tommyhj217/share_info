@@ -1,6 +1,7 @@
-{% extends "base.html" %}{% from "task_row.html" import row, due, tags %}{% block title %}오늘{% endblock %}{% block main %}<h1>오늘 <span class="dim">{{ t.day }}</span></h1>
+{% extends "base.html" %}{% from "task_row.html" import row, due, tags %}{% from "story.html" import line, ask %}{% block title %}오늘{% endblock %}{% block main %}<h1>오늘 <span class="dim">{{ t.day }}</span></h1>
 {% set csrf %}<input type="hidden" name="csrf" value="{{ me.csrf }}">{% endset %}
 {% if problem %}<div class="warn">{{ problem }}</div>{% endif %}
+<section class="card" style="margin-bottom:14px"><h2>최근 업무</h2>{{ ask({"q": "", "project": ""}, projects, false) }}<ul class="rows">{% for x in recent['items'] %}{{ line(x) }}{% else %}<li class="dim">아직 없습니다. PC 의 저장소에서 <code>share-info team on</code> 을 하면 끝난 세션부터 저절로 모입니다.</li>{% endfor %}</ul><p class="dim"><a href="/t">업무 이력 모두 보기</a></p></section>
 <div class="cards">
 <div class="col">
 <section class="card"><h2>내 할 일</h2><ul class="rows">{% for x in t.mine %}<li><div class="line"><span><a href="/w/{{ x.tid }}">{{ x.title }}</a>{{ tags(x) }}</span>{{ due(x) or '<span></span>'|safe }}</div></li>{% else %}<li class="dim">7일 안에 마감이거나 하는 중인 일이 없습니다.</li>{% endfor %}</ul>

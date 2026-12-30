@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import common
+from . import auto, common
 from .events import copilot_answers
 from .mask import clean
 from .redact import clip
@@ -206,7 +206,7 @@ def _key(prj: Project, t: dict[str, Any]) -> str:
     return str(t.get("key") or _rand.token_hex(32))
 
 
-def turn_on(prj: Project, name: str = "", join: bool = False) -> str:
+def turn_on(prj: Project, name: str = "", join: bool = False, summarize: bool = True) -> str:
     s, t = server(), dict(prj.info.get("team") or {})
     key = _key(prj, t)
     want = " ".join((name or prj.name).split())
@@ -225,9 +225,16 @@ def turn_on(prj: Project, name: str = "", join: bool = False) -> str:
     new = {"on": True, "url": s["url"], "key": key, "name": got["name"], "since": since}
     if got.get("id"):                                              # 공통 작업 기록이 있는 서버. 처음 켠 뒤에 시작한 작업부터 나간다
         new |= {"id": str(got["id"]), "summary": bool(got.get("summary")), "works": t["works"] if same and t.get("works") else now()}
+        if got.get("auto") and summarize:                          # 자동 요약을 받는 서버. 켠 뒤에 여는 세션부터
+            new["auto"] = t["auto"] if same and t.get("auto") else now()
     _save(prj, new)
     with contextlib.suppress(Later, Refused):
         _pull(prj)
+    if auto.since(prj):
+        return (f"팀 서버의 프로젝트 '{got['name']}' ({new['id']}) 로 켰습니다. 지금부터 여는 세션이 끝나면 업무 요약이 저절로 모입니다: 한 일, 정한 것과 이유, 막힌 것, 남은 일, 커밋 번호와 제목, 확인 결과, 고친 파일의 경로.\n"
+                "요약은 이 컴퓨터가 기록에서 뽑고, 비밀값과 개인정보를 가린 뒤 보냅니다. 대화, 명령의 출력, 파일 본문은 보내지 않습니다. 모인 요약은 '확인 전' 이고 처음에는 나만 봅니다. 팀에 보일지는 웹의 '내 기록' 에서 한 번 정합니다.\n"
+                "지금부터 시작하는 작업에 에이전트가 직접 적은 요점은 이 프로젝트의 구성원에게 바로 '확인 전' 으로 보입니다. 전부터 있던 작업은 `share-info team send T-번호` 로 보고 보낼 때만 나갑니다.\n"
+                "자동 요약을 끄려면 share-info team on --no-auto. 무엇이 나가는지 보기: share-info team preview")
     if new.get("id") and not new["summary"]:
         return (f"팀 서버의 프로젝트 '{got['name']}' ({new['id']}) 로 켰습니다. 지금부터 시작하는 작업에 에이전트가 적은 요점이 이 프로젝트의 구성원에게 바로 '확인 전' 으로 보입니다.\n"
                 "대화, 명령의 출력, 파일 본문은 보내지 않습니다. 에이전트가 적지 않은 내용은 저절로 모이지 않습니다. 전부터 있던 작업은 `share-info team send T-번호` 로 보고 보낼 때만 나갑니다.\n"
@@ -575,6 +582,7 @@ def sync(all_now: bool = False) -> str:
             for prj in _all():
                 if not on(prj):
                     continue
+                auto.idle(prj)
                 out += _post(prj, all_now)
                 for s in waiting(prj):
                     if not all_now and (s["due"] and s["due"] > now() or given_up(prj, s)):
@@ -600,7 +608,7 @@ def sync(all_now: bool = False) -> str:
                     prj.db.execute("DELETE FROM team")
                     out.append(f"{prj.name}: 이 프로젝트의 팀 기록을 볼 수 없어 받아 둔 것을 지웠습니다. {ex}")
             for prj in _all():                                     # 세션을 보내는 동안 생긴 것. 그때 뜬 프로그램은 자리가 없어 그냥 끝났다
-                if queued(prj):
+                if auto.idle(prj) or queued(prj):
                     out += _post(prj, False)
             _state(denied="")
         except Denied as ex:                                       # 끊긴 토큰으로 받아 둔 팀 자료를 계속 보여 주지 않는다
@@ -632,12 +640,12 @@ def kick(force: bool = True) -> None:
 
 
 # ---- 보여 주기
-def _received(prj: Project) -> list[dict[str, Any]]:
+def received(prj: Project) -> list[dict[str, Any]]:
     return [json.loads(r["data"]) for r in prj.all("SELECT data FROM team WHERE id<>'brief' ORDER BY pos")] if on(prj) else []
 
 
 def known(prj: Project) -> list[dict[str, Any]]:
-    return [d for d in _received(prj) if d.get("kind") != "tried"]
+    return [d for d in received(prj) if d.get("kind") != "tried"]
 
 
 def line(d: dict[str, Any]) -> str:
@@ -653,7 +661,7 @@ def line(d: dict[str, Any]) -> str:
     return out + (f" (파일: {', '.join(files[:3])}{' 외' if len(files) > 3 else ''}, {d['decided']})" if files else f" ({d['decided']})")
 
 
-def _shown(prj: Project, sid: str, part: str = "ids") -> set[str]:
+def shown(prj: Project, sid: str, part: str = "ids") -> set[str]:
     """대화를 줄인 뒤에는 다시 보여 줄 수 있게, 마지막으로 연 뒤의 것만 센다."""
     got: set[str] = set()
     for e in prj.all("SELECT data FROM events WHERE session=? AND kind='shown' AND n>(SELECT coalesce(max(n),0) FROM events WHERE session=? AND kind='start')", sid, sid):
@@ -692,7 +700,7 @@ def for_files(prj: Project, sid: str, files: list[str], each: int = 3, most: int
     got = [d for d in known(prj) if want & {f.casefold() for f in d.get("files") or []}] if want else []
     if not got:
         return ""
-    seen = _shown(prj, sid)
+    seen = shown(prj, sid)
     got = [d for d in got if d["id"] not in seen][: max(0, min(each * len(want), most - len(seen)))]
     if not got:
         return ""
@@ -703,10 +711,10 @@ def for_files(prj: Project, sid: str, files: list[str], each: int = 3, most: int
 def tried_on(prj: Project, sid: str, files: list[str], editing: bool = False, each: int = 2, most: int = 6) -> str:
     """이 파일을 두고 팀에서 해 봤지만 안 된 것. 읽을 때 알려야 되풀이하기 전에 안다. 한 세션에서 같은 것은 한 번만."""
     want = {f.casefold() for f in files if not f.startswith("(")}
-    got = [d for d in _received(prj) if d.get("kind") == "tried" and want & {f.casefold() for f in d.get("files") or []}] if want else []
+    got = [d for d in received(prj) if d.get("kind") == "tried" and want & {f.casefold() for f in d.get("files") or []}] if want else []
     if not got:
         return ""
-    me, seen = server().get("name"), _shown(prj, sid, "tried")
+    me, seen = server().get("name"), shown(prj, sid, "tried")
     flat = lambda s: re.sub(r"\W+", "", s).casefold()  # noqa: E731
     mine = [flat(r["text"]) for r in prj.all("SELECT text, files FROM live_notes WHERE kind='failed'") if want & {f.casefold() for f in json.loads(r["files"])}] if editing else []
     got = [d for d in got if d["id"] not in seen and not (d["by"] == me and any(flat(d["did_not_work"]) in x for x in mine))]       # 고칠 때는 이 컴퓨터에 내가 적은 것을 따로 알리므로 똑같은 것은 뺀다
@@ -722,7 +730,7 @@ def decisions(prj: Project, words: str) -> str:
     """받아 둔 결정에서 찾는다. 번호 하나를 적으면 내가 한 말의 원래 문장까지 (이 컴퓨터에만 있다)."""
     if not on(prj):
         raise Refused("이 프로젝트는 팀 서버에 켜져 있지 않습니다. `share-info team on` 을 먼저 실행하세요.")
-    ds = _received(prj)
+    ds = received(prj)
     m = re.fullmatch(r"\s*[dD]-?(\d+)\s*", words)
     if m:
         d = next((x for x in ds if x["id"] == f"D-{m[1]}"), None)
@@ -745,7 +753,7 @@ def status(prj: Project) -> list[tuple[bool, str]]:
         return [(not t.get("on"), f"팀 서버 {s['url']}: {why}")]
     st, every = _state(), waiting(prj)
     rows, dead = [r for r in every if not given_up(prj, r)], [r for r in every if given_up(prj, r)]
-    out = [(True, f"팀 서버 {s['url']}: '{t['name']}' 로 켜짐. 받아 둔 결정과 지식 {len(known(prj))}개, 안 된 시도 {len(_received(prj)) - len(known(prj))}개, 마지막 통신 {short_time(st.get('last')) if st.get('last') else '없음'}")]
+    out = [(True, f"팀 서버 {s['url']}: '{t['name']}' 로 켜짐. 받아 둔 결정과 지식 {len(known(prj))}개, 안 된 시도 {len(received(prj)) - len(known(prj))}개, 마지막 통신 {short_time(st.get('last')) if st.get('last') else '없음'}")]
     if st.get("denied"):
         out.append((False, f"보내지 못함: {st['denied']}"))
     bad = [r for r in rows if r["problem"]]
@@ -765,7 +773,10 @@ def preview(prj: Project, sid: str = "") -> str:
         raise Refused("이 프로젝트는 팀 서버에 켜져 있지 않아 나가는 것이 없습니다.")
     held = common.waiting_text(prj)
     if not on(prj).get("summary", True):                           # type: ignore[union-attr]
-        return "대화 요약이 꺼져 있어 대화는 나가지 않습니다. 에이전트가 적은 요점과 확인 결과만 나갑니다.\n" + (f"아직 안 나간 것:\n{held}" if held else "지금 기다리는 것은 없습니다.")
+        s = prj.one("SELECT * FROM sessions WHERE private=0 AND started>=? AND id LIKE ? AND EXISTS(SELECT 1 FROM events e WHERE e.session=sessions.id AND e.n>sessions.sent) ORDER BY last DESC LIMIT 1", auto.since(prj), f"%{sid}%") if auto.since(prj) else None
+        b = auto.body(prj, s)[0] if s else None
+        return (("대화는 나가지 않습니다. 에이전트가 적은 요점, 이 컴퓨터가 뽑은 업무 요약, 확인 결과만 나갑니다.\n" if auto.since(prj) else "대화 요약이 꺼져 있어 대화는 나가지 않습니다. 에이전트가 적은 요점과 확인 결과만 나갑니다.\n") + (f"아직 안 나간 것:\n{held}" if held else "지금 기다리는 것은 없습니다.")
+                + (f"\n세션 {s['id']} ({short_time(s['last'])}) 이 끝나면 나갈 업무 요약입니다. 아직 보내지 않았습니다.\n" + json.dumps(b, ensure_ascii=False, indent=1) if b and s else ""))
     s = prj.one("SELECT * FROM sessions WHERE private=0 AND started>=? AND id LIKE ? AND EXISTS(SELECT 1 FROM events e WHERE e.session=sessions.id AND e.n>sessions.sent) ORDER BY last DESC LIMIT 1",
                 on(prj)["since"], f"%{sid}%")                      # type: ignore[index]
     body = compose(prj, s)[0] if s else None

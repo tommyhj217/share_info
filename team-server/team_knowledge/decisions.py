@@ -28,6 +28,8 @@ CLAIMED = "사람이 말했다고 AI가 적음"                                #
 WHY_BY = {"said": "말한 것", "inferred": "AI 추정", "none": "이유 미확인"}
 PROOF = {"check": "그때 확인이 실패한 기록이 있음", "said": "본인이 말함", "note": "작업 메모에 적힘", "ai": "AI 의 답에 적힘", "": ""}
 STATE = {"open": "확인 전", "confirmed": "확정", "rejected": "틀림"}
+CHECK = {"open": "확인 전", "confirmed": "사람이 맞다고 함", "rejected": "틀림"}      # 세션 요약
+ORIGIN = {"ai": "서버가 대화를 AI 로 요약함", "auto": "PC 가 세션의 기록에서 규칙으로 뽑음 (AI 요약 아님)"}
 # 처음 내용은 decisions 에, 바뀐 내용은 wordings 에 있다. 이름이 겹치면 앞의 칸이 쓰인다
 def _rows(who: Actor) -> str:
     return ("SELECT coalesce(x.what,d.what) AS what, coalesce(x.what_by,d.what_by) AS what_by, coalesce(x.alternatives,d.alternatives) AS alternatives, coalesce(x.files,d.files) AS files, "
@@ -58,7 +60,7 @@ def register(store: Store, who: Actor, key: str, name: str, join: bool = False) 
         if r:
             if not access.seen(db, who, r["id"]):
                 raise Refused("이 저장소를 서버의 프로젝트에 잇지 못했습니다. 팀에서 쓰는 프로젝트라면 관리하는 사람에게 웹의 '프로젝트' 화면에서 구성원으로 더해 달라고 한 뒤 다시 실행하세요.")
-            return {"id": f"P-{r['id']}", "name": r["name"], "same_name": False, "summary": bool(r["summary"]) and summaries()}
+            return {"id": f"P-{r['id']}", "name": r["name"], "same_name": False, "summary": bool(r["summary"]) and summaries(), "auto": True}
         s = access.find(db, who, name)
         if s and not join and db.execute("SELECT 1 FROM repos WHERE space=?", (s["id"],)).fetchone():
             return {"name": s["name"], "same_name": True}
@@ -66,7 +68,7 @@ def register(store: Store, who: Actor, key: str, name: str, join: bool = False) 
         access.need(db, who, sid)
         db.execute("INSERT INTO repos(key,space,member,created) VALUES(?,?,?,?)", (key, sid, who.member, stamp()))
         log(db, who, "repo_add", "server", 0, note=s["name"] if s else name)
-        return {"id": f"P-{sid}", "name": s["name"] if s else name, "same_name": False, "summary": bool(s and s["summary"]) and summaries()}
+        return {"id": f"P-{sid}", "name": s["name"] if s else name, "same_name": False, "summary": bool(s and s["summary"]) and summaries(), "auto": True}
 
 
 def space_of(db: sqlite3.Connection, who: Actor, key: str, new: bool = False) -> int:
@@ -136,9 +138,14 @@ def collect(store: Store, who: Actor, p: dict[str, Any], got: dict[str, Any]) ->
         if r := db.execute("SELECT id, upto FROM records WHERE member=? AND session=? AND after=?", (who.member, p["session"], p["after"])).fetchone():
             return {"record": r["id"], "upto": r["upto"], "decisions": [], "again": True}
         auto = db.execute("SELECT decisions, records, tried FROM sharing WHERE member=? AND space=?", (who.member, space)).fetchone() or {"decisions": 0, "records": 0, "tried": 0}
-        rid = db.execute("INSERT INTO records(space,member,client,session,after,upto,tool,started,ended,cut,partial,goal,done,failed,remaining,dropped,created,shared) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        work = p.get("work") or None
+        if work and not db.execute("SELECT 1 FROM works WHERE id=? AND space=? AND gone=0", (work, space)).fetchone():
+            work = None                                            # 다른 프로젝트의 작업에는 잇지 않는다
+        rid = db.execute("INSERT INTO records(space,member,client,session,after,upto,tool,started,ended,cut,partial,goal,done,failed,remaining,dropped,created,shared,origin,app,work,blocked,commits,checks,files,masked) "
+                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                          (space, who.member, who.client, p["session"], p["after"], p["upto"], p["tool"], p["started"], p["ended"], int(p["cut"]), int(p["partial"]), got["goal"],
-                          *(json.dumps(got[k], ensure_ascii=False) for k in ("done", "failed", "remaining")), got["dropped"], stamp(), auto["records"])).lastrowid
+                          *(json.dumps(got[k], ensure_ascii=False) for k in ("done", "failed", "remaining")), got["dropped"], stamp(), auto["records"], p.get("origin", "ai"), who.app, work,
+                          *(json.dumps(got.get(k, []), ensure_ascii=False) for k in ("blocked", "commits", "checks", "files")), got.get("masked", 0))).lastrowid
         assert rid
         log(db, who, "collect", "record", rid, note="자동 공유" if auto["records"] else "")
         out, names, unplaced = [], {}, list(got.get("unplaced", []))
@@ -151,6 +158,8 @@ def collect(store: Store, who: Actor, p: dict[str, Any], got: dict[str, Any]) ->
                               d["k"], d["t"] or p["ended"], stamp(), shared, kind, d.get("proof", ""))).lastrowid
             assert did
             db.execute("UPDATE reasons SET decision=? WHERE id=?", (did, why))
+            if work:
+                db.execute("UPDATE decisions SET work=? WHERE id=?", (work, did))
             log(db, who, "collect", "decision", did, note="자동 공유" if shared else "")
             names[d.get("name") or ""] = did
             if kind != "tried":
@@ -168,6 +177,9 @@ def collect(store: Store, who: Actor, p: dict[str, Any], got: dict[str, Any]) ->
             else:
                 unplaced.append({"why": d["why"], "near": []})
 
+        if p.get("origin") == "auto":                              # 에이전트가 MCP 로도 적은 것, 앞의 세션에서 이미 모은 것은 다시 만들지 않는다
+            old = [(r["kind"], _norm(r["what"]), _norm(r["why"])) for kind in ("decision", "tried") for r in _live(db, who, space, kind=kind)]
+            got = {**got, **{k: [d for d in got.get(k, []) if not any(x == kind and w == _norm(d["what"]) and (not d["why"] or y == _norm(d["why"])) for x, w, y in old)] for k, kind in (("decisions", "decision"), ("tried", "tried"))}}
         for d in got["decisions"]:
             add(d)
         for d in got.get("changes", []):
@@ -365,7 +377,7 @@ def cached(store: Store, who: Actor, key: str) -> dict[str, Any]:
         space = space_of(db, who, key)
         s = db.execute("SELECT name, summary FROM spaces WHERE id=?", (space,)).fetchone()
     got, same = rows(store, who, space)
-    return {"at": stamp(), "id": f"P-{space}", "name": s["name"], "summary": bool(s["summary"]) and summaries(), "items": [for_agent(v) for v in [*group(got, same)[:2000], *rows(store, who, space, kind="fact")[0][:500]]],
+    return {"at": stamp(), "id": f"P-{space}", "name": s["name"], "summary": bool(s["summary"]) and summaries(), "auto": True, "items": [for_agent(v) for v in [*group(got, same)[:2000], *rows(store, who, space, kind="fact")[0][:500]]],
             "tried": [for_agent(v) for v in group([v for v in rows(store, who, space, kind="tried")[0] if v["scope"] == "팀"])[:500]]}      # 본인이 공유한 것만. 전의 PC 도구가 결정으로 읽지 않게 따로 준다
 
 
@@ -439,10 +451,11 @@ def page(store: Store, who: Actor, did: int) -> dict[str, Any]:
                     at.append(x["id"])
                     chain.append(_view(x, who.member))
         past = _past(db, r, who.member)
+        source = r["record"] if db.execute(f"SELECT 1 FROM records r WHERE r.id=? AND r.gone=0 AND {seen_record(who)}", (r["record"],)).fetchone() else 0
     all_rows, same = rows(store, who, r["space"], kind="tried" if r["kind"] == "tried" else "decision")
     me = next((g for g in group(all_rows, same) if g["did"] == did or any(a["id"] == f"D-{did}" for a in g["also"])), None)
     twins = [] if not me else [x for x in [{"id": me["id"], "by": me["by"], "decided": me["decided"], "why": me["why"], "why_by": me["why_by"]}, *me["also"]] if x["id"] != f"D-{did}"]
-    return {**_view(r, who.member), "mine": r["member"] == who.member, "record": r["record"], "raw_state": r["state"], "before": chain, "past": past, "twins": twins,
+    return {**_view(r, who.member), "mine": r["member"] == who.member, "record": r["record"], "source": source, "raw_state": r["state"], "before": chain, "past": past, "twins": twins,
             "near": candidates(store, who, did)}
 
 
@@ -537,7 +550,7 @@ def discard(store: Store, who: Actor, kind: str, target: int) -> None:
         if r["shared"]:
             raise Refused("팀에 공유한 것입니다. 먼저 공유를 거둔 뒤 지워 주세요.")
         if kind == "record":
-            db.execute("UPDATE records SET goal='', done='[]', failed='[]', remaining='[]', unplaced='[]', gone=1 WHERE id=?", (target,))
+            db.execute("UPDATE records SET goal='', done='[]', failed='[]', remaining='[]', unplaced='[]', blocked='[]', commits='[]', checks='[]', files='[]', gone=1 WHERE id=?", (target,))
         else:
             db.execute("UPDATE decisions SET basis='' WHERE id=?", (target,))
             if r["kind"] == "tried" and not r["client"]:           # 세션 요약에 적힌 같은 줄도
@@ -585,15 +598,45 @@ def set_why(store: Store, who: Actor, did: int, why: str) -> None:
         move(db, who, "why", "decision", did, {"reason": r["reason"]}, {"reason": rid})
 
 
-def records(store: Store, who: Actor, mine: bool = True, limit: int = 50, before: int = 0) -> list[dict[str, Any]]:
-    """세션 요약과 거기서 나온 결정. mine 이면 내 것, 아니면 팀에 공유된 것."""
-    where = "r.member=:m" if mine else "r.shared=1"
+def judge_record(store: Store, who: Actor, rid: int, state: str) -> None:
+    """세션 요약이 맞는지. 틀렸다고 한 것은 다음 세션에 이어 주지 않는다."""
+    if not who.person:
+        raise Refused("확인은 사람이 웹 화면에서만 합니다.")
+    if state not in CHECK:
+        raise Refused("맞는지 틀린지 골라 주세요.")
+    with store.write() as db:
+        r = db.execute(f"SELECT * FROM records r WHERE r.id=? AND r.gone=0 AND {seen_record(who)}", (rid,)).fetchone()
+        if not r:
+            raise Refused(f"세션 요약 {rid} 이(가) 없습니다.")
+        access.need(db, who, r["space"])
+        if r["state"] != state:
+            move(db, who, {"confirmed": "note_ok", "rejected": "note_no", "open": "reopen"}[state], "record", rid, {"state": r["state"]}, {"state": state})
+
+
+def seen_record(who: Actor) -> str:
+    return f"(r.session<>'mcp' AND (r.shared=1 OR r.member={int(who.member or 0)}) AND {access.row(who, 'r')})"
+
+
+def session(store: Store, who: Actor, rid: int) -> dict[str, Any]:
+    """세션 요약 하나. 볼 수 없으면 없는 것과 같은 답."""
+    got = records(store, who, None, 1, only=rid)
+    if not got:
+        raise Refused(f"세션 요약 {rid} 이(가) 없습니다.")
+    return got[0]
+
+
+def records(store: Store, who: Actor, mine: bool | None = True, limit: int = 50, before: int = 0, only: int = 0, space: int = 0) -> list[dict[str, Any]]:
+    """세션 요약과 거기서 나온 결정. mine 이면 내 것, False 면 팀에 공유된 것, None 이면 볼 수 있는 것 모두."""
+    where = "r.member=:m" if mine else "r.shared=1" if mine is False else seen_record(who)
+    where += (f" AND r.id={int(only)}" if only else "") + (f" AND r.space={int(space)}" if space else "")
+    order = "r.ended DESC, r.id DESC" if mine is None else "r.id DESC"
     with store.read() as db:
         got = [_record(r) for r in db.execute(
             "SELECT r.*, s.name AS project, m.name AS author FROM records r JOIN spaces s ON s.id=r.space JOIN members m ON m.id=r.member "
-            f"WHERE {where} AND r.session<>'mcp' AND {access.row(who, 'r')} AND (:b=0 OR r.id<:b) AND (r.gone=0 OR EXISTS(SELECT 1 FROM decisions d WHERE d.record=r.id AND d.gone=0)) ORDER BY r.id DESC LIMIT :n",
+            f"WHERE {where} AND r.session<>'mcp' AND {access.row(who, 'r')} AND (:b=0 OR r.id<:b) AND (r.gone=0 OR EXISTS(SELECT 1 FROM decisions d WHERE d.record=r.id AND d.gone=0)) ORDER BY {order} LIMIT :n",
             {"m": who.member, "b": before, "n": limit})]
         for r in got:
+            r["own"] = r.pop("member") == who.member
             r["decisions"] = [{**_view(d, who.member), "shared": d["shared"]} for d in db.execute(_rows(who) + f"WHERE d.record=? AND {_seen(who)} ORDER BY d.id", (r["id"],))]
             r["facts"] = [d for d in r["decisions"] if d["kind"] == "fact"]
             r["tried"] = [d for d in r["decisions"] if d["kind"] == "tried"]
@@ -602,12 +645,13 @@ def records(store: Store, who: Actor, mine: bool = True, limit: int = 50, before
             r["failed"] = [x for x in r["failed"] if x not in shown]              # 같은 것을 두 번 보이지 않는다
             r["changed"] = [_view(d, who.member) for d in db.execute(_rows(who) + f"WHERE d.record<>? AND {_seen(who)} AND (d.wording IN (SELECT id FROM wordings WHERE record=?) OR d.reason IN (SELECT id FROM reasons WHERE record=?)) ORDER BY d.id",
                                                                      (r["id"], r["id"], r["id"]))]
-            r["unplaced"] = [x for x in r["unplaced"] if not db.execute("SELECT 1 FROM reasons WHERE why=? AND member=? AND decision IS NOT NULL", (x["why"], who.member)).fetchone()] if mine else []
+            r["unplaced"] = [x for x in r["unplaced"] if not db.execute("SELECT 1 FROM reasons WHERE why=? AND member=? AND decision IS NOT NULL", (x["why"], who.member)).fetchone()] if mine or mine is None and r["own"] else []
         return got
 
 
 def _record(r: sqlite3.Row) -> dict[str, Any]:
-    return {**{k: r[k] for k in ("id", "project", "author", "tool", "started", "ended", "cut", "partial", "goal", "dropped", "shared", "gone")}, **{k: json.loads(r[k]) for k in ("done", "failed", "remaining", "unplaced")}}
+    return {**{k: r[k] for k in ("id", "project", "author", "tool", "started", "ended", "cut", "partial", "goal", "dropped", "shared", "gone", "member", "app", "client", "work", "masked", "created")}, "pid": r["space"], "check": r["state"], "state": CHECK[r["state"]],
+            "origin": r["origin"], "how": ORIGIN[r["origin"]], **{k: json.loads(r[k]) for k in ("done", "failed", "remaining", "unplaced", "blocked", "commits", "checks", "files")}}
 
 
 def may_undo(db: sqlite3.Connection, who: Actor, c: sqlite3.Row) -> bool:

@@ -5,6 +5,10 @@ LOG=sys.argv[2]; os.makedirs(LOG,exist_ok=True); n=itertools.count(1)
 def plan(text):
     """마지막 사용자 글의 [[tool:이름 json]] 을 순서대로 부르고 끝나면 글로 답한다."""
     return re.findall(r"\[\[tool:([\w\-]+) (\{.*?\})\]\]", text)
+def reply(text, i):
+    """마지막 답. 요청에 [[say 글]] 이 있으면 그 글로 답한다."""
+    m = re.search(r"\[\[say (.*?)\]\]", text, re.S)
+    return m[1] if m else f"가짜 답 {i}: 끝났습니다."
 def wish(d):
     """요청에 도구 부르기가 없으면 훅이 넣은 '나눌 요구' 에서 찾는다."""
     def walk(x):
@@ -42,7 +46,7 @@ class H(BaseHTTPRequestHandler):
             name,arg=calls[done]
             o+=[ev("content_block_start",{"index":0,"content_block":{"type":"tool_use","id":f"toolu_{i}","name":name,"input":{}}}),ev("content_block_delta",{"index":0,"delta":{"type":"input_json_delta","partial_json":arg}})]; stop="tool_use"
         else:
-            o+=[ev("content_block_start",{"index":0,"content_block":{"type":"text","text":""}}),ev("content_block_delta",{"index":0,"delta":{"type":"text_delta","text":f"가짜 답 {i}: 끝났습니다."}})]; stop="end_turn"
+            o+=[ev("content_block_start",{"index":0,"content_block":{"type":"text","text":""}}),ev("content_block_delta",{"index":0,"delta":{"type":"text_delta","text":reply(txt,i)}})]; stop="end_turn"
         o+=[ev("content_block_stop",{"index":0}),ev("message_delta",{"delta":{"stop_reason":stop,"stop_sequence":None},"usage":{"output_tokens":5}}),ev("message_stop",{})]
         self.sse(o)
     def oai(self,d,i):
@@ -57,7 +61,7 @@ class H(BaseHTTPRequestHandler):
         if done<len(calls) and d.get("tools"):
             name,arg=calls[done]
             o=[ch({"role":"assistant","content":None,"tool_calls":[{"index":0,"id":f"call_{i}",**({"type":"custom","custom":{"name":name,"input":json.loads(arg)["input"]}} if name=="apply_patch" else {"type":"function","function":{"name":name,"arguments":arg}})}]}),ch({},"tool_calls")]
-        else: o=[ch({"role":"assistant","content":f"가짜 답 {i}: 끝났습니다."}),ch({},"stop")]
+        else: o=[ch({"role":"assistant","content":reply(txt,i)}),ch({},"stop")]
         o+=["data: "+json.dumps({"id":f"c{i}","object":"chat.completion.chunk","created":1,"model":"fake","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}})+"\n\n","data: [DONE]\n\n"]
         self.sse(o)
 ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()

@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% from "history.html" import history %}{% from "story.html" import session, acts %}{% from "why.html" import row, tried, fact %}{% block title %}세션 요약 {{ r.id }}{% endblock %}{% block main %}
+<h1>세션 요약 <span class="dim">S-{{ r.id }}</span></h1><p><a class="tag" href="/p/{{ r.pid }}">{{ r.project }}</a>{% if r.work %} <a class="tag" href="/c/{{ r.work }}">C-{{ r.work }}</a>{% endif %}</p>
+{% if r.gone %}<p class="dim">요약의 글을 지운 세션입니다.</p>{% else %}{{ session(r, true) }}
+<p class="dim">시작 {{ r.started|when }} · 끝 {{ r.ended|when }}. 커밋과 확인 결과는 도구가 본 사실이고, 한 일·막힘·남은 일·정한 것은 에이전트가 마지막 답에 적은 말이라 틀릴 수 있습니다. '틀림' 으로 하면 다음 세션에 이어 주지 않습니다.</p>
+{{ acts('/s/' ~ r.id, r, me, r.own, true) }}{% endif %}
+{% if r.decisions %}<h2>이 세션에서 정한 것</h2><ul class="rows">{% for d in r.decisions %}<li>{{ row(d) }}</li>{% endfor %}</ul>{% endif %}
+{% if r.changed %}<h2>이 세션에서 바꾸거나 이유를 더한 것</h2><ul class="rows">{% for d in r.changed %}<li>{{ fact(d) if d.kind == 'fact' else row(d) }}</li>{% endfor %}</ul>{% endif %}
+{% if r.tried %}<h2>안 된 것</h2><ul class="rows">{% for d in r.tried %}<li>{{ tried(d) }}</li>{% endfor %}</ul>{% endif %}
+<h2>변경 기록</h2>{{ history(log, me) }}{% endblock %}

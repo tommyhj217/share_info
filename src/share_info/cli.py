@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, backup, board, brief, bundle, checks, common, digest, guide, handover, hook, install, knowledge, lines as touched, mcp, runner, team, today as my
+from . import __version__, backup, board, brief, bundle, checks, common, digest, guide, handover, hook, install, knowledge, lines as touched, mcp, recall, runner, team, today as my
 from .events import agent_here
 from .store import Project, Refused, registry
 from .work import KINDS, Desk, task_id
@@ -89,6 +89,10 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("-n", type=int, default=40)
     a = add("find", "지식·정한 것·실패한 시도 찾기")
     a.add_argument("words", nargs="+")
+    a = add("why", "어떻게 정했었는지 이 컴퓨터의 채팅 이력에서 찾기. 낱말이나 팀 서버의 결정 번호(D-n)를 적음")
+    a.add_argument("words", nargs="+")
+    a.add_argument("-n", type=int, default=8, help="보여 줄 대목의 수")
+    a.add_argument("--full", action="store_true", help="글을 줄이지 않고")
     a = add("propose", "지식 제안하기")
     a.add_argument("topic")
     a.add_argument("text")
@@ -150,6 +154,7 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("task", nargs="?", default="", help="send 에서 작업 번호")
     a.add_argument("--name", default="", help="서버에 보일 프로젝트 이름")
     a.add_argument("--join", action="store_true", help="이름이 같은 프로젝트가 서버에 있을 때, 같은 것이 맞음")
+    a.add_argument("--no-auto", action="store_true", help="on 에서: 세션이 끝날 때 업무 요약을 저절로 보내지 않기")
     a.add_argument("--session", default="", help="preview 에서 볼 세션 번호의 일부")
     a = add("sync", "끝난 세션을 지금 보내고 팀의 결정을 새로 받기 (평소에는 저절로)")
     a.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
@@ -297,6 +302,8 @@ def run(a: argparse.Namespace) -> int:
         print(my.changes(prj, max(1, min(a.n, 200))))
     elif c == "find":
         print("\n".join(f"- {x}" for x in knowledge.find(prj, " ".join(a.words))) or "찾지 못했습니다.")
+    elif c == "why":
+        print(recall.why(prj, " ".join(a.words), max(1, min(a.n, 100)), a.full))
     elif c == "propose":
         r = knowledge.add(prj, a.text, by="agent", topic=a.topic, files=a.file)
         print(f"K-{r['id']} {knowledge.STATES[r['state']]}")
@@ -360,7 +367,7 @@ def _person(prj: Project, desk: Desk, a: argparse.Namespace) -> None:
             if prj.one("SELECT 1 FROM outbox") and yes("\n위 기록을 서버로 보내지 않고 버립니다. 이 컴퓨터의 작업 기록은 그대로 남습니다."):
                 print(f"{common.clear(prj)}개를 버렸습니다.")
         else:
-            print(team.turn_on(prj, a.name, a.join) if a.do == "on" else team.turn_off(prj))
+            print(team.turn_on(prj, a.name, a.join, not a.no_auto) if a.do == "on" else team.turn_off(prj))
     elif c == "approve":
         r = prj.one("SELECT * FROM checks WHERE name=?", a.name)
         if not r:
