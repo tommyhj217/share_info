@@ -524,10 +524,13 @@ def sync(all_now: bool = False) -> str:
                         out.append(f"{prj.name}: {_failed(prj, s['id'], ex)}")
                 try:
                     _pull(prj)
-                except (Later, Refused) as ex:
-                    if isinstance(ex, Denied):
-                        raise
+                except Denied:
+                    raise
+                except Later as ex:
                     out.append(f"{prj.name}: 팀의 결정을 새로 받지 못해 전에 받은 것을 씁니다. {ex}")
+                except Refused as ex:                              # 이 프로젝트를 더 볼 수 없다. 구성원에서 빠졌을 수 있으니 받아 둔 것도 보여 주지 않는다
+                    prj.db.execute("DELETE FROM team")
+                    out.append(f"{prj.name}: 이 프로젝트의 팀 기록을 볼 수 없어 받아 둔 것을 지웠습니다. {ex}")
             for prj in _all():                                     # 세션을 보내는 동안 생긴 것. 그때 뜬 프로그램은 자리가 없어 그냥 끝났다
                 if queued(prj):
                     out += _post(prj, False)

@@ -134,7 +134,17 @@ def pair(server, tmp_path, request):
     project = re.sub(r"\W", "-", request.node.name)[:30]
     origin = make_repo(tmp_path / "origin")
     first, server.links = server.links, ["", ""]               # 처음 한 번만 초대 링크로 들어온다
-    yield [Person(server, x, n, tmp_path, origin, project) for x, n in zip(first, ("FAKE-A", "FAKE-B"))]
+    a = Person(server, first[0], "FAKE-A", tmp_path, origin, project)
+    invite(a, "FAKE-B")                                        # 새 프로젝트는 만든 사람만 본다. 사람이 웹에서 더해야 다음 사람이 잇는다
+    yield [a, Person(server, first[1], "FAKE-B", tmp_path, origin, project)]
+
+
+def invite(boss, name, role="write"):
+    """가장 나중에 만든 프로젝트에 이 사람을 더한다."""
+    pid = max(map(int, re.findall(r'href="/p/(\d+)"', boss.web("/p"))))
+    member = re.search(rf'<b>{name}</b>.*?name="member" value="(\d+)"', boss.web(f"/p/{pid}"), re.S)[1]
+    boss.post(f"/p/{pid}/do", do="role", member=member, role=role)
+    return pid
 
 
 def pick(page):

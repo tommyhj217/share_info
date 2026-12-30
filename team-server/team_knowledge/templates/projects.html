@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block title %}프로젝트{% endblock %}{% block main %}<h1>프로젝트</h1>
+<form class="bar"><input name="q" value="{{ q }}" placeholder="이름이나 P-번호" aria-label="찾을 이름"><button>찾기</button></form>
+<ul class="rows">{% for p in items %}<li><a href="/p/{{ p.id }}">{{ p.name }}</a> <span class="tag">{{ ROLES[p.role] if p.added else '전의 글만 봄' }}</span>{% if p.open %} <span class="tag hid">전의 글은 팀 모두에게 보임</span>{% endif %}<div class="dim">P-{{ p.id }} · 구성원 {{ p.people }}명</div></li>{% else %}<li class="dim">볼 수 있는 프로젝트가 없습니다.</li>{% endfor %}</ul>
+<h2>새 프로젝트</h2><form class="bar" method="post"><input type="hidden" name="csrf" value="{{ me.csrf }}"><input name="name" maxlength="40" required placeholder="프로젝트 이름" aria-label="프로젝트 이름"><button class="go">만들기</button></form>
+<p class="dim">만들면 나만 봅니다. 함께 볼 사람은 만든 뒤에 구성원으로 더합니다. 여기 없는 프로젝트는 있어도 보이지 않습니다. 함께 일하는 프로젝트가 안 보이면 관리하는 사람에게 더해 달라고 하세요.</p>{% endblock %}

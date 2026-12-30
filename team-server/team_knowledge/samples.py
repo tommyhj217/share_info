@@ -78,7 +78,7 @@ def play(store: Store, who: Actor, n: int, case: dict[str, Any]) -> tuple[list[d
         lines = [api.LineIn(who=w, text=text, t=t, k=sum(x[0] in "UP" for x in s["lines"][:i])) for i, (w, text) in enumerate(s["lines"], 1)]
         api.take(store, who, api.SessionIn(project=key, session=f"{n * 100 + session:016x}", after=after, upto=after + 100, tool="FAKE", started=t, ended=t, lines=lines, files=s.get("files", [])))
     with store.read() as db:
-        space = decisions.space_of(db, key)
+        space = decisions.space_of(db, who, key)
     got, facts, tried = ([decisions.page(store, who, v["did"]) for v in decisions.rows(store, who, space, kind=k)[0]] for k in ("decision", "fact", "tried"))
     return got, facts, sum(len(r["unplaced"]) for r in decisions.records(store, who, limit=1000) if r["project"] == f"FAKE 과제 {n}"), tried
 

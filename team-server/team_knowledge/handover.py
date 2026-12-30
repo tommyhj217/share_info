@@ -4,6 +4,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from . import access
 from .store import Actor, Refused, Store, log, move, name_key, stamp, text_field
 
 FIELDS = {"goal": "목표", "done": "한 일", "failed": "실패한 것", "decided": "정한 것", "remaining": "남은 일"}
@@ -25,10 +26,17 @@ def whole(r: sqlite3.Row) -> dict[str, Any]:
     return {**brief(r), **{k: r[k] for k in FIELDS}, "masked": r["masked"]}
 
 
-def _row(db: sqlite3.Connection, who: Actor, hid: int) -> sqlite3.Row:
-    r = db.execute(_ROW + "WHERE h.id=? AND h.gone=0 AND (? OR h.sensitive=0)", (hid, who.person)).fetchone()
+def _seen(who: Actor) -> str:
+    """이 사람이나 에이전트에게 보이는 인계만. 새 인계는 그 프로젝트의 구성원만 보고, 프로젝트를 적지 않은 새 인계는 올린 사람만 본다."""
+    return access.row(who, "h", "h.member") + ("" if who.person else " AND h.sensitive=0")
+
+
+def _row(db: sqlite3.Connection, who: Actor, hid: int, write: bool = False) -> sqlite3.Row:
+    r = db.execute(_ROW + f"WHERE h.id=? AND h.gone=0 AND {_seen(who)}", (hid,)).fetchone()
     if not r:
         raise Refused(f"H-{hid} 가 없습니다.")
+    if write:
+        access.need(db, who, r["space"])
     return r  # type: ignore[no-any-return]
 
 
@@ -40,20 +48,32 @@ def post(store: Store, who: Actor, summary: str, project: str = "", task: str = 
     for k, label in FIELDS.items():
         parts[k], n = text_field(f"{label}({k})", parts[k], 10_000)
         hits += n
-    cols = ["project", "summary", *FIELDS]
-    vals = [project, summary, *(parts[k] for k in FIELDS)]
     from . import tasks
     from .knowledge import ref
     with store.write() as db:
         tid = tasks.linkable(db, who, ref(task, "W")) if task.strip() else None
-        same = db.execute(f"SELECT id FROM handovers WHERE status='open' AND member=? AND task IS ? AND {' AND '.join(c + '=?' for c in cols)}", (who.member, tid, *vals)).fetchone()
+        space = access.named(db, who, project)["id"] if project else None
+        linked = db.execute("SELECT x.space, x.project FROM tasks t JOIN task_texts x ON x.id=t.text WHERE t.id=?", (tid,)).fetchone() if tid else None
+        if linked and linked["space"] and space != linked["space"]:
+            if space:
+                raise Refused(f"W-{tid} 는 다른 프로젝트({linked['project']})의 할 일입니다. 같은 프로젝트로 올리거나 task 를 비워 주세요.")
+            space = linked["space"]
+        if who.token and not space:
+            raise Refused("볼 프로젝트를 정해 둔 토큰입니다. project 를 적어 주세요.")
+        access.need(db, who, space, new=True)
+        if space:
+            project = db.execute("SELECT name FROM spaces WHERE id=?", (space,)).fetchone()["name"]
+        cols = ["project", "summary", *FIELDS]
+        vals = [project, summary, *(parts[k] for k in FIELDS)]
+        same = db.execute(f"SELECT id FROM handovers WHERE status='open' AND member=? AND task IS ? AND space IS ? AND {' AND '.join(c + '=?' for c in cols)}", (who.member, tid, space, *vals)).fetchone()
         if same:                                               # 연결이 끊겨 두 번 보낸 것. 두 건이 되면 두 사람이 같은 일을 가져간다
             return {"id": f"H-{same['id']}", "changed": False, "message": "같은 인계가 이미 올라가 있어 새로 올리지 않았습니다."}
-        hid = db.execute(f"INSERT INTO handovers({','.join(cols)},task,member,client,created,masked,status) VALUES({','.join('?' * len(cols))},?,?,?,?,?,'withdrawn')",
-                         (*vals, tid, who.member, who.client, stamp(), hits)).lastrowid
+        hid = db.execute(f"INSERT INTO handovers({','.join(cols)},space,task,member,client,created,masked,status) VALUES({','.join('?' * len(cols))},?,?,?,?,?,?,'withdrawn')",
+                         (*vals, space, tid, who.member, who.client, stamp(), hits)).lastrowid
         assert hid
         move(db, who, "post", "handover", hid, EMPTY, {"status": "open"})
-        return {"id": f"H-{hid}", "changed": True, "masked": hits, "message": "인계를 올렸습니다. 한 사람만 가져갈 수 있습니다." + (f" 가져간 사람이 W-{tid} 의 담당자가 됩니다." if tid else "")
+        return {"id": f"H-{hid}", "changed": True, "masked": hits, "message": ("인계를 올렸습니다. 이 프로젝트의 구성원만 보고, 한 사람만 가져갈 수 있습니다." if space else
+                                                                            "인계를 올렸습니다. 프로젝트를 적지 않아 이 사용자만 봅니다. 다른 사람이 이어받게 하려면 project 를 적어 다시 올리세요.") + (f" 가져간 사람이 W-{tid} 의 담당자가 됩니다." if tid else "")
                 + (f" 비밀값이나 개인정보로 보이는 {hits}곳을 가리고 저장했습니다." if hits else "")}
 
 
@@ -61,8 +81,9 @@ def listing(store: Store, who: Actor, status: str = "open", project: str = "", l
     if status not in ("open", "claimed", "all"):
         raise Refused("status 는 open, claimed, all 중 하나입니다.")
     with store.read() as db:
-        rows = db.execute(_ROW + "WHERE h.status<>'withdrawn' AND (? OR h.sensitive=0) AND (?='all' OR h.status=?) ORDER BY h.id DESC", (who.person, status, status)).fetchall()
-    rows = [r for r in rows if not project.strip() or name_key(r["project"]) == name_key(project)]
+        rows = db.execute(_ROW + f"WHERE h.status<>'withdrawn' AND {_seen(who)} AND (?='all' OR h.status=?) ORDER BY h.id DESC", (status, status)).fetchall()
+        at = access.find(db, who, project) if project.strip() else None
+    rows = [r for r in rows if not project.strip() or (r["space"] == at["id"] if at else r["space"] is None and name_key(r["project"]) == name_key(project))]
     limit, offset = max(1, min(limit, 50)), max(0, offset)
     out: dict[str, Any] = {"total": len(rows), "items": [brief(r) for r in rows[offset:offset + limit]]}
     if offset + limit < len(rows):
@@ -104,12 +125,12 @@ def _linked(db: sqlite3.Connection, who: Actor, r: sqlite3.Row) -> dict[str, Any
     return {**whole(r), **({"task": f"W-{tid}"} if tid else {})}
 
 
-def alerts(store: Store) -> dict[int, list[dict[str, Any]]]:
+def alerts(store: Store, who: Actor) -> dict[int, list[dict[str, Any]]]:
     """보이는 인계 가운데 민감한 글의 이름이 든 것. 사람이 보고 숨길지 정한다."""
     from .knowledge import mentions
     with store.read() as db:
-        rows = db.execute("SELECT * FROM handovers WHERE status<>'withdrawn' AND sensitive=0").fetchall()
-        got = {r["id"]: mentions(db, " ".join([r["project"], r["summary"], *(r[k] for k in FIELDS)])) for r in rows}
+        rows = db.execute(f"SELECT * FROM handovers h WHERE status<>'withdrawn' AND sensitive=0 AND {_seen(who)}").fetchall()
+        got = {r["id"]: mentions(db, who, " ".join([r["project"], r["summary"], *(r[k] for k in FIELDS)])) for r in rows}
     return {k: v for k, v in got.items() if v}
 
 
@@ -118,7 +139,7 @@ def claim(store: Store, who: Actor, hid: int) -> dict[str, Any]:
     assert who.member
     from .tasks import take
     with store.write() as db:
-        r = _row(db, who, hid)
+        r = _row(db, who, hid, write=True)
         if r["status"] == "withdrawn":
             raise Refused(f"H-{hid} 는 올린 것을 거둔 인계라 가져갈 수 없습니다.")
         if r["status"] == "claimed" and r["claimed_by"] != who.member:

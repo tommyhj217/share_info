@@ -19,6 +19,7 @@ def calls(server):
     return [dict(r) for r in db.execute("SELECT * FROM ai_calls ORDER BY id")]
 
 
+@pytest.mark.together
 def test_every_call_is_counted_and_words_are_not_kept(team, fake):
     server, a, b = team
     pa, pb = Pc(a), Pc(b)

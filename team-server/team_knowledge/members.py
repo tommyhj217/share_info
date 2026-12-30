@@ -166,7 +166,9 @@ def logout(store: Store, cookie: str) -> None:
 
 
 # ---- MCP 토큰
-def issue(store: Store, member: int, label: str, days: int, scope: str = "write") -> str:
+def issue(store: Store, member: int, label: str, days: int, scope: str = "write", projects: list[int] | None = None) -> str:
+    """projects 를 주면 그 프로젝트만 보는 토큰이 된다. 토큰은 주인이 볼 수 있는 것보다 더 보지 못한다."""
+    from .access import seen
     if scope not in SCOPES:
         raise Refused("권한은 읽고 올리기나 읽기만 가운데 고릅니다.")
     if days not in (30, 90, 365):
@@ -176,8 +178,12 @@ def issue(store: Store, member: int, label: str, days: int, scope: str = "write"
     with store.write() as db:
         if db.execute("SELECT count(*) FROM tokens WHERE member=? AND revoked IS NULL AND expires>?", (member, stamp())).fetchone()[0] >= 10:
             raise Refused("쓰고 있는 토큰이 10개입니다. 안 쓰는 토큰을 먼저 끊으세요.")
-        tid = db.execute("INSERT INTO tokens(member,label,hash,created,expires,scope) VALUES(?,?,?,?,?,?)", (member, label, _sha(s), stamp(), later(days=days), scope)).lastrowid
+        tid = db.execute("INSERT INTO tokens(member,label,hash,created,expires,scope,limited) VALUES(?,?,?,?,?,?,?)", (member, label, _sha(s), stamp(), later(days=days), scope, int(projects is not None))).lastrowid
         assert tid
+        for p in dict.fromkeys(projects or ()):
+            if not seen(db, Actor(member, "web"), p):
+                raise Refused("그런 프로젝트가 없습니다.")
+            db.execute("INSERT INTO token_spaces VALUES(?,?)", (tid, p))
         log(db, Actor(member, "web"), "token_issue", "token", tid, note=f"{label} ({SCOPES[scope]})")
     return s
 
@@ -192,7 +198,8 @@ def revoke(store: Store, member: int, tid: int) -> None:
 
 def tokens(store: Store, member: int) -> list[dict[str, Any]]:
     with store.read() as db:
-        return [{**dict(r), "live": r["revoked"] is None and r["expires"] > stamp()} for r in db.execute("SELECT * FROM tokens WHERE member=? ORDER BY id DESC", (member,))]
+        return [{**dict(r), "live": r["revoked"] is None and r["expires"] > stamp(), "projects": [
+            x["name"] for x in db.execute("SELECT s.name FROM token_spaces t JOIN spaces s ON s.id=t.space JOIN reach z ON z.space=s.id AND z.member=? WHERE t.token=? ORDER BY s.name", (member, r["id"]))]} for r in db.execute("SELECT * FROM tokens WHERE member=? ORDER BY id DESC", (member,))]
 
 
 def verify(store: Store, token: str) -> Actor | None:
@@ -200,11 +207,11 @@ def verify(store: Store, token: str) -> Actor | None:
     if not token.startswith(PREFIX):
         return None
     with store.read() as db:
-        r = db.execute("SELECT t.id, t.label, t.member, t.scope, t.last_used FROM tokens t JOIN members m ON m.id=t.member WHERE t.hash=? AND t.revoked IS NULL AND t.expires>? AND m.active=1",
+        r = db.execute("SELECT t.id, t.label, t.member, t.scope, t.limited, t.last_used FROM tokens t JOIN members m ON m.id=t.member WHERE t.hash=? AND t.revoked IS NULL AND t.expires>? AND m.active=1",
                        (_sha(token), stamp())).fetchone()
     if not r:
         return None
     if not r["last_used"] or r["last_used"] < later(minutes=-10):
         with store.write() as db:
             db.execute("UPDATE tokens SET last_used=? WHERE id=?", (stamp(), r["id"]))
-    return Actor(r["member"], "mcp", r["label"], r["scope"] != "write")
+    return Actor(r["member"], "mcp", r["label"], r["scope"] != "write", r["id"] if r["limited"] else 0)

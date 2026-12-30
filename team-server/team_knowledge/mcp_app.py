@@ -1,7 +1,7 @@
 """/mcp : 에이전트가 쓰는 도구 15개 (MCP Streamable HTTP, 상태 없음).
 
 - 토큰의 주인이 곧 부른 사람이다. 도구 인자로 다른 사람인 척할 수 없다.
-- 승인 · 거절 · 되돌리기 · 민감 표시 · 문서 가져오기는 도구로 없다. 사람이 웹 화면에서만 한다.
+- 승인 · 거절 · 되돌리기 · 민감 표시 · 문서 가져오기 · 구성원과 권한 바꾸기는 도구로 없다. 사람이 웹 화면에서만 한다.
 - 읽기 전용 토큰에는 읽는 도구만 보이고, 다른 도구를 불러도 거절한다.
 - 돌려주는 글은 모두 '참고 자료' 봉투에 넣는다. 글은 JSON 문자열이라 봉투 밖으로 나올 수 없다.
 """
@@ -94,7 +94,7 @@ class Append(_Edit):
 
 class Post(_Args):
     summary: str = Field(description="목록에 나갈 한 줄 요약 (160자까지)")
-    project: str = Field("", description="프로젝트 이름")
+    project: str = Field("", description="프로젝트 이름이나 P-번호. 그 구성원만 봄. 비우면 이 사용자만 봄")
     goal: str = Field(description="목표")
     done: str = Field(description="한 일. 확인한 것과 못 한 것을 나눠서")
     failed: str = Field(description="해 봤는데 안 된 것과 이유. 없으면 '없음'")
@@ -144,7 +144,7 @@ class TaskOne(_Args):
 class TaskPropose(_Args):
     title: str = Field(description=f"무엇을 하는 일인지 한 줄 ({tasks.TITLE}자까지)")
     body: str = Field("", description="왜 하는지와, 무엇이 되면 끝인지")
-    project: str = Field("", description="프로젝트 이름")
+    project: str = Field("", description="프로젝트 이름이나 P-번호. 그 구성원만 봄. 비우면 팀 모두가 봄")
     priority: Literal[1, 2, 3] = Field(2, description="1=먼저, 2=보통, 3=나중")
     due: str = Field("", description="권하는 마감일 (2026-12-31 꼴). 사용자가 말한 날이 없으면 비움")
     owner: str = Field("", description="권하는 담당자의 이름. 사용자가 말하지 않았으면 비움")
@@ -228,7 +228,7 @@ class _Verifier:
 
     async def verify_token(self, token: str) -> AccessToken | None:
         who = await anyio.to_thread.run_sync(members.verify, self.store, token)
-        return AccessToken(token="-", client_id=who.client, scopes=["read"] if who.read_only else ["read", "write"], subject=str(who.member)) if who else None
+        return AccessToken(token="-", client_id=who.client, scopes=["read"] if who.read_only else ["read", "write"], subject=f"{who.member}:{who.token}") if who else None
 
 
 def build(store: Store, hosts: list[str], origins: list[str]) -> tuple[ASGIApp, StreamableHTTPSessionManager]:
@@ -240,7 +240,8 @@ def build(store: Store, hosts: list[str], origins: list[str]) -> tuple[ASGIApp, 
         user = getattr(ctx.request, "scope", {}).get("user")
         if not isinstance(user, AuthenticatedUser) or not user.access_token.subject:
             raise PermissionError("no member")
-        return Actor(int(user.access_token.subject), "mcp", user.access_token.client_id, "write" not in user.access_token.scopes)
+        member, token = map(int, user.access_token.subject.split(":"))
+        return Actor(member, "mcp", user.access_token.client_id, "write" not in user.access_token.scopes, token)
 
     async def list_tools(ctx: ServerRequestContext[Any], _p: types.PaginatedRequestParams | None) -> types.ListToolsResult:
         return listed[caller(ctx).read_only]

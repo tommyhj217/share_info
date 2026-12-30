@@ -12,6 +12,8 @@ import pytest
 from conftest import PW, ROOT, Person, Server
 from fake_azure import auto, decision
 
+pytestmark = pytest.mark.together
+
 KEY = "a" * 64
 CANARY = "FAKE원본표시글자"
 

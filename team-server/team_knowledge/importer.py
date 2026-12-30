@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import Any
 
-from . import knowledge
+from . import access, knowledge
 from .mask import tidy
 from .store import Actor, Refused, Store, can_undo, log, name_key, stamp, text_field, undo_in
 
@@ -181,7 +181,8 @@ def preview(store: Store, who: Actor, scope: str, name: str, files: Iterable[tup
     items = [replace(i, action="refuse", why="이번에 고른 파일 가운데 제목이 같은 것이 또 있음. 한 주제에 글 하나라서, 제목을 다르게 하거나 하나로 합쳐 주세요")
              if i.action == "new" and seen[name_key(i.topic)] > 1 else i for i in items]
     with store.read() as db:
-        space = knowledge.space_id(db, scope, name, make=False)
+        space = knowledge.space_id(db, who, scope, name, make=False)
+        access.need(db, who, space, new=True)
         items = [_place(db, space, i) if i.action == "new" else i for i in items]
     plan = Plan(who.member, scope, name, sorted(items, key=lambda i: (list(("change", "new", "refuse", "skip")).index(i.action), i.path)), sorted(ignored.items()))
     key = secrets.token_urlsafe(16)
@@ -203,14 +204,15 @@ def apply(store: Store, who: Actor, key: str, picked: set[int]) -> int:
         raise Refused("올릴 글을 하나 이상 골라 주세요.")
     me = replace(who, client=CLIENT)
     with store.write() as db:
-        space = knowledge.space_id(db, plan.scope, plan.name, make=True)
+        space = knowledge.space_id(db, who, plan.scope, plan.name, make=True)
         assert space
+        access.need(db, who, space, new=True)
         for i in todo:
             now = _place(db, space, i)
             if (now.action, now.head) != (i.action, i.head):
                 raise Refused(f"미리 본 뒤에 '{i.topic}' 주제가 바뀌어 아무것도 올리지 않았습니다. 파일을 다시 골라 미리보기를 새로 해 주세요.")
         where = db.execute("SELECT * FROM spaces WHERE id=?", (space,)).fetchone()
-        batch = db.execute("INSERT INTO imports(member,created,place) VALUES(?,?,?)", (who.member, stamp(), knowledge.place(where["kind"], where["name"]))).lastrowid
+        batch = db.execute("INSERT INTO imports(member,created,place,space) VALUES(?,?,?,?)", (who.member, stamp(), knowledge.place(where["kind"], where["name"]), space)).lastrowid
         assert batch
         for i in todo:
             e = knowledge.find(db, space, i.topic) or knowledge.create(db, space, i.topic)
@@ -222,11 +224,11 @@ def apply(store: Store, who: Actor, key: str, picked: set[int]) -> int:
     return batch
 
 
-def past(store: Store) -> list[dict[str, Any]]:
+def past(store: Store, who: Actor) -> list[dict[str, Any]]:
     with store.read() as db:
         return [dict(r) for r in db.execute(
             "SELECT i.*, m.name AS who, count(r.entry) AS total, coalesce(sum(r.n=e.proposed),0) AS waiting, coalesce(sum(r.n=e.confirmed),0) AS confirmed FROM imports i "
-            "JOIN members m ON m.id=i.member LEFT JOIN revisions r ON r.import=i.id LEFT JOIN entries e ON e.id=r.entry GROUP BY i.id ORDER BY i.id DESC LIMIT 50")]
+            f"JOIN members m ON m.id=i.member LEFT JOIN revisions r ON r.import=i.id LEFT JOIN entries e ON e.id=r.entry WHERE {access.row(who, 'i', 'i.member')} GROUP BY i.id ORDER BY i.id DESC LIMIT 50")]
 
 
 def _changes(db: sqlite3.Connection, batch: int) -> list[sqlite3.Row]:
@@ -234,9 +236,9 @@ def _changes(db: sqlite3.Connection, batch: int) -> list[sqlite3.Row]:
                       "WHERE c.kind='entry' AND c.action='propose' AND r.import=? ORDER BY c.seq DESC", (batch,)).fetchall()
 
 
-def one(store: Store, batch: int) -> dict[str, Any]:
+def one(store: Store, who: Actor, batch: int) -> dict[str, Any]:
     with store.read() as db:
-        r = db.execute("SELECT i.*, m.name AS who FROM imports i JOIN members m ON m.id=i.member WHERE i.id=?", (batch,)).fetchone()
+        r = db.execute("SELECT i.*, m.name AS who FROM imports i JOIN members m ON m.id=i.member WHERE i.id=? AND " + access.row(who, "i", "i.member"), (batch,)).fetchone()
         if not r:
             raise Refused("그런 가져오기가 없습니다.")
         rows = [dict(x) for x in db.execute("SELECT e.id, e.topic, e.confirmed, e.proposed, r.n, r.source, r.summary FROM revisions r JOIN entries e ON e.id=r.entry WHERE r.import=? ORDER BY e.id", (batch,))]
@@ -248,6 +250,10 @@ def undo(store: Store, who: Actor, batch: int) -> tuple[int, int]:
     if not who.person:
         raise Refused("되돌리기는 사람이 웹 화면에서만 할 수 있습니다.")
     with store.write() as db:
+        i = db.execute("SELECT space FROM imports i WHERE i.id=? AND " + access.row(who, "i", "i.member"), (batch,)).fetchone()
+        if not i:
+            raise Refused("그런 가져오기가 없습니다.")
+        access.need(db, who, i["space"])
         rows = _changes(db, batch)
         ready = [c for c in rows if can_undo(db, c)]
         if not ready:

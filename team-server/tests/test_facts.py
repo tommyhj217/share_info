@@ -7,6 +7,8 @@ from test_decisions import Pc, nowhere
 
 from team_knowledge.summarize import Check, Known, Line
 
+pytestmark = pytest.mark.together
+
 MON, TUE = "이 표는 매주 월요일에 새로 나와", "이 표는 매주 화요일에 새로 나와"
 
 

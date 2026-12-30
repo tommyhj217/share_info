@@ -5,6 +5,8 @@ import pytest
 from fake_azure import auto, decision
 from test_decisions import Pc, ids, nowhere
 
+pytestmark = pytest.mark.together
+
 J, WHY = "저장은 json으로 하자", "사람이 열어 보기 쉬워서"
 
 

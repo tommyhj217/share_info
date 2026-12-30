@@ -1,4 +1,4 @@
-"""서버 관리 명령: python -m team_knowledge serve | add | invite | disable | enable | people | backup | usage | scrub | samples"""
+"""서버 관리 명령: python -m team_knowledge serve | add | invite | disable | enable | people | manage | backup | usage | scrub | samples"""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import members, usage
+from . import access, knowledge, members, usage
 from .backup import AUTO, KST, Daily, copy, ours
 from .store import Refused, Store, log, name_key
 
@@ -81,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     for c, h in (("add", "사람을 넣고 초대 링크 만들기"), ("invite", "초대 링크 다시 만들기 (비밀번호를 잊었을 때)"), ("disable", "그 사람의 토큰과 로그인을 바로 막기"), ("enable", "다시 켜기")):
         sub.add_parser(c, help=h).add_argument("name")
     sub.add_parser("people", help="사람 목록")
+    m = sub.add_parser("manage", help="프로젝트를 관리할 사람 정하기 (관리하던 사람이 없을 때)")
+    m.add_argument("name")
+    m.add_argument("project", help="P-번호. 비우면 관리하는 사람이 없는 프로젝트를 보여 줌", nargs="?", default="")
     sub.add_parser("backup", help="백업 파일 만들기").add_argument("file", type=Path)
     sub.add_parser("backups", help="자동 백업 목록과 마지막으로 만든 때")
     sub.add_parser("usage", help="날마다 쓴 AI 토큰과 하루 한도")
@@ -139,6 +142,13 @@ def main(argv: list[str] | None = None) -> int:
         elif a.cmd == "people":
             for m in members.people(store):
                 print(f"{m['name']}\t{'켜짐' if m['active'] else '꺼짐'}\t{'비밀번호 있음' if m['joined'] else '초대 중'}\t토큰 {m['tokens']}개")
+        elif a.cmd == "manage":
+            if not a.project:
+                with store.read() as db:
+                    lost = [f"P-{r['id']}\t{r['name']}" for r in db.execute("SELECT s.id, s.name FROM spaces s WHERE s.kind='project' AND NOT EXISTS(SELECT 1 FROM access x JOIN members m ON m.id=x.member WHERE x.space=s.id AND x.role='manage' AND m.active=1) ORDER BY s.id")]
+                print("\n".join(["관리하는 사람이 없는 프로젝트:", *lost, f"정하려면: manage {a.name} P-번호"]) if lost else "관리하는 사람이 없는 프로젝트는 없습니다.")
+            else:
+                print(access.appoint(store, a.name, knowledge.ref(a.project, "P")))
         elif a.cmd == "backup":
             backup(store, a.file)
             print(f"백업했습니다: {a.file}")

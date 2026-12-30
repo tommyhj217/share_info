@@ -70,6 +70,7 @@ def test_people_see_a_failing_backup(server, two):
     assert "아직 없습니다" in server.cmd("backups", ok=False)
 
 
+@pytest.mark.together
 def test_restore_from_an_automatic_backup(server, two):
     a, b = two
     a.know("FAKE 글", ok=True)
@@ -124,7 +125,7 @@ def everything(path, tables):
     return {t: db.execute(f"SELECT {','.join(cols)} FROM {t} ORDER BY 1,2").fetchall() for t, cols in tables.items()}
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 def test_upgrade_keeps_every_row_and_backs_up_first(server, tmp_path, version):
     server.stop()
     import shutil
@@ -154,7 +155,7 @@ def test_upgrade_keeps_every_row_and_backs_up_first(server, tmp_path, version):
     assert a.post("/k/1/decide", do="hide").status_code == 303 and "가 없습니다" in a.refused("knowledge_read", id="K-1")
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 def test_upgraded_and_new_files_have_the_same_shape(tmp_path, version):
     old_file(tmp_path / "old", version)
     shape = lambda s: sorted((r[0], r[1]) for r in s.open().execute("SELECT name, replace(replace(sql,char(10),''),'  ','') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))

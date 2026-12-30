@@ -11,6 +11,8 @@ from test_server import together
 from team_knowledge import store as st, tasks
 from team_knowledge.backup import KST
 
+pytestmark = pytest.mark.together
+
 TODAY = datetime.now(KST).date()
 
 

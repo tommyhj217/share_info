@@ -118,7 +118,7 @@ def take(store: Store, who: Actor, p: SessionIn) -> dict[str, Any]:
     if again := decisions.had(store, who, p.session, p.after):
         return again
     with store.read() as db:
-        decisions.space_of(db, p.project)                          # 모르는 프로젝트면 모델을 부르기 전에 멈춘다
+        decisions.space_of(db, who, p.project, new=True)                          # 모르는 프로젝트면 모델을 부르기 전에 멈춘다
     if p.upto <= p.after or sum(len(x.text) for x in p.lines) > MOST_CHARS:
         raise Refused("보낸 범위가 맞지 않거나 너무 큽니다.")
     lines = [summarize.Line(x.who, clean(x.text)[0], _time(x.t or p.ended), x.k) for x in p.lines]      # PC 가 가렸어도 Azure 로 보내기 전에 한 번 더
