@@ -1,0 +1,93 @@
+name: new
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tool:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        working-directory: tool
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m ruff check .
+      - run: python -m pytest -q
+
+  # 진짜 Claude Code, Copilot CLI, pi 와 진짜 서버. 모델과 Azure 는 가짜
+  together:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SHARE_INFO_SERVER: "1"
+      SHARE_INFO_REAL: "1"
+    defaults:
+      run:
+        working-directory: tool
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358 @github/copilot@1.0.129 @earendil-works/pi-coding-agent@1.12.0
+      - run: python -m pip install -e ".[dev]" uv==0.11.32
+      - run: uv sync --frozen --no-dev
+        working-directory: server
+      - run: python -m pytest -v
+
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install uv==0.11.32
+      - run: uv sync --frozen
+      - run: uv run --frozen pytest -q -n 4
+      - name: requirements.txt 가 uv.lock 과 같은지
+        run: uv export -q --frozen --no-dev --no-emit-project -o requirements.txt && git diff --exit-code requirements.txt
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - name: README 의 순서대로 켜고, 저절로 만든 백업으로 되돌려 넣기
+        run: |
+          echo 'TK_BASE_URL=http://127.0.0.1:8080' > .env
+          T="docker compose exec -T server python -m history_server"
+          docker compose up -d --build --wait
+          $T add FAKE | grep -q /join/
+          docker compose exec -T server sh -c 'rm /data/backups/auto-*' && docker compose restart && docker compose up -d --wait
+          until $T backups | grep auto-; do sleep 1; done
+          $T add FAKE2
+          docker compose cp server:/data/backups/auto-$(TZ=Asia/Seoul date +%F).sqlite ./b.sqlite && docker compose stop
+          docker compose run --rm -T --entrypoint sh server -c 'set -e; umask 077; cat > /data/in; test -s /data/in; d=/data/old-$(date +%Y%m%d-%H%M%S); mkdir $d; mv /data/history.sqlite* $d; mv /data/in /data/history.sqlite' < b.sqlite
+          docker compose up -d --wait
+          $T people | tee people.txt
+          grep -q FAKE people.txt && ! grep -q FAKE2 people.txt

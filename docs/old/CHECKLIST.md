@@ -1,3 +1,5 @@
+> 옛 판(`src/`, `team-server/`)의 문서입니다. 2026-12-30 에 새 판(`tool/`, `server/`)으로 바꿨습니다. 새 판은 [README](../../README.md) 를 보세요.
+
 # 회사망에서 확인할 것
 
 여기서는 실제 Claude Code·Copilot CLI·pi 를 **가짜 모델**로 돌려 확인했습니다. 아래는 실제 환경에서 봐야 합니다.

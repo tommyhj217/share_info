@@ -20,6 +20,7 @@ from .store import Project, Refused, ago, home, now, unreadable
 _TAG = re.compile(r"\s*(?:<(ide_\w+)>.*?</\1>\s*)*(지식|결정)\s*:\s*(\S.*)", re.S)
 _WHY = re.compile(r"[\s,.;]*(?:(?:이유|까닭)\s*(?:[:=]\s*|[는은]\s*[:=]?\s+)|왜냐하면\s+)(\S.*)", re.S)
 _OFF = re.compile(r"\s*기록\s*(?:중지|하지\s*마)\s*[.!]?\s*$")
+_ASK = "프로젝트 위키에 남을 정리가 답에 없습니다. 파일을 더 고치지 말고"
 # 사용자가 무엇을 정하는 말. 정리해 달라고 한 번 부탁할지를 고르는 데만 쓴다
 _CHOSE = re.compile(r"하자|합시다|기로\s*(?:해|했|하)|쓰자|쓰지\s*말|말고|대신|정했|결정|채택|걸로\s*(?:해|하|가)|\b(?:let'?s|go with|instead|decided?|don'?t use)\b", re.I)
 
@@ -69,6 +70,8 @@ def _run(prj: Project, payload: Mapping[str, Any], env: Mapping[str, str], e: di
         prj.db.execute("UPDATE sessions SET ended=0, last=? WHERE id=?", (t, sid))
         text = "" if e["source"] in ("reload", "moved") else brief.start(prj, sid)
         return {**(_context(text, "SessionStart", e["tool"]) if text else {}), "shareInfo": _pi(prj)}
+    if kind == "prompt" and _ASK in e["text"] and prj.one("SELECT 1 FROM events WHERE session=? AND kind='nudge'", sid):
+        return {}                                                  # Copilot 은 우리가 끝내기 전에 한 부탁을 사용자가 보낸 글처럼 다시 알린다
     if kind == "prompt" and _OFF.match(e["text"]):
         prj.db.execute("UPDATE sessions SET private=1, last=max(last,?) WHERE id=?", (t, sid))
         if e["tool"] == "pi":
@@ -210,7 +213,7 @@ def _nudge(prj: Project, sid: str, t: str, tool: str) -> dict[str, Any]:
         return {}
     prj.log("nudge", {"files": len(files)}, session=sid, t=t)
     did = f"파일 {len(files)}개를 고쳤지만" if files else "커밋했지만" if made else "사용자와 정한 것이 있어 보이지만"
-    return {"decision": "block", "reason": f"{did} 프로젝트 위키에 남을 정리가 답에 없습니다. 파일을 더 고치지 말고, 아래 표지로 시작하는 줄로 이번 일의 요점을 짧게 적고 끝내세요. "
+    return {"decision": "block", "reason": f"{did} {_ASK}, 아래 표지로 시작하는 줄로 이번 일의 요점을 짧게 적고 끝내세요. "
             "다음에 이어받는 사람이 모르면 다시 헤맬 내용만, 한 줄에 하나씩 적으세요. 해당하는 것이 없는 표지는 빼고, 이유를 모르면 지어내지 마세요. 남길 것이 없으면 '남길 것 없음' 이라고만 적으세요.\n" + brief.LABELS}
 
 

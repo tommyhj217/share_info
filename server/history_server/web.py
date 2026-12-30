@@ -81,7 +81,8 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
             try:
                 return await run_in_threadpool(view, req, me, form)
             except Refused as e:
-                return await run_in_threadpool(lambda: show("message.html", me, 404 if str(e) in (people.NONE, history.NOTHING) else 409, text=str(e)))
+                said = str(e)
+                return await run_in_threadpool(lambda: show("message.html", me, 404 if said in (people.NONE, history.NOTHING) else 409, text=said))
         return run
 
     def num(req: Request) -> int:

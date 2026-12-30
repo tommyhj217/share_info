@@ -2,7 +2,7 @@
 
     SHARE_INFO_REAL=1 python -m pytest -q tests/test_pi_remote.py
 
-pi 는 실제 것, 모델과 ssh 와 pi-ssh-remote 는 가짜다 (fake_pi_ssh_remote.ts). 실제 확장으로 볼 것은 docs/CHECKLIST.md 의 SI-25~27 에 있다.
+pi 는 실제 것, 모델과 ssh 와 pi-ssh-remote 는 가짜다 (fake_pi_ssh_remote.ts). 실제 확장으로 볼 것은 docs/UNCONFIRMED.md 에 있다.
 """
 import contextlib
 import json

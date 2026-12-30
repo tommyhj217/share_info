@@ -1,4 +1,5 @@
 *
 !requirements.txt
 !history_server
+!certs/company-ca.pem
 **/__pycache__

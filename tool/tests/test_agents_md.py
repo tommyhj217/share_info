@@ -11,22 +11,24 @@ from test_real_tools import llm  # noqa: F401
 
 from share_info.store import Project
 
-ROOT = Path(__file__).parents[1]
+ROOT = Path(__file__).parents[2]
 GUIDE = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
 
 def test_one_guide_and_everything_it_points_to_exists():
-    assert not [f for f in ("CLAUDE.md", ".claude/CLAUDE.md", ".github/copilot-instructions.md", "team-server/CLAUDE.md", "team-server/AGENTS.md") if (ROOT / f).exists()]
+    assert not [f for f in ("CLAUDE.md", ".claude/CLAUDE.md", ".github/copilot-instructions.md", "server/CLAUDE.md", "server/AGENTS.md", "tool/AGENTS.md") if (ROOT / f).exists()]
     assert len(GUIDE.splitlines()) < 200
-    links = re.findall(r"\]\(([^)#]+)\)", GUIDE)
-    assert len(links) >= 6 and not [x for x in links if not (ROOT / x).exists()]
-    server = ROOT / "team-server"
-    for f in ("test_samples.py", "test_summarize.py", "test_changes.py", "test_facts.py"):
-        assert f in GUIDE and (server / "tests" / f).exists()
-    summarize, decisions = ((server / "team_knowledge" / f).read_text(encoding="utf-8") for f in ("summarize.py", "decisions.py"))
-    assert "\nPROMPT = " in summarize and "\nclass Check:" in summarize and "    def place(" in summarize and "\ndef collect(" in decisions
-    design = [(ROOT / f).read_text(encoding="utf-8") for f in ("docs/DESIGN.md", "team-server/docs/DESIGN.md")]
-    assert all(f"\n## {h}\n" in design[0] for h in ("코드 지도", "팀 서버로 보내기", "에이전트가 읽는 안내")) and "\n## 정한 것과 이유\n" in design[1]
+    for f in ("AGENTS.md", "README.md", "docs/PLAN.md", "docs/UNCONFIRMED.md", "tool/README.md", "tool/docs/DESIGN.md", "tool/docs/HOOKCHECK.md", "server/README.md", "server/docs/DESIGN.md"):
+        links = [x for x in re.findall(r"\]\(([^)#]+)\)", (ROOT / f).read_text(encoding="utf-8")) if not x.startswith("http")]
+        assert not [x for x in links if not ((ROOT / f).parent / x).exists()], f
+    code = {f: (ROOT / f).read_text(encoding="utf-8") for f in ("tool/src/share_info/brief.py", "tool/src/share_info/hook.py", "tool/src/share_info/auto.py", "server/history_server/wiki.py", "server/history_server/history.py")}
+    for name, text in zip(("\nHOW = ", "\ndef _nudge(", "\ndef extract(", "\nPROMPT = ", "\nSEE = "), code.values(), strict=True):
+        assert name in text, name
+    assert "\n## 에이전트가 읽는 안내\n" in (ROOT / "tool/docs/DESIGN.md").read_text(encoding="utf-8") and "\n## AtriMem 에서 가져온 것\n" in (ROOT / "server/docs/DESIGN.md").read_text(encoding="utf-8")
+
+
+def test_both_sides_mask_the_same():
+    assert (ROOT / "tool/src/share_info/mask.py").read_bytes() == (ROOT / "server/history_server/mask.py").read_bytes()
 
 
 def pi(tmp_path, prj, port, prompt):
@@ -38,11 +40,11 @@ def pi(tmp_path, prj, port, prompt):
 
 @pytest.mark.skipif(real.pytestmark.args[0], reason=real.pytestmark.kwargs["reason"])
 @pytest.mark.parametrize("tool", [real.claude, real.copilot, pi])
-@pytest.mark.parametrize("folder", [".", "team-server"])
+@pytest.mark.parametrize("folder", [".", "server"])
 def test_each_tool_reads_the_guide_once(tmp_path, llm, tool, folder):  # noqa: F811
     port, log = llm
     root = tmp_path / "repo"
-    (root / "team-server").mkdir(parents=True)
+    (root / "server").mkdir(parents=True)
     shutil.copy(ROOT / "AGENTS.md", root)
     git(root, "init", "-q", "-b", "main")
     prj = Project.register(root)
@@ -56,7 +58,7 @@ def test_each_tool_reads_the_guide_once(tmp_path, llm, tool, folder):  # noqa: F
 @pytest.mark.parametrize("tool", [real.claude, real.copilot])
 @pytest.mark.parametrize("extra,folder,times", [(".claude/rules/agents.md", ".", 1), (".claude/rules/agents.md", "sub", 1), ("CLAUDE.md", ".", None)])
 def test_a_rules_file_does_not_load_the_guide_twice(tmp_path, llm, tool, extra, folder, times):  # noqa: F811
-    """docs/DESIGN.md 의 표와 `share-info doctor` 가 권하는 방법. CLAUDE.md 로 부르면 Copilot 은 두 번 싣는다."""
+    """docs/DESIGN.md 의 '에이전트가 읽는 안내'. CLAUDE.md 로 부르면 Copilot 은 두 번 싣는다."""
     port, log = llm
     root = tmp_path / "repo"
     (root / extra).parent.mkdir(parents=True, exist_ok=True)

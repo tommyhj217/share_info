@@ -120,6 +120,7 @@ def test_asked_once_to_leave_the_points(prj, tmp_path, llm, which):
     f = (lambda i: call("Write", file_path=str(prj.root / f"f{i}.py"), content="x")) if which == "claude" else (lambda i: call("apply_patch", input=f"*** Begin Patch\n*** Add File: {prj.root}/f{i}.py\n+x = 1\n*** End Patch"))
     {"claude": claude, "copilot": copilot}[which](tmp_path, prj, port, "FAKE " + "".join(map(f, range(3))))
     assert len(kinds(prj, "nudge")) == 1 and "프로젝트 위키에 남을 정리가" in text(requests(log)[-1])
+    assert [p["text"][:4] for p in kinds(prj, "prompt")] == ["FAKE"], kinds(prj, "prompt")      # 부탁한 글을 사용자의 말로 적지 않는다
     assert {"FAKE 파일을 셋으로 나눈다", "FAKE 큰 자료로 보기"} <= {x["text"] for x in link.known(prj)}
 
 

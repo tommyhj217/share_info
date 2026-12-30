@@ -97,6 +97,14 @@ def test_asks_when_something_was_decided_only_in_words(prj):
 
 
 # ---- Copilot
+def test_our_own_request_is_not_taken_for_the_users_words(prj):
+    copilot(prj, "UserPromptSubmit", prompt="FAKE 표 말고 파일로 하자")
+    ask = copilot(prj, "Stop")["reason"]
+    assert copilot(prj, "UserPromptSubmit", prompt=ask) == {} and len(kinds(prj, "prompt")) == 1
+    copilot(prj, "UserPromptSubmit", "other", prompt=ask)      # 부탁한 적 없는 세션에서 사람이 붙여 넣은 것은 그대로
+    assert len(kinds(prj, "prompt")) == 2
+
+
 def test_copilot_answers_come_from_its_transcript(prj, tmp_path):
     f = tmp_path / "events.jsonl"
     copilot(prj, "UserPromptSubmit", prompt="FAKE", transcript_path=str(f))

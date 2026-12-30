@@ -1,0 +1,13 @@
+# 실제 환경에서 아직 확인하지 못한 것
+
+자동 시험은 실제 Claude Code, Copilot CLI, pi 를 **가짜 모델**과 가짜 Azure 로 돌립니다. 아래는 사람이 실제 환경에서 봐야 압니다.
+
+| 번호 | 볼 것 | 어떻게 | 안 되면 |
+|---|---|---|---|
+| 1 | VS Code 의 Copilot 에서 훅과 MCP 가 도는지 | [훅 확인하기](../tool/docs/HOOKCHECK.md) | MCP 만 되면 에이전트가 직접 적음. 둘 다 막히면 관리자에게 정책을 물음 |
+| 2 | 실제 모델이 답 끝에 표지를 잘 적는지, 쓸데없는 것을 적지 않는지 | 하루 써 보고 웹의 '요점 모두' 를 훑음 | `tool/src/share_info/brief.py` 의 안내를 고침 |
+| 3 | 사내 Azure 가 불리고 위키가 읽을 만한지 | 서버에서 `… history_server wiki` | 주소, 배포 이름, `AZURE_OPENAI_API_VERSION` 을 봄. 글이 나쁘면 `server/history_server/wiki.py` 의 `PROMPT` |
+| 4 | 사내 서버에서 Docker 로 켜지는지, PC 에서 닿는지 | [서버 README](../server/README.md) | 회사가 이미지나 패키지 내려받기를 막는지 봄 |
+| 5 | 윈도우에서 훅과 뒤에서 보내기가 도는지 | `share-info init` 뒤 한 번 일하고 `share-info status` | 나온 글을 알려 줌 |
+| 6 | 실제 pi-ssh-remote 확장과 실제 SSH 서버 | PC 의 pi 로 서버의 파일을 하나 고치고 서버에서 `share-info status` | `share-info pi --ssh …` 로 적어 줌 |
+| 7 | Copilot 의 기업 정책이 MCP 를 막는지 | Copilot 에서 `/mcp` 에 `share-info` 가 보이는지 | `share-info init --no-mcp` |
