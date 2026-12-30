@@ -262,3 +262,39 @@ def test_removed_person_cannot_change_what_went_to_the_team(two):
     b.do(f"/i/{iid_of}/do", "team")
     a.do(f"/p/{a.pid}/set", "remove", person=2)
     assert "FAKE 나의 팀 것" in b.page("/team") and b.post(f"/i/{iid_of}/do", do="edit", text="FAKE 바꿈").status_code == 404
+
+
+def test_who_did_what_and_when(two, server):
+    a, b = two
+    sid = a.send(thing(text="FAKE 가의 것"), thing(text="FAKE 가만 볼 것"))
+    iid, own = a.item("FAKE 가의 것"), a.item("FAKE 가만 볼 것")
+    a.do(f"/i/{iid}/do", "team")
+    a.do(f"/i/{iid}/do", "close")
+    a.do(f"/i/{iid}/do", "edit", text="FAKE 가가 고친 것", why="")
+    a.do(f"/i/{iid}/do", "ok")
+    a.do(f"/i/{iid}/do", "open")
+    b.send(thing(text="FAKE 나의 것"), n=2)
+    seen = re.search(r"<h2>누가 언제</h2>.*?</ul>", b.page(f"/i/{iid}"), re.S)[0]
+    assert re.findall(r"<li>(.*?) <span", seen) == ["Claude Code 가 적음", "고침", "맞음", "프로젝트에 공개함"] and seen.count("FAKE-가 ·") == 4       # 거둔 적이 있다는 것은 알리지 않는다
+    assert "FAKE 가의 것" not in b.page(f"/i/{iid}")              # 고치기 전의 말은 본인만
+    assert "누가 언제" not in a.page(f"/i/{own}")
+    b.page(f"/i/{own}", 404)
+    out = server.cmd("trail")
+    rows = [x.split("\t")[1:] for x in out.splitlines()]
+    assert ["FAKE-가", "고침", f"I-{iid}"] in rows and ["FAKE-나", "이력 받음", "S-2 +1"] in rows and ["서버 관리자", "사람 추가", "FAKE-나"] in rows and ["FAKE-가", "구성원 더함", f"P-{a.pid} FAKE-나"] in rows
+    assert "가의 것" not in out and "고친 것" not in out and sid == 1
+    server.cmd("trail", "--days", "0", ok=False)
+
+
+def test_choosing_whose_things_to_see(two, server):
+    a, b = two
+    a.do(f"/i/{(a.send(thing(text='FAKE 가의 것'), title='FAKE 가 세션'), a.item('FAKE 가의 것'))[1]}/do", "open")
+    b.send(thing(text="FAKE 나의 것"), n=2, title="FAKE 나 세션")
+    assert "남긴 사람" not in a.page(f"/p/{a.pid}?show=all")      # 볼 수 있는 것이 없는 사람은 고르는 자리에도 나오지 않는다
+    for tab in ("log", "all"):
+        path = f"/p/{b.pid}?show={tab}"
+        assert "who=1" in b.page(path) and all(w in b.page(path) for w in ("FAKE 가의 것", "FAKE 나의 것"))
+        assert "FAKE 가의 것" in b.page(path + "&who=1") and "FAKE 나의 것" not in b.page(path + "&who=1")
+        assert "FAKE 나의 것" in b.page(path + "&who=2") and "FAKE 가의 것" not in b.page(path + "&who=2")
+        assert "FAKE 나의 것" not in a.page(f"/p/{a.pid}?show={tab}&who=2")
+        b.page(path + "&who=x")

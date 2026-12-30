@@ -1,4 +1,4 @@
-"""서버 관리 명령: python -m history_server serve | add | invite | disable | enable | people | manage | backup | backups | scrub | wiki | usage"""
+"""서버 관리 명령: python -m history_server serve | add | invite | disable | enable | people | manage | backup | backups | scrub | wiki | usage | trail"""
 from __future__ import annotations
 
 import argparse
@@ -68,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("scrub", help="가리지 못하고 저장된 값을 자동 백업까지 모두 지우기 (값은 물어봄)")
     sub.add_parser("wiki", help="Azure 설정이 맞는지 지어낸 요점으로 한 번 불러 보기 (저장하지 않음)")
     sub.add_parser("usage", help="AI 토큰을 얼마나 썼는지")
+    tr = sub.add_parser("trail", help="누가 언제 무엇을 했는지 (번호만, 글은 없음)")
+    tr.add_argument("--days", type=int, default=30, help="며칠 전부터 (기본 30)")
     a = p.parse_args(argv)
     host, port = os.environ.get("TK_HOST", "127.0.0.1"), int(os.environ.get("TK_PORT", "8080"))
     base = os.environ.get("TK_BASE_URL", f"http://127.0.0.1:{port}").rstrip("/")
@@ -130,6 +132,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise Refused("자동 백업이 아직 없습니다. 서버가 켜져 있는지, 웹 화면에 실패 알림이 있는지 보세요.")
         elif a.cmd in ("wiki", "usage"):
             print(wiki.try_once(store) if a.cmd == "wiki" else usage.text(store))
+        elif a.cmd == "trail":
+            if not 1 <= a.days <= 3650:
+                raise Refused("--days 는 1부터 3650 사이의 수로 적어 주세요.")
+            for when, who, what, ref in people.trail(store, a.days):
+                print(f"{datetime.fromisoformat(when).astimezone(KST):%Y-%m-%d %H:%M}\t{who}\t{what}\t{ref}")
         elif a.cmd == "scrub":
             value = getpass.getpass("지울 값(화면에 보이지 않음): ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")
             n, files = scrub(store, value)

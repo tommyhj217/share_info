@@ -129,6 +129,20 @@ def invited(store: Store, secret: str) -> str | None:
         return r["name"] if r else None
 
 
+NAMED = ("사람 추가", "초대 링크", "사람 켬", "사람 끔", "구성원 더함", "구성원 뺌", "관리하는 사람 바꿈")
+
+
+def trail(store: Store, days: int) -> list[tuple[str, str, str, str]]:
+    """누가 언제 무엇을 했나 (시각, 사람, 한 일, 번호). 글은 적혀 있지 않다. 사람 번호는 이름으로 바꾼다."""
+    with store.read() as db:
+        names = {str(r["id"]): r["name"] for r in db.execute("SELECT id, name FROM people")}
+        out = []
+        for r in db.execute("SELECT * FROM changes WHERE at>=? ORDER BY id", (later(days=-days),)):
+            head, _, last = r["ref"].rpartition(" ")
+            out.append((r["at"], names.get(str(r["person"]), "서버 관리자"), r["what"], f"{head} {names.get(last, last)}".strip() if r["what"] in NAMED else r["ref"]))
+        return out
+
+
 def join(store: Store, secret: str, password: str) -> None:
     if len(password) < 10:
         raise Refused("비밀번호는 10자 이상으로 정해 주세요.")

@@ -177,3 +177,14 @@ def test_old_api_and_the_check_command(tmp_path, azure):
         s.env["AZURE_OPENAI_ENDPOINT"] = bad
         assert "부르지 않습니다" in s.cmd("wiki", ok=False)
     assert len(azure.seen) == 2 and points(azure.seen[0]["messages"][1]["content"])
+
+
+def test_every_line_says_who_left_it(both, azure):
+    a, b = both
+    a.do(f"/i/{(a.send(thing(text='FAKE 가의 방식')), a.item('FAKE 가의 방식'))[1]}/do", "open")
+    b.send(thing(text="FAKE 나의 방식"), n=2)
+    t = written(b, "FAKE 가의 방식.", "FAKE 나의 방식.")
+    for who in ("가", "나"):
+        line = next(x for x in t.split("<li>") if x.startswith(f"FAKE {who}의 방식."))
+        assert f">FAKE-{who}</span>" in line
+    assert "FAKE-" not in json.dumps(azure.seen, ensure_ascii=False)    # 이름은 화면에서 붙이고 Azure 로는 보내지 않는다

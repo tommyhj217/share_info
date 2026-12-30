@@ -163,13 +163,13 @@ def _once(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def feed(db: sqlite3.Connection, me: Me, project: int, most: int = 40, before: str = "") -> list[dict[str, Any]]:
+def feed(db: sqlite3.Connection, me: Me, project: int, most: int = 40, before: str = "", who: int = 0) -> list[dict[str, Any]]:
     """세션마다 거기서 나온 것. 항목만 공개된 것은 세션 없이 그 항목만 나온다."""
-    rows = [_session(r, me) for r in db.execute(f"{SESSIONS} AND x.project=:p AND (:b='' OR x.ended<:b) ORDER BY x.ended DESC LIMIT :n", {"me": me.id, "p": project, "b": before, "n": most})]
+    rows = [_session(r, me) for r in db.execute(f"{SESSIONS} AND x.project=:p AND (:w=0 OR x.person=:w) AND (:b='' OR x.ended<:b) ORDER BY x.ended DESC LIMIT :n", {"me": me.id, "p": project, "w": who, "b": before, "n": most})]
     by = {s["id"]: s for s in rows}
     low = rows[-1]["ended"] if len(rows) == most else ""
     loose: dict[int, dict[str, Any]] = {}
-    for r in db.execute(f"{ITEMS} AND x.project=:p ORDER BY x.at, x.id", {"me": me.id, "p": project}):
+    for r in db.execute(f"{ITEMS} AND x.project=:p AND (:w=0 OR x.person=:w) ORDER BY x.at, x.id", {"me": me.id, "p": project, "w": who}):
         x = _item(r, me)
         if x["session"] in by:
             by[x["session"]]["items"].append(x)
@@ -180,11 +180,16 @@ def feed(db: sqlite3.Connection, me: Me, project: int, most: int = 40, before: s
     return sorted([*rows, *loose.values()], key=lambda s: s["ended"], reverse=True)
 
 
-def items(db: sqlite3.Connection, me: Me, project: int, kinds: tuple[str, ...], live: bool = False, most: int = 300) -> list[dict[str, Any]]:
+def items(db: sqlite3.Connection, me: Me, project: int, kinds: tuple[str, ...], live: bool = False, most: int = 300, who: int = 0) -> list[dict[str, Any]]:
     """지식이나 남은 일 목록. live 면 지금 쓰는 것만 (틀림, 끝남, 바뀐 것은 빼고)."""
     more = " AND x.state NOT IN ('no','end') AND x.replaced IS NULL" if live else ""
-    rows = db.execute(f"{ITEMS} AND x.project=:p AND x.kind IN ({','.join(repr(k) for k in kinds)}){more} ORDER BY x.at DESC, x.id DESC", {"me": me.id, "p": project})
+    rows = db.execute(f"{ITEMS} AND x.project=:p AND (:w=0 OR x.person=:w) AND x.kind IN ({','.join(repr(k) for k in kinds)}){more} ORDER BY x.at DESC, x.id DESC", {"me": me.id, "p": project, "w": who})
     return _once(_item(r, me) for r in rows)[:most]
+
+
+def writers(db: sqlite3.Connection, me: Me, project: int) -> list[dict[str, Any]]:
+    """내가 볼 수 있는 것을 남긴 사람들. 볼 것이 없는 사람은 나오지 않는다. 나간 사람도 남긴 것이 보이면 나온다."""
+    return [dict(r) for r in db.execute(f"SELECT id, name FROM people WHERE id IN (SELECT x.person FROM sessions x WHERE {SEE} AND x.project=:p UNION SELECT x.person FROM items x WHERE {SEE} AND x.project=:p) ORDER BY name", {"me": me.id, "p": project})]
 
 
 def left(db: sqlite3.Connection, me: Me, project: int) -> list[dict[str, Any]]:
@@ -214,8 +219,17 @@ def item(db: sqlite3.Connection, me: Me, iid: int) -> dict[str, Any]:
     x = _item(r, me)
     x["past"] = [dict(p) for p in db.execute("SELECT text, why, at FROM past WHERE item=? ORDER BY id DESC", (iid,))] if x["mine"] else []      # 고치기 전의 말은 공개한 적이 없을 수 있다
     x["before"] = [_item(p, me) for p in db.execute(f"{ITEMS} AND x.replaced=:id ORDER BY x.at DESC", {"me": me.id, "id": iid})]
+    x["trace"] = _trace(db, x)
     x["after"] = next((_item(p, me) for p in db.execute(f"{ITEMS} AND x.id=:id", {"me": me.id, "id": x["replaced"] or 0})), None)
     return x
+
+
+def _trace(db: sqlite3.Connection, x: dict[str, Any]) -> list[dict[str, Any]]:
+    """누가 언제 적고, 고치고, 맞음·틀림으로 했나. 공개는 지금 것만 적는다. 거둔 적이 있다는 것은 남에게 알리지 않는다."""
+    did = [dict(r) for r in db.execute("SELECT c.at, c.what, w.name AS by FROM changes c JOIN people w ON w.id=c.person WHERE c.ref=? AND c.what IN ('고침','맞음','틀림','끝남','확인 전으로') ORDER BY c.id", (f"I-{x['id']}",))]
+    if x["shared"]:
+        did.append({"at": x["shared"], "what": "팀 전체에 공개함" if x["wide"] else "프로젝트에 공개함", "by": x["by"]})
+    return [{"at": x["at"], "what": f"{x['ai']} 가 적음", "by": x["by"]}, *sorted(did, key=lambda c: c["at"])]
 
 
 def overview(db: sqlite3.Connection, me: Me) -> list[dict[str, Any]]:

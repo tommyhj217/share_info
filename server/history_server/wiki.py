@@ -156,7 +156,7 @@ def usable(db: sqlite3.Connection, me: Me, r: sqlite3.Row | None) -> dict[str, l
                     continue
                 if any(y["replaced"] and f"I-{y['replaced']}" not in x["refs"] for y in src):
                     continue                                   # 그 뒤에 다시 정했다
-                lines.append({"text": x["text"], "sure": any(y["said"] or y["state"] == "ok" for y in src), "refs": [{"ref": k, "id": now[k]["id"], "tip": f"{now[k]['by']} · {now[k]['ai']} · {now[k]['at'][:10]}: {now[k]['text']}"} for k in x["refs"]]})
+                lines.append({"text": x["text"], "sure": any(y["said"] or y["state"] == "ok" for y in src), "by": list(dict.fromkeys(y["by"] for y in src)), "refs": [{"ref": k, "id": now[k]["id"], "tip": f"{now[k]['by']} · {now[k]['ai']} · {now[k]['at'][:10]}: {now[k]['text']}"} for k in x["refs"]]})
             if lines:
                 keep.append({"title": s["title"], "lines": lines})
         out[page] = keep

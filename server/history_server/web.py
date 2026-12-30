@@ -139,13 +139,14 @@ def routes(store: Store, base_url: str, daily: Daily) -> list[Route]:
 
     def project(req: Request, me: Me, form: Form) -> Response:
         pid, tab, before = num(req), req.query_params.get("show", ""), req.query_params.get("before", "")
+        one = int(w) if (w := req.query_params.get("who", "")).isdigit() and len(w) < 10 else 0
         with store.read() as db:
             p = dict(people.inside(db, me, pid))
-            days = history.feed(db, me, pid, 41 if tab else 5, before if tab else "") if tab in ("", "log") else []
+            days = history.feed(db, me, pid, 41 if tab else 5, before if tab else "", one if tab else 0) if tab in ("", "log") else []
             more = days[39]["ended"] if len(days) > 40 else ""
-            rows = history.items(db, me, pid, tuple(k for k in history.KINDS if k != "done")) if tab == "all" else []
-            who, w = people.members(db, pid), wiki.view(db, me, pid) if not tab else None
-        return show("project.html", me, at=f"/p/{pid}", p=p, tab=tab, days=days[:40], more=more, rows=rows, who=who, w=w)
+            rows = history.items(db, me, pid, tuple(k for k in history.KINDS if k != "done"), who=one) if tab == "all" else []
+            who, by, page = people.members(db, pid), history.writers(db, me, pid) if tab else [], wiki.view(db, me, pid) if not tab else None
+        return show("project.html", me, at=f"/p/{pid}", p=p, tab=tab, days=days[:40], more=more, rows=rows, who=who, w=page, by=by, one=one)
 
     def team(req: Request, me: Me, form: Form) -> Response:
         with store.read() as db:
