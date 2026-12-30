@@ -127,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
             from .app import create
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
             logging.getLogger("mcp").setLevel(logging.ERROR)
-            for note in (azure.problem(), api.alone_only(store, base), "" if usage.limit() else "AI 하루 한도가 꺼져 있습니다 (TK_AI_DAILY_TOKENS=0)."):
+            for note in (azure.problem() if usage.summaries() else "대화 요약은 꺼져 있습니다 (TK_AI_SUMMARY). 에이전트가 MCP 로 적은 것만 모입니다.", api.alone_only(store, base), "" if usage.limit() or not usage.summaries() else "AI 하루 한도가 꺼져 있습니다 (TK_AI_DAILY_TOKENS=0)."):
                 if note:
                     logging.getLogger("team_knowledge").warning(note)
             # 주소에 초대 값과 찾은 낱말이 들어가므로 접속 기록은 남기지 않는다

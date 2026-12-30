@@ -62,7 +62,7 @@ def named(db: sqlite3.Connection, who: Actor, name: str) -> sqlite3.Row:
     k = name_key(name)
     near = [f"{r['name']} (P-{r['id']})" for r in db.execute(f"SELECT s.id, s.name FROM spaces s WHERE s.kind='project' AND {can(who, 's.id')} ORDER BY s.name", ())
             if len(k) > 1 and (k in name_key(r["name"]) or name_key(r["name"]) in k)][:3]
-    raise Refused("그런 프로젝트가 없습니다." + (f" 비슷한 이름: {', '.join(near)}." if near else "") + " 새 프로젝트면 사용자가 웹의 '프로젝트' 화면에서 먼저 만들어 주세요.")
+    raise Refused("그런 프로젝트가 없습니다." + (f" 비슷한 이름: {', '.join(near)}." if near else "") + " 이름은 project_list 로 봅니다. 새 프로젝트면 사용자에게 확인하고 project_open 을 create=true 로 부르거나, 사용자가 웹에서 만듭니다.")
 
 
 def need(db: sqlite3.Connection, who: Actor, space: int | None, new: bool = False) -> None:
@@ -160,6 +160,15 @@ def shut(store: Store, who: Actor, space: int) -> None:
         log(db, who, "project_shut", "project", space)
 
 
+def set_summary(store: Store, who: Actor, space: int, on: bool) -> None:
+    """이 프로젝트의 끝난 세션을 대화째 받아 AI 로 요약할지. 처음에는 꺼져 있고, 서버 설정에서도 켜야 돈다."""
+    _person(who)
+    with store.write() as db:
+        _managed(db, who, space)
+        db.execute("UPDATE spaces SET summary=? WHERE id=?", (int(on), space))
+        log(db, who, "summary_on" if on else "summary_off", "project", space)
+
+
 def rename(store: Store, who: Actor, space: int, name: str) -> None:
     _person(who)
     name = text_field("프로젝트 이름", name, 40, one_line=True)[0]
@@ -217,7 +226,7 @@ def page(store: Store, who: Actor, space: int) -> dict[str, Any]:
         people = [dict(r) for r in db.execute(
             "SELECT m.id, m.name, m.active, a.role, a.changed, b.name AS by, EXISTS(SELECT 1 FROM wrote w WHERE w.space=:s AND w.member=m.id) AS wrote "
             "FROM members m LEFT JOIN access a ON a.member=m.id AND a.space=:s LEFT JOIN members b ON b.id=a.by WHERE m.active=1 OR a.role<>'none' ORDER BY m.name", {"s": space})]
-        return {"id": space, "name": s["name"], "open": s["open"], "role": s["role"] if s["added"] else "", "manage": s["added"] and s["role"] == "manage",
+        return {"id": space, "name": s["name"], "open": s["open"], "summary": s["summary"], "role": s["role"] if s["added"] else "", "manage": s["added"] and s["role"] == "manage",
                 "inside": [p for p in people if p["role"] and p["role"] != NONE], "outside": [p for p in people if not p["role"] or p["role"] == NONE]}
 
 

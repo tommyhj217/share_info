@@ -14,7 +14,7 @@ _ROW = "SELECT h.*, m.name AS author, c.name AS taker FROM handovers h JOIN memb
 
 
 def brief(r: sqlite3.Row) -> dict[str, Any]:
-    out = {"id": f"H-{r['id']}", "project": r["project"], "summary": r["summary"], "status": STATUS[r["status"]], "by": r["author"], "posted": r["created"][:10]}
+    out = {"id": f"H-{r['id']}", "project": r["project"], "summary": r["summary"], "status": STATUS[r["status"]], "by": r["author"], "posted": r["created"][:10], "ai": " · ".join(x for x in (r["app"], r["client"]) if x), "at": r["created"], "check": "확인 전"}
     if r["taker"]:
         out["claimed_by"] = r["taker"]
     if r["sensitive"]:                                         # 사람에게만 나가는 줄. 에이전트에게는 이 인계가 아예 없다
@@ -68,8 +68,8 @@ def post(store: Store, who: Actor, summary: str, project: str = "", task: str = 
         same = db.execute(f"SELECT id FROM handovers WHERE status='open' AND member=? AND task IS ? AND space IS ? AND {' AND '.join(c + '=?' for c in cols)}", (who.member, tid, space, *vals)).fetchone()
         if same:                                               # 연결이 끊겨 두 번 보낸 것. 두 건이 되면 두 사람이 같은 일을 가져간다
             return {"id": f"H-{same['id']}", "changed": False, "message": "같은 인계가 이미 올라가 있어 새로 올리지 않았습니다."}
-        hid = db.execute(f"INSERT INTO handovers({','.join(cols)},space,task,member,client,created,masked,status) VALUES({','.join('?' * len(cols))},?,?,?,?,?,?,'withdrawn')",
-                         (*vals, space, tid, who.member, who.client, stamp(), hits)).lastrowid
+        hid = db.execute(f"INSERT INTO handovers({','.join(cols)},space,task,member,client,app,created,masked,status) VALUES({','.join('?' * len(cols))},?,?,?,?,?,?,?,'withdrawn')",
+                         (*vals, space, tid, who.member, who.client, who.app, stamp(), hits)).lastrowid
         assert hid
         move(db, who, "post", "handover", hid, EMPTY, {"status": "open"})
         return {"id": f"H-{hid}", "changed": True, "masked": hits, "message": ("인계를 올렸습니다. 이 프로젝트의 구성원만 보고, 한 사람만 가져갈 수 있습니다." if space else
@@ -113,7 +113,7 @@ def discard(store: Store, who: Actor, hid: int) -> None:
     with store.write() as db:
         if _row(db, who, hid)["member"] != who.member:
             raise Refused("인계는 올린 본인만 지울 수 있습니다.")
-        db.execute(f"UPDATE handovers SET project='', summary='', {', '.join(k + '=' + chr(39) * 2 for k in FIELDS)}, client='', masked=0, task=NULL, status='withdrawn', claimed_by=NULL, claimed_client=NULL, "
+        db.execute(f"UPDATE handovers SET project='', summary='', {', '.join(k + '=' + chr(39) * 2 for k in FIELDS)}, client='', app='', masked=0, task=NULL, status='withdrawn', claimed_by=NULL, claimed_client=NULL, "
                    "claimed_at=NULL, gone=1 WHERE id=?", (hid,))
         log(db, who, "discard", "handover", hid)
 

@@ -153,9 +153,9 @@ def test_two_machines_same_repo_and_same_name_different_repo(team):
     _, a, b = team
     go = lambda p, **k: httpx.post(p.server.url + "/api/project", json=k, headers={"Authorization": f"Bearer {p.token}"}).json()  # noqa: E731
     assert go(a, key=KEY, name="FAKE 과제")["same_name"] is False
-    assert go(b, key=KEY, name="내가 부르는 이름") == {"name": "FAKE 과제", "same_name": False}
+    assert go(b, key=KEY, name="내가 부르는 이름") == {"id": "P-1", "name": "FAKE 과제", "same_name": False, "summary": True}
     assert go(b, key="c" * 64, name="fake 과제")["same_name"] is True                         # 짐작하지 않는다
-    assert go(b, key="c" * 64, name="fake 과제", join=True) == {"name": "FAKE 과제", "same_name": False}
+    assert go(b, key="c" * 64, name="fake 과제", join=True) == {"id": "P-1", "name": "FAKE 과제", "same_name": False, "summary": True}
 
 
 # ---- 대화가 남지 않는가
@@ -252,6 +252,11 @@ def test_only_azure(monkeypatch, url, host, ok):
 
 def test_without_azure_everything_else_works(server, two):
     a, _ = two
+    server.stop()
+    server.env["TK_AI_SUMMARY"] = "1"                          # 켜 두었는데 Azure 설정이 없는 서버
+    server.start()
+    Pc(a)
+    a.post("/p/1/do", do="summary_on")
     assert "요약하지 않습니다" in a.web.get("/").text and Pc(a).send(SQLITE, status=503)["later"] and a.know("FAKE 글")["changed"]
     assert httpx.post(server.url + "/api/sessions", json={}).status_code == 401
 

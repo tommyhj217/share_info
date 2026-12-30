@@ -123,6 +123,7 @@ CREATE TRIGGER handovers_gone BEFORE UPDATE ON handovers WHEN OLD.gone=1 BEGIN S
 """, 11: """
 ALTER TABLE spaces ADD COLUMN open INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE spaces ADD COLUMN created TEXT NOT NULL DEFAULT '';
+ALTER TABLE spaces ADD COLUMN summary INTEGER NOT NULL DEFAULT 0;
 UPDATE spaces SET open=1 WHERE kind='project';
 CREATE TABLE access(space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, role TEXT NOT NULL CHECK(role IN ('read','write','manage','none')),
   by INTEGER REFERENCES members, changed TEXT NOT NULL, PRIMARY KEY(space, member));
@@ -147,6 +148,35 @@ ALTER TABLE task_texts ADD COLUMN space INTEGER REFERENCES spaces;
 UPDATE task_texts SET space=(SELECT s.id FROM spaces s WHERE s.kind='project' AND s.name_key=key_of(task_texts.project));
 ALTER TABLE tasks ADD COLUMN members_only INTEGER NOT NULL DEFAULT 1;
 UPDATE tasks SET members_only=0;
+CREATE TABLE works(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, title TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'doing' CHECK(state IN ('doing','done','stopped')),
+  claimed INTEGER REFERENCES notes, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL, app TEXT NOT NULL, created TEXT NOT NULL, last TEXT NOT NULL, masked INTEGER NOT NULL,
+  holder INTEGER REFERENCES members, holder_ai TEXT NOT NULL DEFAULT '', held TEXT, gone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX works_space ON works(space, state);
+CREATE TABLE notes(id INTEGER PRIMARY KEY, space INTEGER NOT NULL REFERENCES spaces, work INTEGER REFERENCES works, kind TEXT NOT NULL CHECK(kind IN ('progress','next','blocked','check','done')),
+  text TEXT NOT NULL, why TEXT NOT NULL, basis TEXT NOT NULL, files TEXT NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('person','claimed','ai')), member INTEGER NOT NULL REFERENCES members,
+  via TEXT NOT NULL CHECK(via IN ('mcp','web')), client TEXT NOT NULL, app TEXT NOT NULL, at TEXT NOT NULL, created TEXT NOT NULL, masked INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','confirmed','rejected')), closed_by INTEGER REFERENCES notes, replaced_by INTEGER REFERENCES notes, gone INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX notes_space ON notes(space, work);
+CREATE TRIGGER notes_text BEFORE UPDATE OF space, work, kind, text, why, basis, files, member, via, client, app, at, created ON notes
+  WHEN NOT (NEW.gone=1 AND NEW.text||NEW.why||NEW.basis='' AND NEW.files='[]' AND NEW.member=OLD.member AND NEW.created=OLD.created AND NEW.space=OLD.space AND NEW.work IS OLD.work)
+  BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER notes_gone BEFORE UPDATE ON notes WHEN OLD.gone=1 AND OLD.text='' BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER notes_stay BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER works_text BEFORE UPDATE OF space, title, goal, member, client, app, created ON works BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER works_stay BEFORE DELETE ON works BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TABLE proofs(id INTEGER PRIMARY KEY, work INTEGER NOT NULL REFERENCES works, space INTEGER NOT NULL REFERENCES spaces, member INTEGER NOT NULL REFERENCES members, client TEXT NOT NULL,
+  at TEXT NOT NULL, created TEXT NOT NULL, commit_id TEXT NOT NULL, dirty INTEGER, items TEXT NOT NULL, cautions TEXT NOT NULL);
+CREATE TRIGGER proofs_keep BEFORE UPDATE ON proofs BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TRIGGER proofs_stay BEFORE DELETE ON proofs BEGIN SELECT RAISE(ABORT, 'append only'); END;
+CREATE TABLE sends(member INTEGER NOT NULL REFERENCES members, key TEXT NOT NULL, hash TEXT NOT NULL, result TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(member, key));
+ALTER TABLE decisions ADD COLUMN work INTEGER REFERENCES works;
+ALTER TABLE decisions ADD COLUMN basis TEXT NOT NULL DEFAULT '';
+ALTER TABLE decisions ADD COLUMN client TEXT NOT NULL DEFAULT '';
+ALTER TABLE decisions ADD COLUMN app TEXT NOT NULL DEFAULT '';
+ALTER TABLE decisions ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reasons ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE handovers ADD COLUMN app TEXT NOT NULL DEFAULT '';
+ALTER TABLE changes ADD COLUMN app TEXT NOT NULL DEFAULT '';
 CREATE VIEW wrote AS SELECT space, member, created FROM records WHERE shared=1 UNION ALL SELECT space, member, created FROM decisions WHERE shared=1
   UNION ALL SELECT e.space, r.member, r.created FROM revisions r JOIN entries e ON e.id=r.entry UNION ALL SELECT space, member, created FROM handovers WHERE space IS NOT NULL
   UNION ALL SELECT space, member, created FROM task_texts WHERE space IS NOT NULL;
@@ -163,7 +193,7 @@ TRIGGERS = {
                       "BEGIN SELECT RAISE(ABORT, 'append only'); END",
     "handovers_stay": "CREATE TRIGGER handovers_stay BEFORE DELETE ON handovers BEGIN SELECT RAISE(ABORT, 'append only'); END",
 }
-TABLES = {"entry": "entries", "handover": "handovers", "decision": "decisions", "record": "records", "task": "tasks", "report": "reports"}         # 되돌릴 수 있는 것
+TABLES = {"entry": "entries", "handover": "handovers", "decision": "decisions", "record": "records", "task": "tasks", "report": "reports", "note": "notes", "work": "works"}         # 되돌릴 수 있는 것
 
 
 class Refused(Exception):
@@ -177,6 +207,8 @@ class Actor:
     client: str = ""         # 토큰 이름. 웹이면 빈 글
     read_only: bool = False  # 읽기 전용 토큰
     token: int = 0           # 볼 프로젝트를 정해 둔 토큰이면 그 번호
+    app: str = ""            # 요청이 스스로 밝힌 AI 프로그램의 이름과 판. 표시에만 쓰고 권한에는 쓰지 않는다
+    key: str = ""            # 이 보내기의 번호. 다시 와도 한 번만 저장하려고 쓴다
 
     @property
     def person(self) -> bool:
@@ -285,8 +317,8 @@ def log(db: sqlite3.Connection, who: Actor, action: str, kind: str, target: int,
         note: str = "", undo_of: int | None = None) -> int:
     def dump(d: dict[str, Any] | None) -> str | None:
         return None if d is None else json.dumps(d, ensure_ascii=False, sort_keys=True)
-    cur = db.execute("INSERT INTO changes(ts,member,via,client,action,kind,target,before,after,note,undo_of) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                     (stamp(), who.member, who.via, who.client, action, kind, target, dump(before), dump(after), note, undo_of))
+    cur = db.execute("INSERT INTO changes(ts,member,via,client,action,kind,target,before,after,note,undo_of,app) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (stamp(), who.member, who.via, who.client, action, kind, target, dump(before), dump(after), note, undo_of, who.app))
     assert cur.lastrowid
     return cur.lastrowid
 
@@ -376,6 +408,7 @@ def shown(who: Actor) -> str:
     return ("(CASE c.kind "
             f"WHEN 'entry' THEN {at('entries')} WHEN 'decision' THEN {at('decisions', mine)} WHEN 'record' THEN {at('records', mine)} WHEN 'import' THEN {at('imports')} "
             f"WHEN 'handover' THEN {at('handovers', own='o.member')} WHEN 'task' THEN c.target IN ({task}) WHEN 'report' THEN EXISTS(SELECT 1 FROM reports o WHERE o.id=c.target AND o.task IN ({task})) "
+            f"WHEN 'note' THEN EXISTS(SELECT 1 FROM notes o WHERE o.id=c.target AND {can(who, 'o.space', '1')}) WHEN 'work' THEN EXISTS(SELECT 1 FROM works o WHERE o.id=c.target AND {can(who, 'o.space', '1')}) "
             f"WHEN 'project' THEN {can(who, 'c.target')} WHEN 'memo' THEN c.member={m} WHEN 'member' THEN 1 WHEN 'token' THEN 1 "
             f"WHEN 'server' THEN c.action NOT IN ('auto_share','repo_add','field_set') OR c.member={m} ELSE 0 END)")
 
