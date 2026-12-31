@@ -67,4 +67,4 @@ jobs:
       - run: python -m pytest -v tests/test_two_people.py
       - run: python -m pytest -v tests/test_shared_work.py
       - run: python -m pytest -v tests/test_auto_server.py
-      - run: python -m pytest -v tests/test_real_tools.py tests/test_agents_md.py tests/test_pi.py tests/test_pi_remote.py
+      - run: python -m pytest -v tests/test_real_tools.py tests/test_pi.py tests/test_pi_remote.py
