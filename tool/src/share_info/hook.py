@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 from . import auto, brief, link, recall
-from .events import by_agent, normalize, relative, to_log
+from .events import by_agent, is_local, normalize, relative, to_log
 from .redact import clip, secrets
-from .store import Project, Refused, ago, home, now, unreadable
+from .store import Project, Refused, ago, home, now, repo_root, unreadable
 
 # VS Code 확장은 열어 둔 파일 정보를 메시지 앞에 붙인다
 _TAG = re.compile(r"\s*(?:<(ide_\w+)>.*?</\1>\s*)*(지식|결정)\s*:\s*(\S.*)", re.S)
@@ -213,8 +213,9 @@ def _nudge(prj: Project, sid: str, t: str, tool: str) -> dict[str, Any]:
         return {}
     prj.log("nudge", {"files": len(files)}, session=sid, t=t)
     did = f"파일 {len(files)}개를 고쳤지만" if files else "커밋했지만" if made else "사용자와 정한 것이 있어 보이지만"
-    return {"decision": "block", "reason": f"{did} {_ASK}, 아래 표지로 시작하는 줄로 이번 일의 요점을 짧게 적고 끝내세요. "
+    ask = {"decision": "block", "reason": f"{did} {_ASK}, 아래 표지로 시작하는 줄로 이번 일의 요점을 짧게 적고 끝내세요. "
             "다음에 이어받는 사람이 모르면 다시 헤맬 내용만, 한 줄에 하나씩 적으세요. 해당하는 것이 없는 표지는 빼고, 이유를 모르면 지어내지 마세요. 남길 것이 없으면 '남길 것 없음' 이라고만 적으세요.\n" + brief.LABELS}
+    return {**ask, "hookSpecificOutput": {"hookEventName": "Stop", **ask}} if tool == "copilot-vscode" else ask      # VS Code 의 Local 은 안쪽 칸만 읽는다
 
 
 def passing(ex: Exception) -> bool:
@@ -265,12 +266,21 @@ def failed(ex: Exception) -> None:
         pass
 
 
+def _elsewhere_too(p: Mapping[str, Any], event: str) -> bool:
+    """같은 일이 다른 파일의 훅으로도 오나. VS Code 의 Local 은 `.github/hooks` 의 것만, 나머지는 `.claude` 의 것만 적는다."""
+    from .install import LOCAL_HOOKS
+    local = is_local(p, os.environ)
+    if event == "local":
+        return not local
+    return local and bool(root := repo_root(str(p.get("cwd") or os.getcwd()))) and (root / LOCAL_HOOKS).is_file()
+
+
 def main(event: str = "") -> int:
     if event in ("serve", "mask"):
         return serve() if event == "serve" else mask()
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")
-        out = run(payload, event=event) if isinstance(payload, dict) else {}
+        out = run(payload, event="" if event == "local" else event) if isinstance(payload, dict) and not _elsewhere_too(payload, event) else {}
     except Exception as ex:                              # 이유는 파일에 남긴다
         out = {}
         failed(ex)

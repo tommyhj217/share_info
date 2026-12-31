@@ -1,7 +1,6 @@
 """훅 입력(도구마다 다름)을 같은 모양으로 바꾼다.
 
-Claude Code 2.1 과 Copilot CLI 1.0 의 입력은 실제로 받아 본 모양이다. VS Code 의 Copilot 은 공식 문서에서 CLI 와 같은 실행부와
-같은 훅 형식을 쓴다고 하지만, 실제로 받아 본 것은 아니다.
+Claude Code 2.1, Copilot CLI 1.0, VS Code 1.151 의 채팅(Copilot 과 Local 두 방식)의 입력은 실제로 받아 본 모양이다.
 pi 의 것은 우리 확장(pi_extension.ts)이 만들어 준다.
 알 수 없으면 None 으로 두고 성공으로 치지 않는다.
 """
@@ -16,6 +15,7 @@ from typing import Any, Mapping
 
 from .redact import clip
 
+VSCODE = "github_copilot_vscode_agent"      # VS Code 채팅의 Copilot 방식이 AI_AGENT 에 적는 이름. CLI 와 같은 실행부라 COPILOT_CLI 도 함께 있다
 LONG = 8000                      # 요청과 답 글을 이만큼까지 이 컴퓨터에 남긴다
 EVENTS = {
     "sessionstart": "start", "userpromptsubmit": "prompt", "userpromptsubmitted": "prompt",
@@ -54,8 +54,13 @@ def tool_of(p: Mapping[str, Any], env: Mapping[str, str]) -> str:
     if p.get("agent") == "pi":
         return "pi"
     if "timestamp" in p:
-        return "copilot-cli" if env.get("COPILOT_CLI") else "copilot-vscode"
+        return "copilot-cli" if env.get("COPILOT_CLI") and env.get("AI_AGENT") != VSCODE else "copilot-vscode"
     return "claude-code"
+
+
+def is_local(p: Mapping[str, Any], env: Mapping[str, str]) -> bool:
+    """VS Code 채팅의 'Local' 방식인가. 편집기가 직접 부르므로 Copilot 실행부의 환경 변수가 없다."""
+    return "timestamp" in p and p.get("agent") != "pi" and not env.get("COPILOT_CLI")
 
 
 def agent_here(env: Mapping[str, str]) -> str:

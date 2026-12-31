@@ -46,15 +46,27 @@
 
 ## 세 도구가 다른 점
 
-| | Claude Code | Copilot CLI | VS Code 의 Copilot | pi |
-|---|---|---|---|---|
-| 기록하는 길 | 훅 | 훅 | 훅 (문서로만 확인) | 확장 |
-| 확인한 방법 | 실제 도구, 가짜 모델 | 실제 도구, 가짜 모델 | **아직 못 함** | 실제 도구, 가짜 모델 |
-| 답을 읽는 곳 | 훅 입력 | 대화 파일 | 대화 파일일 것으로 봄 | 확장이 넘김 |
-| 대화 열 때의 글 | `hookSpecificOutput` | 맨 위 `additionalContext` | 둘 다 줌 | 확장이 넣음 |
-| 훅이 막히면 | MCP 로 | MCP 로 | MCP 로 | 확장 하나라 둘 다 안 됨 |
+| | Claude Code | Copilot CLI | VS Code 채팅 (Copilot 방식) | VS Code 채팅 (Local 방식) | pi |
+|---|---|---|---|---|---|
+| 기록하는 길 | 훅 | 훅 | 훅 | 훅 | 확장 |
+| 훅을 두는 곳 | `.claude/settings.local.json` | 같음 | 같음 | `.github/hooks/share-info.json` | 사용자 폴더 |
+| 확인한 방법 | 실제 도구, 가짜 모델 | 실제 도구, 가짜 모델 | VS Code 1.151.1 을 손으로, 가짜 모델 | VS Code 1.151.1 을 손으로, 가짜 모델 | 실제 도구, 가짜 모델 |
+| 답을 읽는 곳 | 훅 입력 | 대화 파일 | 대화 파일 | 대화 파일 (같은 모양) | 확장이 넘김 |
+| 대화 열 때의 글 | `hookSpecificOutput` | 맨 위 `additionalContext` | 둘 다 줌 | 둘 다 줌 | 확장이 넣음 |
+| 명령의 성공 여부 | 앎 | 앎 | 앎 | **주지 않음.** '모름' 으로 둠 | 앎 |
+| 대화가 닫힌 것 | 앎 | 앎 | 앎 | 주지 않음 | 앎 |
+| 훅이 막히면 | MCP 로 | MCP 로 | MCP 로 | MCP 로 | 확장 하나라 둘 다 안 됨 |
 
-VS Code 의 공식 문서는 지금의 Copilot 이 Copilot CLI 와 같은 실행부와 훅 형식을 쓰고, 저장소의 `.claude/settings.local.json` 도 읽는다고 합니다(2026-12 에 읽음). 신뢰한 폴더에서만 돌고, `chat.useHooks` 설정이나 회사 정책으로 꺼질 수 있습니다. 옛 'Local' 방식은 형식이 달라 지원하지 않습니다.
+### VS Code 의 오른쪽 채팅
+
+채팅에는 방식이 둘 있고, 어느 쪽이 기본인지는 버전과 회사 설정에 따라 다릅니다. 둘 다 지원합니다. 사내에서는 대부분 터미널이 아니라 이 채팅으로 일합니다(사용자가 말함). 아래는 2026-12-31 에 로그인하지 않은 VS Code 1.151.1 로 본 것입니다.
+
+- **Local 은 `.claude` 의 훅을 저절로 부르지 않습니다.** 채팅에 뜨는 'Claude Code hooks are available … Enable' 을 눌러야 합니다. `.github/hooks` 의 훅은 바로 부릅니다. 그래서 그쪽에 Local 에서만 적는 훅(`hook local`)을 둡니다. 두 파일이 다 불리는 곳에서는 한쪽이 아무것도 하지 않습니다.
+- **Copilot 방식은 MCP 도구를 처음부터 보여 주지 않습니다.** 이름만 알려 주고, 모델이 `tool_search_tool` 로 찾아야 쓸 수 있습니다. `.mcp.json` 의 `deferTools: "never"` 는 이 채팅에서 듣지 않았습니다. 그래서 대화를 열 때 주는 글에 찾는 법과, 같은 일을 하는 터미널 명령을 함께 적습니다.
+- **편집기의 MCP 를 끄면(`chat.mcp.access: none`)** Copilot 방식은 `.mcp.json` 의 서버를 그대로 켰고, `.vscode/mcp.json` 에만 있는 서버는 켜지 않았습니다. 실제 회사 정책에서도 같은지는 모릅니다.
+- 두 파일에 같은 이름이 있으면 하나만 켜집니다. 두 방식 모두 도구가 불렸습니다. VS Code 문서는 한 곳에만 두라고 하지만, `.mcp.json` 을 모르는 옛 버전이 있을 수 있어 둘 다 둡니다.
+- Copilot 방식은 CLI 와 같은 실행부라 `COPILOT_CLI` 도 있습니다. `AI_AGENT` 로 가릅니다.
+- 신뢰한 폴더에서만 돌고, `chat.useHooks` 설정이나 회사 정책으로 꺼질 수 있습니다.
 
 ## pi 와 SSH
 

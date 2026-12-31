@@ -136,7 +136,7 @@ def _init(a: argparse.Namespace) -> int:
         print("\n" + link.turn_on(prj, a.name))
     elif not link.on(prj):
         print("\n서버로 보내는 것은 사람이 켭니다. 터미널에서 `share-info on` 을 직접 실행하세요.")
-    print("\n다음: 이 저장소에서 쓰는 도구(VS Code, Claude Code, Copilot, pi)를 새로 여세요. 폴더를 믿는지, MCP 서버를 써도 되는지 물으면 확인하고 허락하세요. 한 번 일한 뒤 `share-info status` 로 기록되는지 볼 수 있습니다.")
+    print("\n다음: 이 저장소에서 쓰는 도구(VS Code, Claude Code, Copilot, pi)를 새로 여세요. 폴더를 믿는지, MCP 서버를 써도 되는지 물으면 확인하고 허락하세요. 한 번 일한 뒤 `share-info status` 로 기록되는지 볼 수 있습니다.\nVS Code 의 채팅은 창을 다시 읽고(Developer: Reload Window) 새 대화를 여세요.")
     return 0
 
 

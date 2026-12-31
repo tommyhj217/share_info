@@ -30,7 +30,7 @@ def make_repo(root, **files):
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("SHARE_INFO_HOME", str(tmp_path / "home"))
-    for k in ("CLAUDECODE", "COPILOT_CLI", "CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID", "PI_CODING_AGENT", "SHARE_INFO_SESSION"):
+    for k in ("CLAUDECODE", "COPILOT_CLI", "AI_AGENT", "CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID", "PI_CODING_AGENT", "SHARE_INFO_SESSION"):
         monkeypatch.delenv(k, raising=False)
     return tmp_path / "home"
 

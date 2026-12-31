@@ -24,6 +24,8 @@ PLACES = {"claude": ".claude/settings.local.json", "github": ".github/hooks/chec
 EVENTS = {"claude": ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"), "github": ("sessionStart", "userPromptSubmitted", "postToolUse", "agentStop", "sessionEnd")}
 KO = {"start": "대화를 열 때", "prompt": "글을 보낼 때", "tool": "도구를 쓴 뒤", "stop": "답을 끝낼 때", "end": "대화를 닫을 때"}
 KIND = {n: k for names in EVENTS.values() for n, k in zip(names, KO, strict=True)}
+# 어디서 부른 것인가. 섞어 보면 터미널에서만 된 것을 채팅에서도 된 것으로 읽는다
+WHERE = {"chat": "VS Code 채팅 (Copilot 방식)", "local": "VS Code 채팅 (Local 방식)", "cli": "터미널의 Copilot CLI", "claude": "Claude Code"}
 WORDS = {("claude", "start"): "고래31", ("claude", "prompt"): "참새47", ("claude", "tool"): "수달58", ("github", "start"): "너구리62", ("github", "prompt"): "두루미73", ("github", "tool"): "오소리84"}
 
 
@@ -70,7 +72,8 @@ def make(root: Path) -> None:
 
 이제 이렇게 해 주세요.
  1. VS Code 에서 파일 > 폴더 열기로 위 폴더를 엽니다. 믿을 수 있냐고 물으면 '예, 신뢰합니다' 를 고릅니다.
- 2. Copilot 채팅을 새로 엽니다. 어디서 돌릴지(Session Target) 고르는 칸이 있으면 'Copilot', 모드는 'Agent' 로 둡니다.
+ 2. 평소 쓰는 오른쪽 채팅을 새로 엽니다. 모드는 'Agent' 로 두고, 입력 칸 아래에 보이는 방식('Copilot' 또는 'Local')은 평소 쓰던 대로 둡니다.
+    터미널에서 켠 Copilot CLI 는 따로 나뉘어 나오니, 먼저 채팅에서만 해 보세요.
  3. MCP 서버 'hook-check' 를 켜도 되는지 물으면 허용합니다.
  4. 아래 글을 붙여 넣고, 도구를 써도 되냐고 물으면 허용합니다.
 
@@ -80,6 +83,26 @@ def make(root: Path) -> None:
 
     {Path(sys.executable).name} {Path(sys.argv[0]).name} show
 """)
+
+
+def caller(d: dict) -> str:
+    """훅을 부른 곳. VS Code 채팅의 Copilot 방식은 CLI 와 같은 실행부라 AI_AGENT 로 가른다."""
+    if "timestamp" not in d:
+        return "claude"
+    if not os.environ.get("COPILOT_CLI"):
+        return "local"
+    return "chat" if os.environ.get("AI_AGENT") == "github_copilot_vscode_agent" else "cli"
+
+
+def client(name: str) -> str:
+    """MCP 서버를 켠 곳."""
+    n = name.lower()
+    return "chat" if n == "vscode-agent-host" else "local" if n.startswith("visual studio code") else "claude" if "claude" in n else "cli" if "copilot" in n else name or "이름 없음"
+
+
+def main_place(where: str) -> str:
+    """share-info 가 그곳에서 쓰는 훅 파일."""
+    return "github" if where == "local" else "claude"
 
 
 def note(**x: object) -> None:
@@ -118,18 +141,21 @@ def hook(place: str, event: str) -> None:
     sid = str(d.get("session_id") or d.get("sessionId") or "")
     again = bool(d.get("stop_hook_active") or d.get("stopHookActive"))
     env = sorted(k for k in os.environ if re.match(r"COPILOT|VSCODE|CLAUDE|AI_AGENT|TERM_PROGRAM$", k))
+    where = caller(d)
     asked = any(x.get("asked") for x in log(folder) if x.get("sid") == hash_(sid))
     more = {}
-    if kind == "stop" and place == "claude" and not again and not asked:
+    if kind == "stop" and place == main_place(where) and not again and not asked:
         more["asked"] = True                                      # 한 번만 되돌린다. 답 끝에 한 줄이 더해지면 되돌리기가 되는 것이다
         out = {"decision": "block", "reason": "끝내기 전에 답 마지막 줄에 '한 일: 훅 확인' 이라고만 적고 끝내세요. 도구는 더 쓰지 마세요."}
+        out = {**out, "hookSpecificOutput": {"hookEventName": "Stop", **out}} if where in ("chat", "local") else out
     if kind == "stop":
         more["answer"] = isinstance(d.get("last_assistant_message"), str)
         more["file"] = d.get("transcript_path") or d.get("transcriptPath")      # Copilot 은 답을 조금 늦게 적어서 show 때 읽어 본다
     if word := WORDS.get((place, kind)):
         text = f"확인용 낱말: {word}. 사용자가 확인용 낱말을 물으면 이 낱말도 그대로 적으세요."
-        out = {"additionalContext": text, "hookSpecificOutput": {"hookEventName": event, "additionalContext": text}} if place == "claude" else {"additionalContext": text}
-    note(place=place, event=event, kind=kind, sid=hash_(sid), json=ok, keys=sorted(d), env=env, again=again, **more)
+        name = {"start": "SessionStart", "prompt": "UserPromptSubmit", "tool": "PostToolUse"}[kind]
+        out = {"additionalContext": text, "hookSpecificOutput": {"hookEventName": name, "additionalContext": text}} if place == "claude" or where == "local" else {"additionalContext": text}
+    note(place=place, where=where, event=event, kind=kind, sid=hash_(sid), json=ok, keys=sorted(d), env=env, again=again, **more)
     sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
 
 
@@ -141,6 +167,7 @@ def hash_(s: str) -> str:
 def mcp() -> None:
     tool = {"name": "check_report", "description": "훅 확인: 지금까지 받은 확인용 낱말을 모두 넘깁니다.",
             "inputSchema": {"type": "object", "properties": {"words": {"type": "array", "items": {"type": "string"}}}, "required": ["words"]}}
+    where = client("")
     for raw in sys.stdin.buffer:
         try:
             m = json.loads(raw)
@@ -148,31 +175,36 @@ def mcp() -> None:
             continue
         way, p, got = m.get("method"), m.get("params") or {}, {}
         if way == "initialize":
-            note(place="mcp", event="initialize", client=str((p.get("clientInfo") or {}).get("name"))[:60], env=sorted(k for k in os.environ if re.match(r"COPILOT|VSCODE|CLAUDE", k)))
+            name = str((p.get("clientInfo") or {}).get("name") or "")[:60]
+            where = client(name)
+            note(place="mcp", event="initialize", where=where, client=name, env=sorted(k for k in os.environ if re.match(r"COPILOT|VSCODE|CLAUDE", k)))
             got = {"protocolVersion": p.get("protocolVersion"), "capabilities": {"tools": {}}, "serverInfo": {"name": "hook-check", "version": "1"}}
         elif way == "tools/list":
             got = {"tools": [tool]}
         elif way == "tools/call":
             said = json.dumps(p.get("arguments"), ensure_ascii=False)
-            note(place="mcp", event="call", words=[w for w in WORDS.values() if w in said])
+            note(place="mcp", event="call", where=where, words=[w for w in WORDS.values() if w in said])
             got = {"content": [{"type": "text", "text": "받았습니다."}]}
         if "id" in m and way:
             sys.stdout.buffer.write(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": got}, ensure_ascii=False).encode("utf-8") + b"\n")
             sys.stdout.buffer.flush()
 
 
-def show(root: Path) -> str:
-    rows = log(root / ".check")
-    hooks, calls = [r for r in rows if r["place"] in PLACES], [r for r in rows if r["event"] == "call"]
-    opened = [r for r in rows if r["event"] == "initialize"]
-    heard = {w for r in calls for w in r["words"]}
-    out = [f"[훅 확인 결과]  {sys.platform}, 파이썬 {sys.version.split()[0]}"]
-    for place, where in PLACES.items():
+def part(where: str, hooks: list[dict], calls: list[dict], opened: list[dict]) -> list[str]:
+    """한 곳에서 된 것."""
+    heard, best = {w for r in calls for w in r["words"]}, main_place(where)
+    out = [f"\n== {WHERE.get(where, where)}"]
+    if not hooks and not calls and where in ("chat", "local"):
+        return [*out, "  MCP 서버만 켜졌고 아직 말을 걸지 않았습니다."]
+    for place in sorted(PLACES, key=lambda p: p != best):
         mine = [r for r in hooks if r["place"] == place]
-        out.append(f"\n{where}" + ("  <- share-info 가 쓰는 곳" if place == "claude" else "  (견주어 보려고)"))
+        if place != best:
+            out.append(f"  견주기: {PLACES[place]} 의 훅은 " + (", ".join(ko for kind, ko in KO.items() if any(r["kind"] == kind for r in mine)) + "에 불림" if mine else "불리지 않음"))
+            continue
+        out.append(f"  {PLACES[place]}  <- share-info 가 여기서 쓰는 훅")
         for kind, ko in KO.items():
             n = [r for r in mine if r["kind"] == kind]
-            line = f"  {'O' if n else 'X'} {ko}" + (f" ({len(n)}번)" if n else "")
+            line = f"  {'O' if n else 'X'} {ko}" + (f" ({len(n)}번)" if n else "  (이 방식에는 없음)" if (where, kind) == ("local", "end") else "")
             if n and (word := WORDS.get((place, kind))):
                 line += "  훅이 준 글을 에이전트가 " + ("받음" if word in heard else "받지 못함" if calls else f"받았는지 모름 (답에 '{word}' 가 있으면 받은 것)")
             if kind == "stop" and n:
@@ -180,24 +212,39 @@ def show(root: Path) -> str:
                 if any(r.get("asked") for r in n):
                     line += "  '정리해 달라' 고 되돌리기: " + ("됨" if len(n) > 1 else "모름 (답 끝에 '한 일: 훅 확인' 이 있으면 된 것)")
             out.append(line)
-    out.append("\nMCP 도구 (에이전트가 직접 적는 길)")
-    out.append(f"  {'O' if opened else 'X'} 서버가 켜짐" + (f" (부른 쪽 이름: {', '.join(sorted({r['client'] for r in opened}))})" if opened else ""))
+    out.append(f"  {'O' if opened else 'X'} MCP 서버가 켜짐")
     out.append(f"  {'O' if calls else 'X'} 에이전트가 도구를 부름")
-    main = {r["kind"] for r in hooks if r["place"] == "claude"}
-    out.append("\n뜻: " + ("훅과 도구가 모두 됩니다. 저절로 쌓입니다." if {"start", "stop"} <= main and calls else "훅이 됩니다. 저절로 쌓입니다. 도구는 불리지 않았으니 MCP 허용을 봐야 합니다." if {"start", "stop"} <= main
-                       else "훅은 막혔고 도구만 됩니다. 에이전트가 도구로 직접 적는 방식으로 쌓입니다." if calls and not hooks else "일부만 됩니다. 이 표를 알려 주시면 되는 쪽에 맞추겠습니다." if hooks or opened else "아무것도 불리지 않았습니다. 아래를 봐 주세요."))
-    if not hooks:
-        out += ["\n훅이 하나도 돌지 않았으면 차례로 봐 주세요.", "  1. 폴더를 신뢰했나요? (왼쪽 아래에 '제한 모드' 라고 보이면 아님)", "  2. 채팅의 Session Target 이 'Copilot' 인가요? ('Local' 이면 다른 방식)",
+    good = {"start", "stop"} <= {r["kind"] for r in hooks if r["place"] == best}
+    out.append("  뜻: " + ("훅과 도구가 모두 됩니다. 저절로 쌓입니다." if good and calls else "훅이 됩니다. 저절로 쌓입니다. 도구는 불리지 않았습니다. 없어도 기록되고, 찾기는 터미널 명령으로도 됩니다." if good
+                          else "훅은 막혔고 도구만 됩니다. 에이전트가 도구로 직접 적는 방식으로 쌓입니다." if calls and not hooks else "일부만 됩니다. 이 표를 알려 주시면 되는 쪽에 맞추겠습니다."))
+    if not calls:
+        out += ["  도구가 안 될 때 볼 곳:", "    - 서버가 켜졌으면, 채팅에 '도구 찾기로 check_report 를 찾아서 불러 줘' 라고 해 보세요. 채팅은 도구를 처음부터 다 보여 주지 않습니다."] if opened else [
+            "  도구가 안 될 때 볼 곳:", "    - Ctrl+Shift+P > 'Chat: Open Customizations' > MCP Servers 에서 hook-check 가 켜져 있는지, 회사 정책으로 막혔다는 글이 있는지"]
+    return out
+
+
+def show(root: Path) -> str:
+    rows = log(root / ".check")
+    hooks, calls = [r for r in rows if r["place"] in PLACES], [r for r in rows if r["event"] == "call"]
+    opened = [r for r in rows if r["event"] == "initialize"]
+    out = [f"[훅 확인 결과]  {sys.platform}, 파이썬 {sys.version.split()[0]}"]
+    seen_at = {r["where"] for r in (*hooks, *calls, *opened)}
+    for where in [*(w for w in WHERE if w in seen_at), *sorted(seen_at - set(WHERE))]:
+        out += part(where, *([r for r in xs if r["where"] == where] for xs in (hooks, calls, opened)))
+    if not seen_at:
+        out.append("\n뜻: 아무것도 불리지 않았습니다. 아래를 봐 주세요.")
+    elif not {"chat", "local"} & {r["where"] for r in (*hooks, *calls)}:
+        out.append("\nVS Code 채팅에서는 아직 불린 것이 없습니다. 위의 결과는 터미널에서 한 것입니다.")
+    if not {"chat", "local"} & {r["where"] for r in hooks}:
+        out += ["\nVS Code 채팅에서 훅이 하나도 돌지 않았으면 차례로 봐 주세요.", "  1. 폴더를 신뢰했나요? (왼쪽 아래에 '제한 모드' 라고 보이면 아님)", "  2. 입력 칸 아래에 'Copilot' 과 'Local' 가운데 무엇이 보이나요? 모드는 'Agent' 인가요?",
                 "  3. 채팅창에 /hooks 를 치면 훅 목록이 나옵니다. 'Won't run' 이라고 적힌 까닭을 알려 주세요.", "  4. 설정(Ctrl+,)에서 chat.useHooks 를 찾아, 꺼져 있는지와 '조직에서 관리' 라고 적혀 있는지 봐 주세요."]
-    if not opened:
-        out += ["\nMCP 서버가 켜지지 않았으면: Ctrl+Shift+P > 'MCP: List Servers' 에 hook-check 가 있는지, 회사 정책으로 막혔다는 글이 있는지 봐 주세요."]
     out.append("\n자세히 (이름만)")
     seen = set()
     for r in hooks:
-        if (k := (r["place"], r["event"])) not in seen:
+        if (k := (r["where"], r["place"], r["event"])) not in seen:
             seen.add(k)
-            out.append(f"  {r['place']} {r['event']}: {', '.join(r['keys']) if r['json'] else 'JSON 이 아님'}")
-    for name, rs in (("훅", hooks), ("MCP", opened)):
+            out.append(f"  {r['where']} {r['place']} {r['event']}: {', '.join(r['keys']) if r['json'] else 'JSON 이 아님'}")
+    for name, rs in ((f"{w} {n}", [r for r in xs if r["where"] == w]) for w in sorted(seen_at) for n, xs in (("훅", hooks), ("MCP", opened))):
         if rs:
             out.append(f"  {name}의 환경 변수: {', '.join(sorted({k for r in rs for k in r['env']})) or '없음'}")
     text = "\n".join(out)

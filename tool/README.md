@@ -20,12 +20,30 @@ share-info init                              # 저장소마다 한 번
 
 | 파일 | 하는 일 | 읽는 도구 |
 |---|---|---|
-| `.claude/settings.local.json` | 훅. 저절로 기록하고 이어 줌 | Claude Code, Copilot CLI, VS Code 의 Copilot |
-| `.mcp.json` | MCP 도구 (직접 적기와 찾기) | Claude Code, Copilot CLI |
-| `.vscode/mcp.json` | 같은 MCP 도구 | VS Code 의 Copilot |
+| `.claude/settings.local.json` | 훅. 저절로 기록하고 이어 줌 | Claude Code, Copilot CLI, VS Code 채팅의 Copilot 방식 |
+| `.github/hooks/share-info.json` | 같은 훅 | VS Code 채팅의 Local 방식 |
+| `.mcp.json` | MCP 도구 (직접 적기와 찾기) | Claude Code, Copilot CLI, VS Code 채팅 |
+| `.vscode/mcp.json` | 같은 MCP 도구 | `.mcp.json` 을 모르는 옛 VS Code |
 | `~/.pi/agent/extensions/share-info.ts` | 위의 둘을 pi 확장 하나로 | pi (깔려 있을 때) |
 
 이 파일들은 이 컴퓨터에서만 커밋 대상에서 빠집니다. 이미 있던 설정은 그대로 두고 우리 것만 더하며, `share-info remove` 는 우리 것만 뺍니다.
+
+## VS Code 오른쪽 채팅에서 쓰기
+
+1. 저장소에서 `share-info init` 을 실행합니다. 전에 켜 둔 저장소도 **한 번 더** 실행합니다.
+2. VS Code 에서 그 저장소의 **맨 위 폴더**를 열고, 물으면 **신뢰합니다**를 고릅니다.
+3. `Ctrl+Shift+P` > `Developer: Reload Window` 로 창을 다시 읽고, 오른쪽 채팅에서 **새 대화**를 엽니다.
+4. 모드는 **Agent** 로 둡니다. 입력 칸 아래의 방식은 `Copilot` 을 권합니다. `Local` 도 됩니다. (VS Code 문서는 Local 을 없앨 예정이라고 합니다)
+5. 한 번 일한 뒤 `share-info status` 의 '마지막 기록' 에 `copilot-vscode` 가 보이면 됩니다.
+
+**요점이 쌓이는 데는 MCP 도구가 없어도 됩니다.** 훅이 답 끝의 표지를 읽습니다. 도구는 전에 정한 것을 찾을 때 씁니다. 채팅에서 도구가 안 불리면:
+
+| 보이는 것 | 할 일 |
+|---|---|
+| 에이전트가 그런 도구가 없다고 함 | "도구 찾기로 record_find 를 찾아서 불러 줘" 라고 합니다. Copilot 방식은 MCP 도구를 처음부터 보여 주지 않고 찾아야 나옵니다 |
+| `Chat: Open Customizations` > MCP Servers 에 `share-info` 가 꺼져 있음 | 켭니다. 같은 이름이 둘이고 하나만 켜져 있으면 정상입니다 |
+| 거기에 오류가 보임 | Show Output 의 글을 봅니다 |
+| 회사 정책으로 막혔다고 나옴 | 관리자에게 'MCP servers in Copilot' 정책을 물어봅니다. 그동안에는 에이전트에게 "터미널에서 `share-info find 낱말` 로 찾아 줘" 라고 하면 됩니다 |
 
 ## 저절로 되는 일
 

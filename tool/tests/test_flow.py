@@ -6,7 +6,7 @@ import sys
 import pytest
 from conftest import Client, claude, copilot, ctx, git, kinds, make_repo, said, say
 
-from share_info import auto, cli, install, link, recall
+from share_info import auto, cli, hook, install, link, recall
 from share_info.store import Project, Refused, ago
 
 DONE = "FAKE 끝냈습니다.\n\n한 일: FAKE 변환 함수를 만듦\n정한 것: FAKE 단위 = mm\n이유: FAKE 도면이 mm\n안 된 것: FAKE app.py 에서 반올림 먼저 하기 (이유: FAKE 오차)\n사실: FAKE 시험은 pytest -q 로 돌린다\n남은 일:\n- FAKE 음수\n- FAKE 문서\n막힘: 없음"
@@ -118,6 +118,35 @@ def test_which_copilot_it_was(prj):
     copilot(prj, "SessionStart", "a")
     copilot(prj, "SessionStart", "b", env={})
     assert {s["tool"] for s in prj.all("SELECT tool FROM sessions")} == {"copilot-cli", "copilot-vscode"}
+    copilot(prj, "SessionStart", "d", env={"COPILOT_CLI": "1", "AI_AGENT": "github_copilot_vscode_agent"})      # VS Code 채팅은 CLI 와 같은 실행부로 돈다
+    assert prj.one("SELECT tool FROM sessions WHERE id LIKE '%:d'")["tool"] == "copilot-vscode"
+
+
+def test_each_vscode_chat_is_recorded_once(prj, monkeypatch, capsysbinary):
+    """VS Code 의 Local 은 .claude 의 훅을 Enable 을 눌러야 부른다. 눌러도 안 눌러도 한 번만 적고, 다른 곳에서도 한 번만 적는다."""
+    import io
+    install.init(prj)
+    d = json.loads((prj.root / install.LOCAL_HOOKS).read_text(encoding="utf-8"))["hooks"]
+    assert set(d) == set(install.LOCAL_EVENTS) and all(h["command"].endswith("hook local") for v in d.values() for h in v)
+    p = {"hook_event_name": "UserPromptSubmit", "cwd": str(prj.root), "timestamp": "2026-12-31T00:00:00Z", "prompt": "FAKE 표 말고 파일로 하자"}
+
+    def both(sid, env, **x):
+        for k in ("COPILOT_CLI", "AI_AGENT"):
+            monkeypatch.setenv(k, env[k]) if k in env else monkeypatch.delenv(k, raising=False)
+        for event in ("", "local"):
+            monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps({**p, "session_id": sid, **x}).encode())))
+            hook.main(event)
+        return capsysbinary.readouterr().out
+    both("local", {})
+    both("chat", {"COPILOT_CLI": "1", "AI_AGENT": "github_copilot_vscode_agent"})
+    both("cli", {"COPILOT_CLI": "1"})
+    assert len(kinds(prj, "prompt")) == 3 and {s["id"] for s in prj.all("SELECT id FROM sessions")} == {"copilot-vscode:local", "copilot-vscode:chat", "copilot-cli:cli"}
+    ask = json.loads(both("local", {}, hook_event_name="Stop"))
+    assert ask["hookSpecificOutput"]["decision"] == "block" and ask["hookSpecificOutput"]["reason"] == ask["reason"]      # Local 은 안쪽 칸만 읽는다
+    (prj.root / install.LOCAL_HOOKS).unlink()                      # 전에 켜 둔 저장소. Enable 을 누른 사람은 하던 대로 기록된다
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps({**p, "session_id": "old"}).encode())))
+    hook.main("")
+    assert prj.one("SELECT 1 FROM sessions WHERE id='copilot-vscode:old'")
 
 
 # ---- MCP
@@ -200,6 +229,7 @@ def test_init_turns_all_tools_on_and_remove_takes_back_only_ours(prj, tmp_path, 
     assert install.pi_file().is_file() and git(prj.root, "status", "--porcelain") == ""      # 커밋에 섞이지 않는다
     assert "이 컴퓨터에만 기록합니다" in capsys.readouterr().out and cli.main(["status"]) == 0 and "이 저장소에서 켜짐" in capsys.readouterr().out
     assert cli.main(["remove"]) == 0 and json.loads(f.read_text(encoding="utf-8"))["hooks"].keys() == {"Stop"} and not (prj.root / ".mcp.json").exists()
+    assert not (prj.root / ".github").exists()
 
 
 def test_broken_settings_are_left_alone(prj):
