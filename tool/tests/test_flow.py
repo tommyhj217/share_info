@@ -141,7 +141,9 @@ def test_each_vscode_chat_is_recorded_once(prj, monkeypatch, capsysbinary):
     both("chat", {"COPILOT_CLI": "1", "AI_AGENT": "github_copilot_vscode_agent"})
     both("cli", {"COPILOT_CLI": "1"})
     assert len(kinds(prj, "prompt")) == 3 and {s["id"] for s in prj.all("SELECT id FROM sessions")} == {"copilot-vscode:local", "copilot-vscode:chat", "copilot-cli:cli"}
-    ask = json.loads(both("local", {}, hook_event_name="Stop"))
+    raw = both("local", {}, hook_event_name="Stop")
+    ask = json.loads(raw)
+    assert raw.isascii()                                           # 중간의 셸이 한글을 바꾸어도 깨지지 않게
     assert ask["hookSpecificOutput"]["decision"] == "block" and ask["hookSpecificOutput"]["reason"] == ask["reason"]      # Local 은 안쪽 칸만 읽는다
     (prj.root / install.LOCAL_HOOKS).unlink()                      # 전에 켜 둔 저장소. Enable 을 누른 사람은 하던 대로 기록된다
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps({**p, "session_id": "old"}).encode())))

@@ -266,6 +266,14 @@ def failed(ex: Exception) -> None:
         pass
 
 
+def _parsed(raw: bytes) -> Any:
+    """VS Code 의 Local 은 윈도우에서 훅을 옛 PowerShell 로 부른다. 거기를 거치면 UTF-8 이 아닌 글로 올 수 있다."""
+    try:
+        return json.loads(raw.decode("utf-8-sig") or "{}")
+    except UnicodeDecodeError:
+        return json.loads(raw.decode("cp949" if sys.platform == "win32" else "utf-8", "replace"))
+
+
 def _elsewhere_too(p: Mapping[str, Any], event: str) -> bool:
     """같은 일이 다른 파일의 훅으로도 오나. VS Code 의 Local 은 `.github/hooks` 의 것만, 나머지는 `.claude` 의 것만 적는다."""
     from .install import LOCAL_HOOKS
@@ -279,12 +287,12 @@ def main(event: str = "") -> int:
     if event in ("serve", "mask"):
         return serve() if event == "serve" else mask()
     try:
-        payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")
+        payload = _parsed(sys.stdin.buffer.read())
         out = run(payload, event="" if event == "local" else event) if isinstance(payload, dict) and not _elsewhere_too(payload, event) else {}
     except Exception as ex:                              # 이유는 파일에 남긴다
         out = {}
         failed(ex)
     if out:
-        sys.stdout.buffer.write(json.dumps(out, ensure_ascii=False).encode("utf-8"))
+        sys.stdout.buffer.write(json.dumps(out).encode())          # 영문자만 쓴다. 중간의 셸이 한글을 다른 글자로 바꾸면 JSON 이 깨진다
         sys.stdout.buffer.flush()
     return 0

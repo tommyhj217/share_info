@@ -7,7 +7,7 @@ Claude Code, GitHub Copilot, pi 가 세션을 열 때 이 파일을 저절로 �
 
 | 곳 | 하는 일 | 문서 |
 |---|---|---|
-| `tool/` | PC 도구. 훅과 MCP 로 에이전트에 붙어 요점을 모으고, 서버로 보내고, 다음 세션에 이어 줌. 파이썬 3.10 이상, 다른 패키지 없음 | [README](tool/README.md) · [설계와 이유](tool/docs/DESIGN.md) · [훅 확인하기](tool/docs/HOOKCHECK.md) |
+| `tool/` | PC 도구. 훅과 MCP 로 에이전트에 붙어 요점을 모으고, 서버로 보내고, 다음 세션에 이어 줌. 파이썬 3.10 이상, 다른 패키지 없음 | [README](tool/README.md) · [설계와 이유](tool/docs/DESIGN.md) · [훅 확인하기](tool/docs/HOOKCHECK.md) · [VS Code 채팅에서 훅이 안 돌 때](tool/docs/VSCODE_CHAT.md) |
 | `server/` | 위키 서버. 요점을 모으고, 사내 Azure 로 프로젝트별 위키를 쓰고, 고른 것만 나눔. 파이썬 3.13, SQLite 파일 하나 | [README](server/README.md) · [설계와 이유](server/docs/DESIGN.md) |
 | `src/` `tests/` `team-server/` `docs/old/` | **옛 판. 고치지 않습니다.** 2026-12-30 에 사람이 새로 짓기로 함 | [옛 README](docs/old/README.md) |
 

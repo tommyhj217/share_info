@@ -15,3 +15,6 @@ dist/
 .claude/
 .mcp.json
 .vscode/
+
+# 훅 확인용 폴더와 결과
+share-info-check/

@@ -93,3 +93,47 @@ def test_chat_and_terminal_are_told_apart(tmp_path):
     tool("Visual Studio Code")
     at = run(tmp_path, "show").stdout.split("== VS Code 채팅 (Local 방식)")[1].split("==")[0]
     assert "훅과 도구가 모두 됩니다" in at and ".github/hooks/check.json  <- share-info" in at
+
+
+def test_why_says_where_it_stopped(tmp_path):
+    """기록의 모양은 VS Code 1.151 에서 실제로 받아 본 것이다. 훅을 꺼도 hook.start 는 남으므로 그것을 불린 것으로 치지 않는다."""
+    run(tmp_path)
+    root, h, ud = tmp_path / "share-info-check", tmp_path / "home", tmp_path / "ud"
+    (ud / "User").mkdir(parents=True)
+    ev = h / ".copilot/session-state/s1/events.jsonl"
+    ev.parent.mkdir(parents=True)
+
+    def session(vscode, end):
+        rows = [("session.start", {"sessionId": "s1", "copilotVersion": "1", "context": {"cwd": str(root)}, **({"githubMcpToolConfig": {}} if vscode else {})}),
+                ("user.message", {"content": "FAKE비밀요청"}), ("hook.start", {"hookType": "sessionStart"}), ("hook.end", {"hookType": "sessionStart", **end})]
+        ev.write_text("\n".join(json.dumps({"type": t, "data": d}) for t, d in rows), encoding="utf-8")
+
+    def why():
+        got = subprocess.run([sys.executable, str(KIT), "why"], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8",
+                             env={**os.environ, "HOME": str(h), "USERPROFILE": str(h), "HOOKCHECK_CODE": str(ud), "SHARE_INFO_HOME": str(h / "si")})
+        assert got.returncode == 0 and "FAKE비밀요청" not in got.stdout and "FAKE다른설정" not in got.stdout, got.stderr
+        return got.stdout.split("좁혀 본 까닭")[1]
+    assert "남긴 기록이 없습니다" in why()
+    session(True, {"success": True})
+    assert "VS Code 가 훅을 건너뛴 것입니다" in why()
+    (ud / "User/settings.json").write_text('{\n  // "chat.useHooks": true,\n  "chat.useHooks": false,\n  "x": "FAKE다른설정"\n}', encoding="utf-8")
+    assert "chat.useHooks 가 꺼져 있습니다" in why()
+    session(True, {"success": False, "error": {"message": "code 127"}})
+    assert "명령이 실패했습니다" in why()
+    session(False, {"success": True})
+    assert "터미널의 CLI 것뿐입니다" in why()
+    session(True, {"success": True})
+    env = {**os.environ, "COPILOT_CLI": "1", "AI_AGENT": "github_copilot_vscode_agent"}
+    subprocess.run([sys.executable, str(root / ".check/hookcheck.py"), "hook", "claude", "SessionStart"], input=json.dumps({"session_id": "s1", "timestamp": "x"}).encode(), env=env, capture_output=True, check=True)
+    assert "우리 훅이 불렸습니다" in why()
+    f = root / ".github/hooks/check.json"
+    f.write_text(f.read_text(encoding="utf-8").replace("hookcheck.py hook", "nowhere-hookcheck.py hook"), encoding="utf-8")
+    assert "셸에서 돌지 않습니다" in why()
+
+
+def test_korean_survives_a_shell_that_changes_letters(tmp_path):
+    """윈도우의 Local 은 옛 PowerShell 을 거친다. 훅의 답은 영문자만으로 적고, UTF-8 이 아닌 입력에도 멈추지 않는다."""
+    run(tmp_path)
+    me = tmp_path / "share-info-check/.check/hookcheck.py"
+    r = subprocess.run([sys.executable, str(me), "hook", "github", "sessionStart"], input='{"timestamp": "x", "prompt": "한글"}'.encode("cp949"), capture_output=True)
+    assert r.stdout.isascii() and "너구리62" in json.loads(r.stdout)["additionalContext"]

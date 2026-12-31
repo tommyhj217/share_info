@@ -36,6 +36,8 @@ share-info init                              # 저장소마다 한 번
 4. 모드는 **Agent** 로 둡니다. 입력 칸 아래의 방식은 `Copilot` 을 권합니다. `Local` 도 됩니다. (VS Code 문서는 Local 을 없앨 예정이라고 합니다)
 5. 한 번 일한 뒤 `share-info status` 의 '마지막 기록' 에 `copilot-vscode` 가 보이면 됩니다.
 
+`/hooks` 에 보이는데 기록이 안 되면 [VS Code 채팅에서 훅이 안 돌 때](docs/VSCODE_CHAT.md) 를 보세요.
+
 **요점이 쌓이는 데는 MCP 도구가 없어도 됩니다.** 훅이 답 끝의 표지를 읽습니다. 도구는 전에 정한 것을 찾을 때 씁니다. 채팅에서 도구가 안 불리면:
 
 | 보이는 것 | 할 일 |
