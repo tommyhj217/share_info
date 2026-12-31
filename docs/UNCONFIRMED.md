@@ -4,7 +4,7 @@
 
 | 번호 | 볼 것 | 어떻게 | 안 되면 |
 |---|---|---|---|
-| 1 | 훅이 정책으로 꺼진 회사 VS Code 채팅에서, 실제 모델이 지침과 스킬(`tool/chat/`)대로 `record_save` 를 빠뜨리지 않고 부르는지. 훅이 꺼진 까닭(정책 `chat.useHooks=false`)과 MCP 가 되는 것은 사용자가 확인함 | [안 돌 때](../tool/docs/VSCODE_CHAT.md) 의 3번대로 넣고 며칠 일한 뒤 `share-info preview` | 빠뜨린 대화에서는 `/share-info` 를 침. 자주 빠뜨리면 지침의 말을 고침 |
+| 1 | 훅이 정책으로 꺼진 회사 VS Code 채팅에서, 실제 모델이 지침과 스킬(`tool/chat/`)대로 `record_save` 를 빠뜨리지 않고 부르는지. 훅이 꺼진 까닭(정책 `chat.useHooks=false`)과 MCP 가 되는 것은 사용자가 확인함 | [안 돌 때](../tool/docs/VSCODE_CHAT.md) 의 3번대로 넣고 며칠 일한 뒤 `share-info find 낱말` | 빠뜨린 대화에서는 `/share-info` 를 침. 자주 빠뜨리면 지침의 말을 고침 |
 | 2 | 실제 모델이 답 끝에 표지를 잘 적는지, 쓸데없는 것을 적지 않는지 | 하루 써 보고 웹의 '요점 모두' 를 훑음 | `tool/src/share_info/brief.py` 의 안내를 고침 |
 | 3 | 사내 Azure 가 불리고 위키가 읽을 만한지 | 서버에서 `… history_server wiki` | 주소, 배포 이름, `AZURE_OPENAI_API_VERSION` 을 봄. 글이 나쁘면 `server/history_server/wiki.py` 의 `PROMPT` |
 | 4 | 사내 서버에서 Docker 로 켜지는지, PC 에서 닿는지 | [서버 README](../server/README.md) | 회사가 이미지나 패키지 내려받기를 막는지 봄 |
