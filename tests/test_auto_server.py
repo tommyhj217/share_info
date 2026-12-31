@@ -3,6 +3,7 @@
     TEAM_SERVER=1 python -m pytest -q tests/test_auto_server.py                       (uv 가 있어야 한다)
     TEAM_SERVER=1 SHARE_INFO_REAL=1 COPILOT_BIN=… PI_BIN=… 를 더하면 진짜 Claude Code · Copilot CLI · pi 로도 (모델은 가짜)
 """
+import os
 import re
 
 import pytest
@@ -111,8 +112,10 @@ def test_real_tools_are_asked_to_sum_up(server, pcs, tmp_path, llm, which):  # n
     from test_pi import PI, Pi
     a, *_ = pcs
     port, log = llm
-    tool = "Bash" if which == "claude" else "bash"
-    ask = "FAKE 셋을 만들어 줘 " + call(tool, command="for i in 1 2 3; do echo FAKE > f$i.py; done; git add -A; git commit -qm 'FAKE 셋을 더함'", description="x")
+    ps = which == "copilot" and os.name == "nt"                  # 윈도우의 Copilot 에는 bash 도구가 없고 powershell 이 있다
+    tool = "Bash" if which == "claude" else "powershell" if ps else "bash"
+    make = "1..3 | ForEach-Object { 'FAKE' > \"f$_.py\" }" if ps else "for i in 1 2 3; do echo FAKE > f$i.py; done"
+    ask = "FAKE 셋을 만들어 줘 " + call(tool, command=make + "; git add -A; git commit -qm 'FAKE 셋을 더함'", description="x")
     git(a.root, "config", "user.email", "noone@example.invalid")
     if which == "pi":
         if not PI:
@@ -142,7 +145,7 @@ def test_three_real_tools_leave_and_receive_history(server, pcs, tmp_path, llm):
         git(who.root, "config", "user.email", "noone@example.invalid")
 
     def commit(who, name, tool, **kw):
-        return call(tool, command=f"echo FAKE > {name} && git add {name} && git commit -qm 'FAKE {name} 를 더함'", **kw)
+        return call(tool, command=f"echo FAKE > {name}; git add {name}; git commit -qm 'FAKE {name} 를 더함'", **kw)
 
     def told(title):
         a.wait(lambda: any(x.get("title") == title for x in a.mcp("project_open", project=P)["notes"].get("recent_sessions") or []))
@@ -152,7 +155,7 @@ def test_three_real_tools_leave_and_receive_history(server, pcs, tmp_path, llm):
     assert x["ai"].startswith("claude-code") and "FAKE one.txt 를 더함" in x["commits"][0] and "FAKE 큐는 하나만 둔다" in x["decisions"][0]
     a2.cli("sync")
     n = len(requests(log))
-    say("copilot", a2, hooked(a2, tmp_path / "a2", server, port), "FAKE 이어서 " + commit(a2, "two.txt", "bash", description="x") + "[[say 한 일: FAKE 코파일럿이 한 일\n남은 일: FAKE 셋째 보기]]")
+    say("copilot", a2, hooked(a2, tmp_path / "a2", server, port), "FAKE 이어서 " + commit(a2, "two.txt", "powershell" if os.name == "nt" else "bash", description="x") + "[[say 한 일: FAKE 코파일럿이 한 일\n남은 일: FAKE 셋째 보기]]")
     assert "FAKE 클로드가 한 일" in text(requests(log)[n:][0])                                  # 세션을 열 때 받는다
     x = told("FAKE 코파일럿이 한 일")
     assert "copilot" in x["ai"] and "two.txt" in x["commits"][0] and x["remaining"] == ["FAKE 셋째 보기"]

@@ -5,6 +5,8 @@
 
 ## 켜기
 
+에이전트에게 맡기려면 [설정 스킬](../skills/share-info-setup/SKILL.md)을 줍니다. 직접 하려면:
+
 ```bash
 python -m pip install ./share_info/tool
 share-info connect http://서버이름:8080      # 처음 한 번. 토큰은 웹의 '도구 연결' 에서 만들어 붙여 넣음

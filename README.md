@@ -21,7 +21,17 @@ VS Code 의 GitHub Copilot, Copilot CLI, Claude Code, pi 를 지원합니다.
 | 늘 켜진 사내 서버 한 대 | 위키 웹과 저장소 (`server/`) | Docker. [순서](server/README.md) |
 | 코드가 있는 PC 마다 | 에이전트에 붙는 작은 프로그램 (`tool/`). 이것이 'PC 도구' 입니다 | 명령 세 줄. [순서](tool/README.md) |
 
-PC 에서 하는 일은 이것뿐입니다.
+### PC 설정은 에이전트에게 맡기기
+
+켜고 싶은 프로젝트를 열고, 쓰는 에이전트(Copilot, Claude Code, pi)에게 이 한 줄을 줍니다.
+
+```
+https://raw.githubusercontent.com/tommyhj217/share_info/main/skills/share-info-setup/SKILL.md 를 읽고 그대로 이 프로젝트에 share-info 를 설정해 줘.
+```
+
+에이전트가 인터넷 주소를 못 읽으면 [이 파일](skills/share-info-setup/SKILL.md)을 받아 대화에 붙이고 "이대로 설정해 줘" 라고 합니다. 스킬로 넣어 두고 쓰는 법은 [skills](skills/README.md) 에 있습니다. 토큰을 넣는 일만 사람이 합니다.
+
+### 직접 하기
 
 ```bash
 git clone https://github.com/tommyhj217/share_info.git

@@ -3,6 +3,14 @@
 에이전트와 한 일의 요점이 쌓여 프로젝트별 위키가 됩니다. 대화 원문과 코드는 이 컴퓨터 밖으로 나가지 않습니다.
 터미널에서 `share-info guide` 를 치면 이 글이 언제든 나옵니다.
 
+## 에이전트에게 맡기기
+
+켜고 싶은 프로젝트를 열고 Copilot, Claude Code, pi 가운데 쓰는 것에 이 한 줄을 줍니다. 아래 1번과 2번을 대신 해 줍니다.
+
+    https://raw.githubusercontent.com/tommyhj217/share_info/main/skills/share-info-setup/SKILL.md 를 읽고 그대로 이 프로젝트에 share-info 를 설정해 줘.
+
+직접 하려면 1번부터 따라 합니다.
+
 ## 1. 처음 한 번
 
 파이썬 3.10 이상과 깃이 있어야 합니다.

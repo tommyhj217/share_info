@@ -12,13 +12,14 @@ from test_real_tools import llm  # noqa: F401
 from share_info.store import Project
 
 ROOT = Path(__file__).parents[2]
+SETUP = ROOT / "skills/share-info-setup/SKILL.md"
 GUIDE = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
 
 def test_one_guide_and_everything_it_points_to_exists():
     assert not [f for f in ("CLAUDE.md", ".claude/CLAUDE.md", ".github/copilot-instructions.md", "server/CLAUDE.md", "server/AGENTS.md", "tool/AGENTS.md") if (ROOT / f).exists()]
     assert len(GUIDE.splitlines()) < 200
-    for f in ("AGENTS.md", "README.md", "docs/PLAN.md", "docs/UNCONFIRMED.md", "tool/README.md", "tool/docs/DESIGN.md", "tool/docs/HOOKCHECK.md", "tool/docs/VSCODE_CHAT.md", "server/README.md", "server/docs/DESIGN.md"):
+    for f in ("AGENTS.md", "README.md", "docs/PLAN.md", "docs/UNCONFIRMED.md", "tool/README.md", "tool/docs/DESIGN.md", "tool/docs/HOOKCHECK.md", "tool/docs/VSCODE_CHAT.md", "skills/README.md", "server/README.md", "server/docs/DESIGN.md"):
         links = [x for x in re.findall(r"\]\(([^)#]+)\)", (ROOT / f).read_text(encoding="utf-8")) if not x.startswith("http")]
         assert not [x for x in links if not ((ROOT / f).parent / x).exists()], f
     code = {f: (ROOT / f).read_text(encoding="utf-8") for f in ("tool/src/share_info/brief.py", "tool/src/share_info/hook.py", "tool/src/share_info/auto.py", "server/history_server/wiki.py", "server/history_server/history.py")}
@@ -47,6 +48,21 @@ def test_guide_names_real_commands(capsys):
     known = next(a for a in cli.parser()._actions if a.dest == "cmd").choices
     assert text.startswith("# share-info 쓰는 법") and set(re.findall(r"(?:`|^    )share-info (\w+)", text, re.M)) <= set(known)
     assert "](" not in text                                         # 터미널에서도 읽는 글이라 링크를 넣지 않는다
+
+
+def test_setup_skill_names_real_commands_and_leaves_secrets_to_people():
+    from share_info import cli
+    skill = SETUP.read_text(encoding="utf-8")
+    assert re.match(r"---\nname: share-info-setup\ndescription: .{20,1000}\n---\n", skill) and SETUP.parent.name == "share-info-setup"
+    known = next(a for a in cli.parser()._actions if a.dest == "cmd").choices
+    used = set(re.findall(r"(?:`|^)share-info (\w+)", skill, re.M))
+    assert {"init", "status", "connect", "on", "find", "remove", "guide"} <= used <= set(known)
+    for x in re.findall(r"share-info (\w+) (--\w+)", skill):
+        assert x[1] in known[x[0]].format_help(), x
+    source = (ROOT / "tool/src/share_info/cli.py").read_text(encoding="utf-8")
+    assert 'person("`share-info connect`")' in source and "사람만 합니다" in skill      # 에이전트가 부르면 정말 거절되는 것만 사람에게 부탁한다
+    where = "https://raw.githubusercontent.com/tommyhj217/share_info/main/" + SETUP.relative_to(ROOT).as_posix()
+    assert all(where in (ROOT / f).read_text(encoding="utf-8") for f in ("README.md", "tool/src/share_info/GUIDE.md", "skills/README.md"))
 
 
 def test_both_sides_mask_the_same():
@@ -92,3 +108,21 @@ def test_a_rules_file_does_not_load_the_guide_twice(tmp_path, llm, tool, extra, 
     prj.root = root / folder
     tool(tmp_path, prj, port, "안녕")
     assert [json.dumps(r, ensure_ascii=False).count("FAKE-안내-한-줄") for r in real.requests(log)] == [times or (2 if tool is real.copilot else 1)]
+
+
+@pytest.mark.skipif(real.pytestmark.args[0], reason=real.pytestmark.kwargs["reason"])
+@pytest.mark.parametrize("tool,folder", [(real.claude, "toolhome/.claude/skills"), (real.copilot, "toolhome/.copilot/skills"), (pi, "pi-agent/skills")])
+def test_each_tool_opens_the_setup_skill(tmp_path, llm, tool, folder):  # noqa: F811
+    """skills/README.md 에 적은 자리에 두면 진짜 도구가 찾아 모델에게 알리고, 이름으로 부르면 본문이 간다."""
+    port, log = llm
+    shutil.copytree(SETUP.parent, tmp_path / folder / "share-info-setup")
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    tool(tmp_path, Project.register(root), port, "안녕")
+    seen = json.dumps(real.requests(log), ensure_ascii=False)
+    assert "share-info 를 이 컴퓨터와 프로젝트에 설치하고 켠다" in seen and "토큰, 비밀번호, 키를 채팅에 쓰라고 하지 않습니다" not in seen
+    by_name = {real.claude: "/share-info-setup 설정해 줘", pi: "/skill:share-info-setup 설정해 줘",
+               real.copilot: real.call("skill", skill="share-info-setup")}      # copilot -p 는 모델이 skill 도구로 연다
+    tool(tmp_path, Project.register(root), port, by_name[tool])
+    assert "토큰, 비밀번호, 키를 채팅에 쓰라고 하지 않습니다" in json.dumps(real.requests(log), ensure_ascii=False)
