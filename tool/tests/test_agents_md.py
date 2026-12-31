@@ -18,13 +18,26 @@ GUIDE = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 def test_one_guide_and_everything_it_points_to_exists():
     assert not [f for f in ("CLAUDE.md", ".claude/CLAUDE.md", ".github/copilot-instructions.md", "server/CLAUDE.md", "server/AGENTS.md", "tool/AGENTS.md") if (ROOT / f).exists()]
     assert len(GUIDE.splitlines()) < 200
-    for f in ("AGENTS.md", "README.md", "docs/PLAN.md", "docs/UNCONFIRMED.md", "tool/README.md", "tool/docs/DESIGN.md", "tool/docs/HOOKCHECK.md", "server/README.md", "server/docs/DESIGN.md"):
+    for f in ("AGENTS.md", "README.md", "docs/PLAN.md", "docs/UNCONFIRMED.md", "tool/README.md", "tool/docs/DESIGN.md", "tool/docs/HOOKCHECK.md", "tool/docs/VSCODE_CHAT.md", "server/README.md", "server/docs/DESIGN.md"):
         links = [x for x in re.findall(r"\]\(([^)#]+)\)", (ROOT / f).read_text(encoding="utf-8")) if not x.startswith("http")]
         assert not [x for x in links if not ((ROOT / f).parent / x).exists()], f
     code = {f: (ROOT / f).read_text(encoding="utf-8") for f in ("tool/src/share_info/brief.py", "tool/src/share_info/hook.py", "tool/src/share_info/auto.py", "server/history_server/wiki.py", "server/history_server/history.py")}
     for name, text in zip(("\nHOW = ", "\ndef _nudge(", "\ndef extract(", "\nPROMPT = ", "\nSEE = "), code.values(), strict=True):
         assert name in text, name
     assert "\n## 에이전트가 읽는 안내\n" in (ROOT / "tool/docs/DESIGN.md").read_text(encoding="utf-8") and "\n## AtriMem 에서 가져온 것\n" in (ROOT / "server/docs/DESIGN.md").read_text(encoding="utf-8")
+
+
+def test_chat_files_match_the_tools():
+    """훅이 꺼진 VS Code 채팅에 넣는 지침과 스킬이, 실제 도구의 이름과 종류를 말하는지."""
+    from share_info import auto, mcp
+    skill = (ROOT / "tool/chat/skills/share-info/SKILL.md").read_text(encoding="utf-8")
+    always = (ROOT / "tool/chat/instructions/share-info.instructions.md").read_text(encoding="utf-8")
+    assert re.match(r"---\nname: share-info\ndescription: .{20,1000}\n---\n", skill) and always.startswith('---\napplyTo: "**"\n')
+    assert re.findall(r"^\| `(\w+)` \|", skill, re.M) == [k for k in ("decision", "failed", "fact", "done", "next", "blocked") if k in auto.NAMES] and len(auto.NAMES) == 6
+    real_names = {t["name"] for t in mcp.TOOLS}
+    for text in (skill, always):
+        assert set(re.findall(r"record_\w+", text)) == {"record_find", "record_save"} <= real_names
+        assert "기록 중지" in text and "# 프로젝트 위키:" in text
 
 
 def test_both_sides_mask_the_same():
