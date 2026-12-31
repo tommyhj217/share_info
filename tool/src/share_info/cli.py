@@ -32,6 +32,7 @@ def parser() -> argparse.ArgumentParser:
     def add(name: str, text: str) -> argparse.ArgumentParser:
         return sub.add_parser(name, help=text, description=text)
     add("connect", "[처음 한 번] 위키 서버에 연결하기. 토큰은 따로 물어봄").add_argument("url", help="http://서버이름:8080")
+    add("guide", "쓰는 법 보기")
     a = add("init", "[저장소마다 한 번] 이 저장소에서 켜기: Claude Code, Copilot, pi 와 서버로 보내기")
     a.add_argument("--name", default="", help="서버에 보일 프로젝트 이름")
     a.add_argument("--local", action="store_true", help="서버로 보내지 않고 이 컴퓨터에만 기록")
@@ -80,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def run(a: argparse.Namespace) -> int:
     c = a.cmd
+    if c == "guide":
+        print(Path(__file__).with_name("GUIDE.md").read_text(encoding="utf-8"))
+        return 0
     if c == "connect":
         person("`share-info connect`")
         print(link.connect(a.url, getpass.getpass("토큰 (화면에 보이지 않습니다): ").strip()))
@@ -136,7 +140,7 @@ def _init(a: argparse.Namespace) -> int:
         print("\n" + link.turn_on(prj, a.name))
     elif not link.on(prj):
         print("\n서버로 보내는 것은 사람이 켭니다. 터미널에서 `share-info on` 을 직접 실행하세요.")
-    print("\n다음: 이 저장소에서 쓰는 도구(VS Code, Claude Code, Copilot, pi)를 새로 여세요. 폴더를 믿는지, MCP 서버를 써도 되는지 물으면 확인하고 허락하세요. 한 번 일한 뒤 `share-info status` 로 기록되는지 볼 수 있습니다.\nVS Code 의 채팅은 창을 다시 읽고(Developer: Reload Window) 새 대화를 여세요.")
+    print("\n다음: 이 저장소에서 쓰는 도구(VS Code, Claude Code, Copilot, pi)를 새로 여세요. 폴더를 믿는지, MCP 서버를 써도 되는지 물으면 확인하고 허락하세요. 한 번 일한 뒤 `share-info status` 로 기록되는지 볼 수 있습니다.\nVS Code 의 채팅은 창을 다시 읽고(Developer: Reload Window) 새 대화를 여세요.\n쓰는 법: `share-info guide`")
     return 0
 
 

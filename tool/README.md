@@ -1,7 +1,7 @@
 # PC 도구
 
 코드가 있는 컴퓨터마다 까는 작은 프로그램입니다. 화면은 없고, 에이전트가 일할 때 불려서 기록하고 서버로 보냅니다.
-파이썬 3.10 이상과 깃만 있으면 됩니다. 다른 패키지를 깔지 않습니다.
+파이썬 3.10 이상과 깃만 있으면 됩니다. 다른 패키지를 깔지 않습니다. 차례대로 따라 하는 글은 [쓰는 법](src/share_info/GUIDE.md) 입니다.
 
 ## 켜기
 
@@ -24,6 +24,7 @@ share-info init                              # 저장소마다 한 번
 | `.github/hooks/share-info.json` | 같은 훅 | VS Code 채팅의 Local 방식 |
 | `.mcp.json` | MCP 도구 (직접 적기와 찾기) | Claude Code, Copilot CLI, VS Code 채팅 |
 | `.vscode/mcp.json` | 같은 MCP 도구 | `.mcp.json` 을 모르는 옛 VS Code |
+| `.github/instructions/share-info.instructions.md`, `.github/skills/share-info/SKILL.md` | 훅이 꺼진 곳에서 에이전트가 MCP 로 직접 적게 함 | VS Code 채팅, Copilot CLI |
 | `~/.pi/agent/extensions/share-info.ts` | 위의 둘을 pi 확장 하나로 | pi (깔려 있을 때) |
 
 이 파일들은 이 컴퓨터에서만 커밋 대상에서 빠집니다. 이미 있던 설정은 그대로 두고 우리 것만 더하며, `share-info remove` 는 우리 것만 뺍니다.
@@ -36,7 +37,7 @@ share-info init                              # 저장소마다 한 번
 4. 모드는 **Agent** 로 둡니다. 입력 칸 아래의 방식은 `Copilot` 을 권합니다. `Local` 도 됩니다. (VS Code 문서는 Local 을 없앨 예정이라고 합니다)
 5. 한 번 일한 뒤 `share-info status` 의 '마지막 기록' 에 `copilot-vscode` 가 보이면 됩니다.
 
-`/hooks` 에 보이는데 기록이 안 되면 [VS Code 채팅에서 훅이 안 돌 때](docs/VSCODE_CHAT.md) 를 보세요. 회사 정책이 훅을 껐으면 [`chat/`](chat) 의 지침과 스킬을 저장소의 `.github/` 로 복사해 씁니다. 방법은 그 문서의 3번에 있습니다.
+`/hooks` 에 보이는데 기록이 안 되면 [VS Code 채팅에서 훅이 안 돌 때](docs/VSCODE_CHAT.md) 를 보세요. 회사 정책이 훅을 껐으면 `init` 이 넣은 지침과 스킬로 에이전트가 직접 적습니다. 빠뜨리면 `/share-info 이번 일을 정리해 줘` 라고 칩니다.
 
 **요점이 쌓이는 데는 MCP 도구가 없어도 됩니다.** 훅이 답 끝의 표지를 읽습니다. 도구는 전에 정한 것을 찾을 때 씁니다. 채팅에서 도구가 안 불리면:
 
@@ -68,6 +69,7 @@ share-info init                              # 저장소마다 한 번
 
 | 명령 | 하는 일 |
 |---|---|
+| `share-info guide` | 쓰는 법 보기 |
 | `share-info status` | 잘 기록되고 보내지는지 |
 | `share-info preview` | 서버로 나가는 글을 그대로 보기 |
 | `share-info why 저장 방식` | 어떻게 정했었는지 이 컴퓨터의 채팅 원문에서 찾기 |

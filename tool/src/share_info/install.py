@@ -5,6 +5,7 @@
   넣는다. 두 파일이 다 불리는 곳에서는 한쪽이 아무것도 하지 않아 두 번 기록되지 않는다 (hook.py 의 _elsewhere_too).
 - MCP 는 `.mcp.json` 에 넣는다. VS Code 채팅의 Copilot 방식도 이것을 직접 읽어, 편집기의 MCP 가 정책으로 막혀도 켜진다.
   `.vscode/mcp.json` 은 `.mcp.json` 을 모르는 옛 VS Code 를 위한 것이다. 새 VS Code 는 이름이 같으면 하나만 켠다.
+- VS Code 채팅은 회사 정책으로 훅이 꺼져 있을 수 있다. 그때 에이전트가 MCP 로 직접 적도록 지침과 스킬을 `.github` 에 함께 넣는다.
 - pi 는 확장 하나를 사용자 폴더(~/.pi/agent/extensions)에 넣고, 켤지는 프로젝트마다 project.json 에 적는다. `.pi/extensions` 는
   프로젝트를 믿는지 사람이 답해야 열리고 `pi -p` 에서는 묻지도 않고 빠져서, 기록이 조용히 안 될 수 있다.
 - 이 컴퓨터의 경로가 들어가므로 개인용은 커밋되지 않게 한다. 이미 커밋된 `.mcp.json` 은 건드리지 않고 알린다.
@@ -12,6 +13,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -30,6 +32,8 @@ MARK, SERVER = "share_info hook", "share-info"
 LOCAL_HOOKS = ".github/hooks/share-info.json"
 LOCAL_EVENTS = ("sessionStart", "userPromptSubmitted", "postToolUse", "agentStop", "preCompact")
 HOOK_FILES = (".claude/settings.local.json", ".claude/settings.json")
+CHAT_FILES = {".github/instructions/share-info.instructions.md": "chat_instructions.md", ".github/skills/share-info/SKILL.md": "chat_skill.md"}
+CHAT_OLD = ("e98e2139aa1345b9", "a29f5416720d540f")      # init 이 넣기 전에 손으로 복사하게 했던 첫 판
 MCP_FILES = {".mcp.json": "mcpServers", ".vscode/mcp.json": "servers"}
 
 
@@ -100,6 +104,49 @@ def strip_hooks(d: dict[str, Any]) -> bool:
     if changed and not hooks:
         d.pop("hooks", None)
     return changed
+
+
+def _chat_ours(prj: Project, f: str) -> bool | None:
+    """없으면 None. 우리가 넣은 그대로면 True, 사람이 고쳤거나 커밋한 것이면 False (건드리지 않는다)."""
+    p = prj.root / f
+    if not p.exists():
+        return None
+    if not p.is_file() or prj.git("ls-files", "--error-unmatch", f) is not None:
+        return False
+    return _print(p.read_bytes()) in {*CHAT_OLD, *prj.info.get("chat", []), _print(_chat_text(f).encode())}
+
+
+def _print(raw: bytes) -> str:
+    return hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()[:16]
+
+
+def _chat_text(f: str) -> str:
+    return Path(__file__).with_name(CHAT_FILES[f]).read_text(encoding="utf-8")
+
+
+def _chat_on(prj: Project) -> list[str]:
+    out = []
+    for f in CHAT_FILES:
+        if _chat_ours(prj, f) is False:
+            if _print((prj.root / f).read_bytes() if (prj.root / f).is_file() else b"") != _print(_chat_text(f).encode()):
+                out.append(f"{f} 는 직접 고쳤거나 커밋된 파일이라 그대로 둠. 새것을 받으려면 지우고 다시 실행하세요")
+            continue
+        _exclude(prj, f)
+        write_atomic(prj.root / f, _chat_text(f))
+        out.append(f"{f} 를 넣음 (VS Code 채팅에서 훅이 꺼져 있을 때 에이전트가 직접 적게 하는 {'스킬 /share-info' if f.endswith('SKILL.md') else '지침'})")
+    prj.info = {**prj.info, "chat": [_print(_chat_text(f).encode()) for f in CHAT_FILES]}       # 다음 판에서 우리가 넣은 것인지 가리려고
+    write_atomic(prj.folder / "project.json", json.dumps(prj.info, ensure_ascii=False))
+    return out
+
+
+def _tidy(prj: Project, p: Path) -> None:
+    """우리가 만든 빈 폴더를 치운다. 다른 것이 있으면 그대로 둔다."""
+    p.unlink()
+    with contextlib.suppress(OSError):
+        for folder in p.parents:
+            if folder == prj.root:
+                break
+            folder.rmdir()
 
 
 def pi_file() -> Path:
@@ -227,6 +274,8 @@ def init(prj: Project, mcp: bool = True, pi: bool = False) -> list[str]:
         c.setdefault(MCP_FILES[f], {})[SERVER] = server(prj, f.startswith(".vscode"))
         _save(prj.root / f, c)
         out.append(f"{f} 에 MCP 서버 '{SERVER}' 를 넣음 (찾기와 직접 적기{', VS Code 용' if f.startswith('.vscode') else ''})")
+    if mcp:                                                             # 둘 다 MCP 도구를 부르라는 글이라 MCP 없이는 넣지 않는다
+        out += _chat_on(prj)
     if pi or prj.info.get("pi") or shutil.which("pi"):
         out += pi_on(prj, mcp)
     _launcher()
@@ -251,11 +300,13 @@ def remove(prj: Project) -> list[str]:
             _put(prj.root / f, d)
             out.append(f"{f} 에서 훅을 뺌")
     if (p := prj.root / LOCAL_HOOKS).is_file() and prj.git("ls-files", "--error-unmatch", LOCAL_HOOKS) is None:
-        p.unlink()
+        _tidy(prj, p)
         out.append(f"{LOCAL_HOOKS} 를 지움")
-        for folder in (p.parent, p.parent.parent):
-            with contextlib.suppress(OSError):           # 다른 것이 있으면 그대로 둔다
-                folder.rmdir()
+    for f in CHAT_FILES:
+        if (ours := _chat_ours(prj, f)) is not None:
+            if ours:
+                _tidy(prj, prj.root / f)
+            out.append(f"{f} 를 지움" if ours else f"{f} 는 직접 고쳤거나 커밋된 파일이라 그대로 둠")
     for f, key in MCP_FILES.items():
         d = _load(prj.root / f)
         if isinstance(d.get(key), dict) and d[key].pop(SERVER, None):
@@ -287,6 +338,9 @@ def doctor(prj: Project) -> list[tuple[bool, str]]:
     out.append((here, f"VS Code 채팅의 'Local' 방식: 훅 {'있음' if here else '없음. share-info init 을 다시 실행하세요'}"))
     m = [f for f, k in MCP_FILES.items() if SERVER in (_load(prj.root / f).get(k) or {})]
     out.append((bool(m), f"MCP: {', '.join(m) or '없음. 회사 정책으로 막혔다면 훅만으로도 기록됩니다'}" + (" (VS Code 목록에 둘로 보이고 하나가 꺼져 있는 것은 정상)" if len(m) > 1 else "")))
+    if m:
+        chat = [f for f in CHAT_FILES if (prj.root / f).is_file()]
+        out.append((len(chat) == 2, "VS Code 채팅의 지침과 스킬: " + ("있음" if len(chat) == 2 else "빠짐. share-info init 을 다시 실행하세요")))
     if prj.info.get("pi") or shutil.which("pi"):
         f = pi_file()
         ok = bool(prj.info.get("pi")) and f.is_file() and f.read_text(encoding="utf-8") == pi_text()

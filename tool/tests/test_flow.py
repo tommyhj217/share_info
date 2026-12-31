@@ -151,6 +151,38 @@ def test_each_vscode_chat_is_recorded_once(prj, monkeypatch, capsysbinary):
     assert prj.one("SELECT 1 FROM sessions WHERE id='copilot-vscode:old'")
 
 
+def test_init_puts_the_chat_files_and_keeps_what_a_person_changed(prj):
+    """훅이 꺼진 VS Code 채팅을 위한 지침과 스킬. 우리 것만 넣고 바꾸고 지운다."""
+    rule, skill = (prj.root / f for f in install.CHAT_FILES)
+    other = prj.root / ".github/skills/other/SKILL.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("FAKE", encoding="utf-8")
+    install.init(prj, mcp=False)
+    assert not rule.exists() and not skill.exists()                # MCP 가 없으면 부를 도구도 없다
+    said = "\n".join(install.init(prj))
+    assert "record_save" in rule.read_text(encoding="utf-8") and skill.is_file() and "/share-info" in said
+    assert "share-info" not in (prj.git("status", "--porcelain", "-uall") or "")
+    assert (True, "VS Code 채팅의 지침과 스킬: 있음") in install.doctor(prj)
+    rule.write_bytes(rule.read_bytes().replace(b"\n", b"\r\n"))    # 줄 끝만 다른 것은 고친 것이 아니다
+    skill.write_text("FAKE 내가 고침", encoding="utf-8")
+    assert "그대로 둠" in "\n".join(install.init(prj)) and skill.read_text(encoding="utf-8") == "FAKE 내가 고침"
+    install.remove(prj)
+    assert not rule.parent.exists() and skill.is_file() and other.is_file()
+    skill.unlink()
+    install.init(prj)
+    git(prj.root, "add", "-f", str(rule))
+    install.remove(prj)
+    assert rule.is_file() and not skill.parent.exists() and other.is_file()      # 커밋한 것은 동료의 것이기도 하다
+    git(prj.root, "rm", "-q", "--cached", "-f", str(rule))
+    rule.unlink()
+    rule.parent.rmdir()
+    prj.info = {**prj.info, "chat": [install._print("FAKE 전의 판".encode())]}
+    skill.parent.mkdir()
+    skill.write_text("FAKE 전의 판", encoding="utf-8")
+    install.init(prj)
+    assert "record_save" in skill.read_text(encoding="utf-8")        # 전의 판은 새것으로 바꾼다
+
+
 # ---- MCP
 def test_tool_alone_and_with_hooks(prj):
     c = Client(prj, "Visual Studio Code")

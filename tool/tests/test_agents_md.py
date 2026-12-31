@@ -30,14 +30,23 @@ def test_one_guide_and_everything_it_points_to_exists():
 def test_chat_files_match_the_tools():
     """훅이 꺼진 VS Code 채팅에 넣는 지침과 스킬이, 실제 도구의 이름과 종류를 말하는지."""
     from share_info import auto, mcp
-    skill = (ROOT / "tool/chat/skills/share-info/SKILL.md").read_text(encoding="utf-8")
-    always = (ROOT / "tool/chat/instructions/share-info.instructions.md").read_text(encoding="utf-8")
+    skill = (ROOT / "tool/src/share_info/chat_skill.md").read_text(encoding="utf-8")
+    always = (ROOT / "tool/src/share_info/chat_instructions.md").read_text(encoding="utf-8")
     assert re.match(r"---\nname: share-info\ndescription: .{20,1000}\n---\n", skill) and always.startswith('---\napplyTo: "**"\n')
     assert re.findall(r"^\| `(\w+)` \|", skill, re.M) == [k for k in ("decision", "failed", "fact", "done", "next", "blocked") if k in auto.NAMES] and len(auto.NAMES) == 6
     real_names = {t["name"] for t in mcp.TOOLS}
     for text in (skill, always):
         assert set(re.findall(r"record_\w+", text)) == {"record_find", "record_save"} <= real_names
         assert "기록 중지" in text and "# 프로젝트 위키:" in text
+
+
+def test_guide_names_real_commands(capsys):
+    from share_info import cli
+    assert cli.main(["guide"]) == 0
+    text = capsys.readouterr().out
+    known = next(a for a in cli.parser()._actions if a.dest == "cmd").choices
+    assert text.startswith("# share-info 쓰는 법") and set(re.findall(r"(?:`|^    )share-info (\w+)", text, re.M)) <= set(known)
+    assert "](" not in text                                         # 터미널에서도 읽는 글이라 링크를 넣지 않는다
 
 
 def test_both_sides_mask_the_same():

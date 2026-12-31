@@ -62,17 +62,16 @@ VS Code 채팅에서 훅이 왜 안 도는지 '1. 확인하기' 부터 차례로
 
 훅을 억지로 켜는 길은 만들지 않습니다. MCP 는 되므로, 에이전트가 일을 끝내며 도구로 직접 적게 합니다.
 
-1. 일하는 저장소에서 `share-info init` 을 합니다 (MCP 가 들어감).
-2. 이 저장소의 `tool/chat/` 안에 있는 두 폴더를 일하는 저장소의 `.github/` 로 복사합니다.
+1. 일하는 저장소에서 `share-info init` 을 합니다. MCP 설정과 아래 두 파일이 함께 들어갑니다.
 
    | 파일 | 하는 일 |
    |---|---|
    | `.github/instructions/share-info.instructions.md` | 대화마다 늘 읽힘. 시작할 때 찾고 끝낼 때 적으라고 시킴 |
    | `.github/skills/share-info/SKILL.md` | 무엇을 어떻게 적는지. 에이전트가 필요할 때 열고, 사람은 `/share-info` 로 부름 |
 
-   스킬만 넣으면 에이전트가 열지 않은 대화는 남지 않으므로 **둘 다** 넣습니다. 커밋하면 동료의 에이전트도 읽습니다.
-3. VS Code 창을 다시 읽고 새 대화를 엽니다. 일을 마칠 때 `요점 N개를 남겼습니다` 가 안 보이면 `/share-info 이번 일을 정리해 줘` 라고 칩니다.
-4. 터미널에서 `share-info find 낱말` 로 남았는지 봅니다. 서버로 보내기를 켰으면 `share-info preview` 로 나갈 것을 봅니다.
+   이 컴퓨터에서만 커밋 대상에서 빠집니다. 직접 고쳤거나 커밋한 파일은 `init` 과 `remove` 가 건드리지 않습니다. 글의 원본은 `tool/src/share_info/chat_instructions.md` 와 `chat_skill.md` 입니다.
+2. VS Code 창을 다시 읽고 새 대화를 엽니다. 일을 마칠 때 `요점 N개를 남겼습니다` 가 안 보이면 `/share-info 이번 일을 정리해 줘` 라고 칩니다.
+3. 터미널에서 `share-info find 낱말` 로 남았는지 봅니다. 서버로 보내기를 켰으면 `share-info preview` 로 나갈 것을 봅니다.
 
 훅이 꺼진 VS Code 1.151.1 과 가짜 모델로 Local 과 Copilot 두 방식에서 두 파일이 모델에게 가고, `/share-info` 와 `record_save` 가 되는 것을 보았습니다. **실제 모델이 시킨 대로 빠뜨리지 않고 적는지는 모릅니다.**
 

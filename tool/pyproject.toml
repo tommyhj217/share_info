@@ -20,7 +20,7 @@ share-info = "share_info.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-share_info = ["*.ts"]
+share_info = ["*.ts", "*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

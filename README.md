@@ -30,9 +30,11 @@ share-info connect http://서버이름:8080      # 처음 한 번. 토큰은 웹
 cd 내-프로젝트 && share-info init            # 저장소마다 한 번
 ```
 
+차례대로 따라 하는 글: **[쓰는 법](tool/src/share_info/GUIDE.md)** (터미널에서는 `share-info guide`)
+
 ## 먼저 확인할 것
 
-VS Code 의 Copilot 이 회사 설정에서 훅을 돌리게 해 주는지는 직접 봐야 압니다. **설치하기 전에** 파일 하나로 5분이면 볼 수 있습니다: [훅 확인하기](tool/docs/HOOKCHECK.md)
+VS Code 의 Copilot 이 회사 설정에서 훅을 돌리게 해 주는지는 직접 봐야 압니다. 꺼져 있어도 에이전트가 MCP 로 적어 쓸 수 있습니다. **설치하기 전에** 파일 하나로 5분이면 볼 수 있습니다: [훅 확인하기](tool/docs/HOOKCHECK.md)
 
 HTTP 로 쓰는 동안에는 혼자, 시험용 내용으로만 쓰세요. 두 번째 사람을 넣으면 HTTPS 로 바꿀 때까지 서버가 이력을 주고받지 않습니다.
 
